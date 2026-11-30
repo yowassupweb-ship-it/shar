@@ -10,7 +10,7 @@ export interface SelectGroup { label?: string; options: SelectOption[] }
  * заголовки групп, управление с клавиатуры (↑ ↓ Enter Esc). Список не уже своей кнопки.
  * `placeholder` показывается, пока значение не выбрано (пустая строка).
  */
-export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel }: {
+export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel, preferBelow }: {
   value: string;
   onChange: (value: string) => void;
   groups: SelectGroup[];
@@ -20,6 +20,7 @@ export function Select({ value, onChange, groups, label, placeholder, className,
   className?: string;
   disabled?: boolean;
   searchLabel?: string;
+  preferBelow?: boolean;
 }) {
   const [anchor, setAnchor] = useState<(MenuAnchor & { element: HTMLElement }) | null>(null);
   const [query, setQuery] = useState('');
@@ -47,7 +48,7 @@ export function Select({ value, onChange, groups, label, placeholder, className,
         aria-haspopup={searchLabel ? 'dialog' : 'menu'}
         aria-expanded={Boolean(anchor)}
         disabled={disabled}
-        onClick={(e) => { if (anchor) close(); else setAnchor({ element: e.currentTarget, align: 'start' }); }}
+        onClick={(e) => { if (anchor) close(); else setAnchor({ element: e.currentTarget, align: 'start', compactBelow: preferBelow }); }}
       >
         <span className="nx-select-display">{current?.icon}<span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span></span>
         <ChevronDown size={15} aria-hidden="true" />

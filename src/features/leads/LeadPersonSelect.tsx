@@ -24,6 +24,6 @@ export function LeadPersonSelect({ people, label, value, onChange, placeholder, 
   }
 
   return <Select label={label} value={value} onChange={onChange} placeholder={placeholder}
-    disabled={disabled || (!options.length && !emptyLabel)} searchLabel="Поиск сотрудника"
+    disabled={disabled || (!options.length && !emptyLabel)} searchLabel="Поиск сотрудника" preferBelow
     groups={[{ options: emptyLabel ? [{ value: '', label: emptyLabel }, ...options] : options }]} />;
 }

@@ -47,7 +47,7 @@ function scrimDismiss(onClose: () => void) {
 
 // ── Меню ────────────────────────────────────────────────────────────────────
 
-export type MenuAnchor = { x: number; y: number } | { element: HTMLElement; align?: 'start' | 'end'; side?: 'below' | 'above' };
+export type MenuAnchor = { x: number; y: number } | { element: HTMLElement; align?: 'start' | 'end'; side?: 'below' | 'above'; compactBelow?: boolean };
 
 /** Меню у точки (контекстное) или у кнопки. Пункты — `.nx-menu-item`. */
 export function Menu({ anchor, onClose, label, children, compact, minWidth, tall, search }: {
@@ -81,6 +81,9 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
     const root = getComputedStyle(document.documentElement);
     const chrome = (parseFloat(root.getPropertyValue('--electron-titlebar-height')) || 0) + (parseFloat(root.getPropertyValue('--pwa-banner-h')) || 0);
     const top = box.top + chrome + margin;
+    // Целые физические пиксели не размывают текст меню при масштабе 125% или 150%.
+    const dpr = window.devicePixelRatio || 1;
+    const snap = (v: number) => Math.round(v * dpr) / dpr;
     let x: number;
     let y: number;
     let maxHeight: number | undefined;
@@ -90,6 +93,40 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
       x = anchor.align === 'end' ? r.right - width : r.left;
       const below = vh - margin - (r.bottom + 6);
       const aboveSpace = r.top - 6 - top;
+      if (anchor.compactBelow) {
+        const place = () => {
+          const field = anchor.element.getBoundingClientRect();
+          const visible = visibleBox();
+          const roomBelow = visible.bottom - margin - (field.bottom + 6);
+          const roomAbove = field.top - 6 - (visible.top + chrome + margin);
+          // Под полем достаточно места для поиска и нескольких строк. Остальные строки прокручиваются внутри.
+          const above = roomBelow < Math.min(height, 120) && roomAbove > roomBelow;
+          const left = anchor.align === 'end' ? field.right - width : field.left;
+          setStyle({
+            ...(above ? { bottom: snap(window.innerHeight - field.top + 6) } : { top: snap(field.bottom + 6) }),
+            left: snap(Math.max(margin, Math.min(left, visible.width - width - margin))),
+            minWidth,
+            width,
+            maxHeight: Math.max(0, Math.min(288, Math.floor(above ? roomAbove : roomBelow))),
+            ['--origin' as string]: `${above ? 'bottom' : 'top'} ${anchor.align === 'end' ? 'right' : 'left'}`,
+          });
+        };
+        const followScroll = (event: Event) => {
+          if (!(event.target instanceof Node) || !el.contains(event.target)) place();
+        };
+        const viewport = window.visualViewport;
+        place();
+        window.addEventListener('scroll', followScroll, true);
+        window.addEventListener('resize', place);
+        viewport?.addEventListener('resize', place);
+        viewport?.addEventListener('scroll', place);
+        return () => {
+          window.removeEventListener('scroll', followScroll, true);
+          window.removeEventListener('resize', place);
+          viewport?.removeEventListener('resize', place);
+          viewport?.removeEventListener('scroll', place);
+        };
+      }
       // Сторона, где меню помещается; не помещается нигде — где места больше, со своей прокруткой.
       const above = anchor.side === 'above'
         ? aboveSpace >= height || aboveSpace > below
@@ -109,11 +146,6 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
     const h = Math.min(height, maxHeight ?? height);
     x = Math.max(margin, Math.min(x, vw - width - margin));
     y = Math.max(top, Math.min(y, vh - h - margin));
-    // Координаты — по целым физическим пикселям. Курсор и getBoundingClientRect дают
-    // дробные значения, а при масштабе экрана 125% / 150% меню с дробным сдвигом
-    // рисуется со сглаживанием: эмодзи реакций и текст получаются мыльными.
-    const dpr = window.devicePixelRatio || 1;
-    const snap = (v: number) => Math.round(v * dpr) / dpr;
     setStyle({
       top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ['--origin' as string]: origin,
       ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: 'auto' } : {}),
@@ -145,8 +177,10 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
       onClose();
     };
     document.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('resize', onClose);
-    window.addEventListener('scroll', onScroll, true);
+    if (!('element' in anchor && anchor.compactBelow)) {
+      window.addEventListener('resize', onClose);
+      window.addEventListener('scroll', onScroll, true);
+    }
     return () => {
       document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('resize', onClose);
