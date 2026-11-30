@@ -211,3 +211,39 @@ def test_lead_management_can_be_delegated(admin, clara, users, lead_managers):
         assert admin.put("/api/leads/settings", json=changes).status_code == 409
     finally:
         db.update_user(users.ids["clara"], {"enabledTools": []})
+
+
+def test_absences_replace_duty_and_skip_queue_across_sources(client, admin, boris, lead_managers):
+    from app.modules.leads.routing import MOSCOW, week_start
+
+    owner, substitute = lead_managers
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(MOSCOW).date().isoformat()
+    tomorrow = (now.astimezone(MOSCOW).date() + timedelta(days=1)).isoformat()
+    monday = week_start(now).isoformat()
+    response = admin.put("/api/leads/settings", json={
+        "rules": {"corp": {"mode": "duty", "duty": {monday: owner}},
+                  "cruise": {"mode": "queue", "queue": [owner, substitute]}},
+        "absences": [{"id": "vacation", "userId": owner, "substituteId": substitute, "kind": "vacation",
+                      "start": today, "end": tomorrow}],
+    })
+    assert response.status_code == 200, response.text
+    settings = response.json()
+    assert settings["rules"]["corp"]["currentDutyId"] == substitute
+    assert settings["rules"]["cruise"]["nextId"] == substitute
+    assert "absences" not in boris.get("/api/leads/settings").json()
+    for site in ("corp", "cruise"):
+        payload = lead_payload(site=site, createdAt=now.isoformat(), fields={})
+        assert client.post("/api/integrations/leads", headers=KEY, json=payload).status_code == 200
+        assert admin.get(f"/api/leads/{payload['id']}").json()["lead"]["assigneeId"] == substitute
+
+    with_sick_leave = settings["absences"] + [
+        {"id": "sick", "userId": substitute, "kind": "sick", "start": today, "end": today},
+    ]
+    response = admin.put("/api/leads/settings", json={"absences": with_sick_leave})
+    assert response.status_code == 200, response.text
+    assert response.json()["rules"]["corp"]["currentDutyId"] is None
+    payload = lead_payload(createdAt=now.isoformat(), fields={})
+    assert client.post("/api/integrations/leads", headers=KEY, json=payload).status_code == 200
+    assert admin.get(f"/api/leads/{payload['id']}").json()["lead"]["assigneeId"] is None
+    assert admin.put("/api/leads/settings", json={"absences": with_sick_leave + [{**with_sick_leave[0], "id": "overlap"}]}).status_code == 400

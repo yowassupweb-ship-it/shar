@@ -50,6 +50,7 @@ def settings(state: dict | None = None) -> dict:
     return {
         **state, "sources": sources, "routes": {site: routes.get(site) or None for site in sources},
         "rules": {site: rules.get(site, legacy) for site in sources},
+        "absences": state.get("absences", []),
         "revision": state.get("revision", 0),
     }
 
@@ -80,6 +81,55 @@ def week_start(now: datetime) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def clean_absences(raw: list, previous: list, eligible: dict) -> list:
+    if not isinstance(raw, list) or len(raw) > 1000:
+        raise HTTPException(400, "Неверный список отсутствий")
+    known = {entry["id"]: entry for entry in previous}
+    result = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise HTTPException(400, "Неверное отсутствие")
+        id_, person, substitute = (entry.get(key) for key in ("id", "userId", "substituteId"))
+        kind = entry.get("kind")
+        if not isinstance(id_, str) or not re.fullmatch(r"[\w-]{1,80}", id_) or not isinstance(person, str):
+            raise HTTPException(400, "Выберите отсутствующего сотрудника")
+        old = known.get(id_, {})
+        if person not in eligible and person != old.get("userId"):
+            raise HTTPException(400, "Отсутствующий сотрудник должен иметь доступ к заявкам")
+        if substitute is not None and (not isinstance(substitute, str) or substitute == person or (
+            substitute not in eligible and substitute != old.get("substituteId")
+        )):
+            raise HTTPException(400, "Выберите другого сотрудника с доступом к заявкам")
+        start, end = entry.get("start"), entry.get("end")
+        try:
+            valid_dates = date.fromisoformat(start).isoformat() == start and date.fromisoformat(end).isoformat() == end and start <= end
+        except (TypeError, ValueError):
+            valid_dates = False
+        if kind not in ("sick", "vacation") or not valid_dates:
+            raise HTTPException(400, "Укажите причину и корректный период отсутствия")
+        if any(item["id"] == id_ or (item["userId"] == person and start <= item["end"] and end >= item["start"]) for item in result):
+            raise HTTPException(400, "У сотрудника уже есть отсутствие в эти даты")
+        result.append({"id": id_, "userId": person, "substituteId": substitute, "kind": kind, "start": start, "end": end})
+    return result
+
+
+def absent_on(absences: list, day: str) -> dict:
+    return {entry["userId"]: entry for entry in absences if entry["start"] <= day <= entry["end"]}
+
+
+def duty_on(duty_id: str | None, present: set[str], absent: dict) -> str | None:
+    if duty_id in absent:
+        duty_id = absent[duty_id].get("substituteId")
+    return duty_id if duty_id in present else None
+
+
+def next_in_queue(rule: dict, present: set[str]) -> str | None:
+    configured = rule["queue"]
+    next_id = rule.get("nextId")
+    index = configured.index(next_id) if next_id in configured else 0
+    return next((user for user in configured[index:] + configured[:index] if user in present), None)
+
+
 def _phone(value: str) -> str:
     digits = re.sub(r"[^0-9]", "", value)
     if len(digits) == 11 and digits[0] in "78":
@@ -106,25 +156,24 @@ def _previous_lead(cur, lead: dict, monday: date):
     return cur.fetchone()
 
 
-def assign(cur, lead: dict, state: dict, eligible: set[str], now: datetime) -> tuple[str | None, dict, dict]:
+def assign(cur, lead: dict, state: dict, eligible: set[str], now: datetime, absences: list) -> tuple[str | None, dict, dict]:
     """Вернуть ответственного, данные назначения и новое состояние очереди."""
     mode = state["mode"]
+    absent = absent_on(absences, now.astimezone(MOSCOW).date().isoformat())
+    present = eligible - absent.keys()
     if mode == "queue":
         configured = state["queue"]
-        next_id = state.get("nextId")
-        index = configured.index(next_id) if next_id in configured else 0
-        ordered = configured[index:] + configured[:index]
-        queue = [user for user in ordered if user in eligible]
-        if queue:
-            return queue[0], {"mode": mode}, {**state, "nextId": queue[1 % len(queue)]}
+        assignee = next_in_queue(state, present)
+        if assignee:
+            next_index = (configured.index(assignee) + 1) % len(configured)
+            return assignee, {"mode": mode}, {**state, "nextId": configured[next_index]}
     if mode == "duty":
         monday = week_start(now)
-        duty_id = state["duty"].get(monday.isoformat())
-        duty_id = duty_id if duty_id in eligible else None
+        duty_id = duty_on(state["duty"].get(monday.isoformat()), present, absent)
         previous = _previous_lead(cur, lead, monday)
         if previous:
             old_id = previous["assignee_id"]
-            owner = old_id if old_id in eligible else duty_id
+            owner = old_id if old_id in present else duty_id
             return owner, {"mode": mode, "previousLeadId": previous["id"], "dutyId": duty_id}, state
         return duty_id, {"mode": mode}, state
     return None, {"mode": mode}, state

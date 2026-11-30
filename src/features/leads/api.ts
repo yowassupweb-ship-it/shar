@@ -60,7 +60,18 @@ export interface LeadManagement extends LeadSettings {
   managers: { id: string; name: string }[];
   revision: number;
   currentWeek: string;
+  currentDay: string;
   overview: Record<string, { waiting: number; unassigned: number }>;
+  absences: DutyAbsence[];
+}
+
+export interface DutyAbsence {
+  id: string;
+  userId: string;
+  substituteId: string | null;
+  kind: 'vacation' | 'sick';
+  start: string;
+  end: string;
 }
 
 export interface SourceRule {
@@ -71,7 +82,7 @@ export interface SourceRule {
   currentDutyId?: string | null;
 }
 
-export type LeadRules = Pick<LeadManagement, 'rules' | 'routes' | 'sources' | 'revision'>;
+export type LeadRules = Pick<LeadManagement, 'rules' | 'routes' | 'sources' | 'revision' | 'absences'>;
 export type LeadChange = { take?: boolean; status?: LeadStatus; assigneeId?: string | null };
 export const LEADS_PAGE_SIZE = 25;
 export const STATUS_LABEL: Record<LeadStatus, string> = { new: 'Новая', work: 'В работе', done: 'Закрыта' };

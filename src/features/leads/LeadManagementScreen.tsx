@@ -9,6 +9,7 @@ import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { formatLeadDate, loadLeadSettings, saveLeadSettings, type DistributionMode, type LeadManagement, type LeadRules, type SourceRule } from './api';
+import { LeadDutyCalendar } from './LeadDutyCalendar';
 import { LeadPersonSelect } from './LeadPersonSelect';
 import './leads.css';
 
@@ -16,22 +17,12 @@ const MODES: { id: DistributionMode; label: string }[] = [
   { id: 'manual', label: 'Вручную' }, { id: 'queue', label: 'По очереди' }, { id: 'duty', label: 'По дежурству' },
 ];
 
-const SECTIONS = ['Распределение', 'Источники'] as const;
-const WEEKS_ON_PAGE = 5;
+const SECTIONS = ['Распределение', 'Календарь', 'Источники'] as const;
 const EMPTY_RULE: SourceRule = { mode: 'manual', queue: [], duty: {} };
 
 function domain(url: string) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
-
-function dateAfter(start: string, days: number) {
-  const date = new Date(`${start}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-const weekLabel = (iso: string) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
-  .formatRange(new Date(`${iso}T00:00:00Z`), new Date(`${dateAfter(iso, 6)}T00:00:00Z`));
 
 export default function LeadManagementScreen() {
   const chats = useChatStore((s) => s.chats);
@@ -41,7 +32,6 @@ export default function LeadManagementScreen() {
   const [live, setLive] = useState<LeadManagement | null>(null);
   const [draft, setDraft] = useState<LeadRules | null>(null);
   const [section, setSection] = useState<typeof SECTIONS[number]>('Распределение');
-  const [weekOffset, setWeekOffset] = useState(0);
   const [employee, setEmployee] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [selectedSource, setSelectedSource] = useState('corp');
@@ -81,11 +71,11 @@ export default function LeadManagementScreen() {
 
   function save() {
     if (!draft || pending) return;
-    const { routes, sources, revision } = draft;
+    const { routes, sources, revision, absences } = draft;
     const rules = Object.fromEntries(Object.entries(draft.rules).filter(([id, rule]) => rule !== original?.rules[id]));
     setError('');
     setPending(true);
-    saveLeadSettings({ rules, routes, sources, revision }).then((saved) => {
+    saveLeadSettings({ rules, routes, sources, revision, absences }).then((saved) => {
       setOriginal(saved);
       setLive(saved);
       setDraft(saved);
@@ -124,10 +114,10 @@ export default function LeadManagementScreen() {
     Object.entries(draft.rules).every(([id, item]) => item === original?.rules[id] || item.mode !== 'queue' || item.queue.some((uid) => memberName(uid)));
   const ownerLabel = (item: SourceRule) => {
     if (item.mode === 'queue') return memberName(item.nextId) || 'Очередь пуста';
-    if (item.mode === 'duty') return memberName(item.duty[activeWeek]) || 'Дежурный не назначен';
+    if (item.mode === 'duty') return memberName(item.currentDutyId) || 'Дежурный не назначен';
     return 'Назначаются вручную';
   };
-  const chooseSource = (id: string) => { setSelectedSource(id); setEmployee(''); setWeekOffset(0); };
+  const chooseSource = (id: string) => { setSelectedSource(id); setEmployee(''); };
 
   function removeDraftSource(id: string) {
     if (!draft || original?.sources[id]) return;
@@ -143,7 +133,7 @@ export default function LeadManagementScreen() {
 
   return (
     <div className="nx-page nx-scroll-y">
-      <div className="nx-page-inner" data-wide="">
+      <div className="nx-page-inner nld-management-page" data-wide="" data-calendar={section === 'Календарь' || undefined}>
         <header className="nx-page-head">
           <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
           <h1>Управление заявками</h1>
@@ -166,8 +156,8 @@ export default function LeadManagementScreen() {
               </div>}
             </div>
             {error && <div className="nld-error" role="alert">{error}</div>}
-            {section === 'Распределение' ? (
-              <div className="nld-rule-layout">
+            {section !== 'Источники' ? (
+              <div className="nld-rule-layout" data-calendar={section === 'Календарь' || undefined}>
                 <div className="nx-label nld-source-select">Сайт или источник
                   <Select label="Сайт или источник" value={selectedSource} onChange={chooseSource}
                     groups={[{ options: Object.entries(draft.sources).map(([id, entry]) => ({ value: id, label: domain(entry.url) || entry.label || id })) }]} />
@@ -190,7 +180,7 @@ export default function LeadManagementScreen() {
                   })}
                 </aside>
                 <div className="nld-rule-content">
-                <section className="nld-panel" aria-labelledby="distribution-heading">
+                {section === 'Распределение' && <section className="nld-panel" aria-labelledby="distribution-heading">
                   <div className="nld-rule-header">
                     <div>
                       <p className="nld-meta">{source?.label || selectedSource}</p>
@@ -210,8 +200,8 @@ export default function LeadManagementScreen() {
                   <p className="nld-hint">{rule.mode === 'queue' ? 'Каждая новая заявка передаётся следующему менеджеру. После последнего очередь начинается снова.' :
                     rule.mode === 'duty' ? 'Неделя начинается в понедельник по Москве. При повторном обращении клиента прошлой недели заявку видит и текущий дежурный.' :
                       'Заявки остаются без ответственного, пока сотрудник не возьмёт их или руководитель не назначит менеджера.'}</p>
-                </section>
-                {rule.mode === 'queue' && (
+                </section>}
+                {section === 'Распределение' && rule.mode === 'queue' && (
                   <section className="nld-panel" aria-labelledby="queue-heading">
                     <h2 id="queue-heading">Очередь менеджеров</h2>
                     <p className="nld-hint">{rule.queue !== original.rules[selectedSource]?.queue ? 'После изменения состава очередь начнётся с первого в списке.' :
@@ -235,33 +225,10 @@ export default function LeadManagementScreen() {
                     </div>
                   </section>
                 )}
-                {rule.mode === 'duty' && (
-                  <section className="nld-panel" aria-labelledby="duty-heading">
-                    <div className="nld-panel-head"><h2 id="duty-heading">График дежурств</h2>
-                      <div className="nld-inline">
-                        <button type="button" className="nx-icon-btn" aria-label="Предыдущие недели" onClick={() => setWeekOffset(weekOffset - WEEKS_ON_PAGE)}><ChevronLeft size={16} /></button>
-                        <button type="button" className="nx-ghost" disabled={!weekOffset} onClick={() => setWeekOffset(0)}>Текущая неделя</button>
-                        <button type="button" className="nx-icon-btn" aria-label="Следующие недели" onClick={() => setWeekOffset(weekOffset + WEEKS_ON_PAGE)}><ChevronRight size={16} /></button>
-                      </div>
-                    </div>
-                    <p className="nld-hint">На неделе без дежурного новые заявки остаются без ответственного.</p>
-                    <div className="nld-calendar">
-                      {Array.from({ length: WEEKS_ON_PAGE }, (_, index) => {
-                        const week = dateAfter(activeWeek, (weekOffset + index) * 7);
-                        const id = rule.duty[week];
-                        return <div key={week} className="nld-week">
-                          <span>{weekLabel(week)}{week === activeWeek && <small>Текущая неделя</small>}</span>
-                          <LeadPersonSelect label={`Дежурный · ${weekLabel(week)}`} value={id || ''} disabled={pending}
-                            emptyLabel="Дежурный не назначен" unavailable="Сотрудник без доступа" people={managers}
-                            onChange={(value) => {
-                              const duty = { ...rule.duty };
-                              if (value) duty[week] = value; else delete duty[week];
-                              patchRule({ duty });
-                            }} />
-                        </div>;
-                      })}
-                    </div>
-                  </section>
+                {(section === 'Календарь' || rule.mode === 'duty') && (
+                  <LeadDutyCalendar key={selectedSource} duty={rule.duty} absences={draft.absences || []}
+                    today={live?.currentDay || original.currentDay || activeWeek} managers={managers} disabled={pending}
+                    onDutyChange={(duty) => patchRule({ duty })} onAbsencesChange={(absences) => patch({ absences })} />
                 )}
                 </div>
               </div>

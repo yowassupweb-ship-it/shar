@@ -23,7 +23,8 @@ from app.modules.integrations.cards import post_card, update_card
 from app.modules.integrations.router import _require_integration_key
 
 from .routing import (
-    BUILTIN, MODES, SETTINGS_KEY, assign, can_manage, can_work, clean_sources, managers, settings, week_start,
+    BUILTIN, MODES, MOSCOW, SETTINGS_KEY, absent_on, assign, can_manage, can_work, clean_absences, clean_sources,
+    duty_on, managers, next_in_queue, settings, week_start,
 )
 
 router = APIRouter()
@@ -105,17 +106,19 @@ def get_settings(me: Identity = Depends(require_tool)):
     }
     if view["canManage"]:
         people = managers()
-        current_week = week_start(datetime.now(timezone.utc)).isoformat()
+        now = datetime.now(timezone.utc)
+        current_week, current_day = week_start(now).isoformat(), now.astimezone(MOSCOW).date().isoformat()
+        absent = absent_on(s["absences"], current_day)
+        present = people.keys() - absent.keys()
         rules = {}
         for site, rule in s["rules"].items():
-            queue = [uid for uid in rule["queue"] if uid in people]
-            duty_id = rule["duty"].get(current_week)
             rules[site] = {
-                **rule, "nextId": rule.get("nextId") if rule.get("nextId") in queue else next(iter(queue), None),
-                "currentDutyId": duty_id if duty_id in people else None,
+                **rule, "nextId": next_in_queue(rule, present),
+                "currentDutyId": duty_on(rule["duty"].get(current_week), present, absent),
             }
         view.update(
-            rules=rules, revision=s["revision"], currentWeek=current_week, overview=overview,
+            rules=rules, revision=s["revision"], currentWeek=current_week, currentDay=current_day,
+            overview=overview, absences=s["absences"],
             managers=[{"id": id_, "name": u.get("name") or u.get("username") or id_} for id_, u in people.items()],
         )
     return view
@@ -180,7 +183,9 @@ def put_settings(body: dict = Body(...), me: Identity = Depends(require_manageme
         rules = {site: previous_rules.get(site, empty) for site in sources}
         for site, config in configs.items():
             rules[site] = _clean_rule(config, rules[site], eligible)
-        return {**state, "sources": sources, "routes": normalized_routes, "rules": rules, "revision": state["revision"] + 1}
+        absences = clean_absences(body["absences"], state["absences"], eligible) if "absences" in body else state["absences"]
+        return {**state, "sources": sources, "routes": normalized_routes, "rules": rules, "absences": absences,
+                "revision": state["revision"] + 1}
 
     kv.update(SETTINGS_KEY, {}, save)
     _changed(None)
@@ -341,7 +346,7 @@ def receive_lead(request: Request, payload: Dict[str, Any] = Body(...)):
         if not source["enabled"]:
             raise HTTPException(400, "Источник выключен")
         rule = s["rules"][site]
-        assignee, routing, after = assign(cur, lead, rule, set(people), now)
+        assignee, routing, after = assign(cur, lead, rule, set(people), now, s["absences"])
         lead.update(id=lead_id, routing={**routing, "initialAssigneeId": assignee})
         cur.execute(
             "INSERT INTO site_leads (id, site, kind, data, created_at, assignee_id, chat_id) "
