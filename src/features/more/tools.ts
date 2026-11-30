@@ -1,5 +1,5 @@
-import { ListChecks, type LucideIcon } from 'lucide-react';
-import { AdminToolIcon, CoreIcon, GuideToolIcon, LeadsToolIcon, SearchToolIcon, SettingsToolIcon, SocialToolIcon, StudioToolIcon, UtmToolIcon } from '@/shared/ui/CoreIcon';
+import type { LucideIcon } from 'lucide-react';
+import { AdminToolIcon, CoreIcon, GuideToolIcon, LeadManagementToolIcon, LeadsToolIcon, SearchToolIcon, SettingsToolIcon, SocialToolIcon, StudioToolIcon, UtmToolIcon } from '@/shared/ui/CoreIcon';
 import { paths } from '@/shared/navigation/routes';
 
 /**
@@ -34,7 +34,7 @@ export const TOOLS: Tool[] = [
   { id: 'spotlight', name: 'Поиск', hint: 'Поиск по всему Шару: чаты, люди, файлы, история', href: '#search', icon: SearchToolIcon, tint: ['#7dd3fc', '#2563eb'], standard: true, browserOnly: true },
   { id: 'utm-generator', name: 'Генератор UTM', hint: 'Ссылки с метками для рекламы', href: paths.utm, icon: UtmToolIcon, tint: ['#e879f9', '#db2777'] },
   { id: 'site-leads', name: 'Заявки', hint: 'Входящие обращения, ответственные и статусы', href: paths.leads, icon: LeadsToolIcon, tint: ['#5eead4', '#0f766e'] },
-  { id: 'manage-leads', name: 'Управление заявками', hint: 'Источники, очередь и график дежурств', href: paths.leadManagement, icon: ListChecks, tint: ['#5eead4', '#0f766e'] },
+  { id: 'manage-leads', name: 'Управление заявками', hint: 'Источники, очередь и график дежурств', href: paths.leadManagement, icon: LeadManagementToolIcon, tint: ['#5eead4', '#0f766e'] },
   { id: 'social', name: 'Соцсети', hint: 'Сообщения и комментарии из ВКонтакте и MAX — ответ из Шара', href: paths.social, icon: SocialToolIcon, tint: ['#7dd3fc', '#0284c7'] },
   // Чат с агентами. Не стандартный и не только для админа: админ видит сразу, остальным выдаёт админ (enabledTools).
   { id: 'core', name: 'Ядро', hint: 'Чат с агентами Шара: задачи, документы, ответы с ходом работы', href: paths.core, icon: CoreIcon, tint: ['#a78bfa', '#4f46e5'] },

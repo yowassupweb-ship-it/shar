@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Hand, Mail, MessageSquare, Phone, RotateCcw, Settings2 } from 'lucide-react';
-import { LeadsToolIcon } from '@/shared/ui/CoreIcon';
+import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Hand, Mail, MessageSquare, Phone, RotateCcw } from 'lucide-react';
+import { LeadManagementToolIcon, LeadsToolIcon } from '@/shared/ui/CoreIcon';
 import { useChatStore } from '@/features/chat';
 import { links, paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
@@ -122,7 +122,7 @@ export default function LeadsScreen() {
         <header className="nx-page-head">
           <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
           <h1>Заявки</h1>
-          {canManage && <Link className="nx-ghost nx-page-tools" to={paths.leadManagement}><Settings2 size={16} aria-hidden="true" /> Управление заявками</Link>}
+          {canManage && <Link className="nx-ghost nx-page-tools" to={paths.leadManagement}><LeadManagementToolIcon size={20} /> Управление заявками</Link>}
         </header>
         <div className="nld-bar">
           <nav className="nx-segment" aria-label="Статус">

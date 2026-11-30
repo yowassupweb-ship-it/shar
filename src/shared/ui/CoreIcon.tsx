@@ -43,6 +43,7 @@ const V = '?v=1';
 export const SearchToolIcon = imageIcon(`/icons/tool-icons/search.png${V}`, 'SearchToolIcon');
 export const UtmToolIcon = imageIcon(`/icons/tool-icons/utm-gen.png${V}`, 'UtmToolIcon');
 export const LeadsToolIcon = imageIcon(`/icons/tool-icons/zayavki.png${V}`, 'LeadsToolIcon', 1.15);
+export const LeadManagementToolIcon = imageIcon(`/icons/tool-icons/manage-leads.png${V}`, 'LeadManagementToolIcon');
 export const SocialToolIcon = imageIcon(`/icons/tool-icons/social.png${V}`, 'SocialToolIcon', 1.15);
 export const StudioToolIcon = imageIcon(`/icons/tool-icons/studio.png${V}`, 'StudioToolIcon');
 export const GuideToolIcon = imageIcon(`/icons/tool-icons/instructions.png${V}`, 'GuideToolIcon');
