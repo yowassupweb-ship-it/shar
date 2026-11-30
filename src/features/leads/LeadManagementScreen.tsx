@@ -4,9 +4,12 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleDot, Globe2, Plus,
 import { chatTitle, isGroupChat, useChatStore } from '@/features/chat';
 import { paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
+import { Avatar } from '@/shared/ui/Avatar';
+import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { formatLeadDate, loadLeadSettings, saveLeadSettings, type DistributionMode, type LeadManagement, type LeadRules, type SourceRule } from './api';
+import { LeadPersonSelect } from './LeadPersonSelect';
 import './leads.css';
 
 const MODES: { id: DistributionMode; label: string }[] = [
@@ -115,6 +118,7 @@ export default function LeadManagementScreen() {
   const activeEmployee = employee && !rule.queue.includes(employee) ? employee : '';
   const validSource = Boolean(draft && /^[a-z][a-z0-9_-]{0,31}$/.test(sourceId.trim().toLowerCase()) && !Object.hasOwn(draft.sources, sourceId.trim().toLowerCase()));
   const managers = original?.managers || [];
+  const available = managers.filter((person) => !rule.queue.includes(person.id));
   const memberName = (id?: string | null) => managers.find((person) => person.id === id)?.name;
   const valid = draft && Object.values(draft.sources).every((source) => source.label.trim()) &&
     Object.entries(draft.rules).every(([id, item]) => item === original?.rules[id] || item.mode !== 'queue' || item.queue.some((uid) => memberName(uid)));
@@ -164,11 +168,10 @@ export default function LeadManagementScreen() {
             {error && <div className="nld-error" role="alert">{error}</div>}
             {section === 'Распределение' ? (
               <div className="nld-rule-layout">
-                <label className="nx-label nld-source-select">Сайт или источник
-                  <select className="nx-field" value={selectedSource} onChange={(e) => chooseSource(e.target.value)}>
-                    {Object.entries(draft.sources).map(([id, entry]) => <option key={id} value={id}>{domain(entry.url) || entry.label || id}</option>)}
-                  </select>
-                </label>
+                <div className="nx-label nld-source-select">Сайт или источник
+                  <Select label="Сайт или источник" value={selectedSource} onChange={chooseSource}
+                    groups={[{ options: Object.entries(draft.sources).map(([id, entry]) => ({ value: id, label: domain(entry.url) || entry.label || id })) }]} />
+                </div>
                 <aside className="nld-source-rail" aria-label="Выберите сайт для распределения">
                   <h2>Сайты и источники</h2>
                   {Object.entries(draft.sources).map(([id, entry]) => {
@@ -216,18 +219,18 @@ export default function LeadManagementScreen() {
                     <ol className="nld-roster">
                       {rule.queue.map((id, index) => {
                         const name = memberName(id) || 'Сотрудник без доступа';
-                        return <li key={id}><span>{name}</span><div className="nld-inline">
+                        return <li key={id}><div className="nld-roster-entry"><span className="nld-inline">
+                          <Avatar name={name} seed={id} src={users[id]?.avatar} person size={24} />{name}
+                        </span><div className="nld-inline">
                           <button type="button" className="nx-icon-btn" aria-label={`Поднять: ${name}`} disabled={pending || index === 0} onClick={() => move(rule.queue, index, -1)}><ArrowUp size={16} /></button>
                           <button type="button" className="nx-icon-btn" aria-label={`Опустить: ${name}`} disabled={pending || index === rule.queue.length - 1} onClick={() => move(rule.queue, index, 1)}><ArrowDown size={16} /></button>
                           <button type="button" className="nx-icon-btn nld-remove" aria-label={`Убрать из очереди: ${name}`} disabled={pending} onClick={() => patchRule({ queue: rule.queue.filter((uid) => uid !== id) })}><Trash2 size={16} /></button>
-                        </div></li>;
+                        </div></div></li>;
                       })}
                     </ol>
                     <div className="nld-inline">
-                      <select className="nx-field" aria-label="Сотрудник для очереди" value={activeEmployee} disabled={pending} onChange={(e) => setEmployee(e.target.value)}>
-                        <option value="">Выберите сотрудника</option>
-                        {managers.filter((person) => !rule.queue.includes(person.id)).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-                      </select>
+                      <LeadPersonSelect label="Сотрудник для очереди" value={activeEmployee} onChange={setEmployee}
+                        placeholder={available.length ? 'Выберите сотрудника' : 'Нет доступных сотрудников'} people={available} disabled={pending} />
                       <button type="button" className="nx-ghost" disabled={pending || !activeEmployee} onClick={() => { patchRule({ queue: [...rule.queue, activeEmployee] }); setEmployee(''); }}><Plus size={16} aria-hidden="true" /> Добавить</button>
                     </div>
                   </section>
@@ -246,18 +249,16 @@ export default function LeadManagementScreen() {
                       {Array.from({ length: WEEKS_ON_PAGE }, (_, index) => {
                         const week = dateAfter(activeWeek, (weekOffset + index) * 7);
                         const id = rule.duty[week];
-                        return <label key={week} className="nld-week">
+                        return <div key={week} className="nld-week">
                           <span>{weekLabel(week)}{week === activeWeek && <small>Текущая неделя</small>}</span>
-                          <select className="nx-field" value={id || ''} disabled={pending} onChange={(e) => {
-                            const duty = { ...rule.duty };
-                            if (e.target.value) duty[week] = e.target.value; else delete duty[week];
-                            patchRule({ duty });
-                          }}>
-                            <option value="">Дежурный не назначен</option>
-                            {id && !memberName(id) && <option value={id}>Сотрудник без доступа</option>}
-                            {managers.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-                          </select>
-                        </label>;
+                          <LeadPersonSelect label={`Дежурный · ${weekLabel(week)}`} value={id || ''} disabled={pending}
+                            emptyLabel="Дежурный не назначен" unavailable="Сотрудник без доступа" people={managers}
+                            onChange={(value) => {
+                              const duty = { ...rule.duty };
+                              if (value) duty[week] = value; else delete duty[week];
+                              patchRule({ duty });
+                            }} />
+                        </div>;
                       })}
                     </div>
                   </section>
@@ -277,13 +278,15 @@ export default function LeadManagementScreen() {
                     <div className="nld-source-fields">
                       <label className="nx-label">Название<input className="nx-field" maxLength={80} required value={source.label} disabled={pending} onChange={(e) => edit({ label: e.target.value })} /></label>
                       <label className="nx-label">Адрес сайта<input className="nx-field" type="url" placeholder="https://example.ru" value={source.url} disabled={pending} onChange={(e) => edit({ url: e.target.value })} /></label>
-                      <label className="nx-label">Чат для карточек
-                        <select className="nx-field" value={chatId || ''} disabled={pending} onChange={(e) => patch({ routes: { ...draft.routes, [id]: e.target.value || null } })}>
-                          <option value="">Без публикации в чат</option>
-                          {chatId && !options.some((chat) => chat.id === chatId) && <option value={chatId}>{original.chats[id]?.title || 'Текущий чат'}</option>}
-                          {options.map((chat) => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
-                        </select>
-                      </label>
+                      <div className="nx-label">Чат для карточек
+                        <Select label={`Чат для карточек · ${source.label || id}`} value={chatId || ''} disabled={pending}
+                          onChange={(value) => patch({ routes: { ...draft.routes, [id]: value || null } })}
+                          groups={[{ options: [
+                            { value: '', label: 'Без публикации в чат' },
+                            ...(chatId && !options.some((chat) => chat.id === chatId) ? [{ value: chatId, label: original.chats[id]?.title || 'Текущий чат' }] : []),
+                            ...options.map((chat) => ({ value: chat.id, label: chat.title })),
+                          ] }]} />
+                      </div>
                       <label className="nld-inline"><input type="checkbox" checked={source.enabled} disabled={pending} onChange={(e) => edit({ enabled: e.target.checked })} /> Принимать заявки</label>
                       <p className="nld-hint">{at ? `Последняя заявка · ${formatLeadDate(at)} МСК` : 'Заявок от источника пока нет.'}</p>
                       {!original.sources[id] && <div><button className="nx-ghost nld-remove" type="button" disabled={pending} onClick={() => removeDraftSource(id)}>Убрать новый источник</button></div>}

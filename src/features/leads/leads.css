@@ -15,7 +15,7 @@
 .nld-bar,.nld-inline,.nld-pages,.nld-management-bar,.nld-panel-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .nld-bar{margin-bottom:var(--space-4)}
 .nld-bar .nx-search{flex:1 1 13rem}
-.nld-bar .nx-field,.nld-inline .nx-field{width:auto;min-width:0;max-width:100%}
+.nld-bar .nx-select,.nld-inline .nx-select,.nld-inline .nx-field{width:auto;min-width:0;max-width:100%}
 .nld-count{margin-left:var(--space-1);font-variant-numeric:tabular-nums;color:var(--text-muted)}
 .nld-workspace{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start;gap:var(--space-4)}
 .nld-inbox,.nld-list,.nld-detail,.nld-management,.nld-panel,.nld-calendar{display:grid;gap:var(--space-2);min-width:0}
@@ -64,8 +64,7 @@
 .nld-roster{display:grid;gap:var(--space-2);margin:0;padding-inline-start:var(--space-6)}
 .nld-roster:empty{display:none}
 .nld-roster li{border-bottom:1px solid var(--border-color);padding-block:var(--space-1)}
-.nld-roster li>span{display:inline-block;overflow-wrap:anywhere}
-.nld-roster li>.nld-inline{display:inline-flex;margin-inline-start:var(--space-3)}
+.nld-roster-entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--space-2);overflow-wrap:anywhere}
 .nld-remove{color:var(--state-danger)}
 .nld-week,.nld-source summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:var(--space-3);padding:var(--space-2) 0;border-bottom:1px solid var(--border-color)}
 .nld-week small{display:block;color:var(--accent-color);font-size:var(--text-xs)}
@@ -73,7 +72,7 @@
 .nld-source summary code,.nld-source summary span{font-size:var(--text-xs);color:var(--text-muted)}
 .nld-source-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);padding:var(--space-3) 0}
 .nld-source-fields .nld-hint{grid-column:1 / -1}
-.nld-detail .nx-field,.nld-panel .nx-field{min-width:0}
+.nld-detail .nx-field,.nld-panel .nx-field,.nld-week .nx-select{min-width:0}
 @media(hover:hover){
   .cxl-lead-contacts a:hover,.cxl-lead-links a:hover,.nld-chatlink:hover{text-decoration:underline}
   .nld-list-row:not([aria-pressed=true]):hover,.nld-source summary:hover{background:var(--surface-hover)}

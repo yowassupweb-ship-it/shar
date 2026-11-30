@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { X } from 'lucide-react';
 import { visibleBox } from '@/shared/platform/viewport';
+import { SearchField } from './SearchField';
 
 /**
  * Оверлеи нового шара: меню, диалог подтверждения, лист.
@@ -49,8 +50,9 @@ function scrimDismiss(onClose: () => void) {
 export type MenuAnchor = { x: number; y: number } | { element: HTMLElement; align?: 'start' | 'end'; side?: 'below' | 'above' };
 
 /** Меню у точки (контекстное) или у кнопки. Пункты — `.nx-menu-item`. */
-export function Menu({ anchor, onClose, label, children, compact, minWidth, tall }: {
+export function Menu({ anchor, onClose, label, children, compact, minWidth, tall, search }: {
   anchor: MenuAnchor; onClose: () => void; label: string; children: ReactNode;
+  search?: { label: string; value: string; onChange: (value: string) => void };
   /** Высокое меню (календарь с временем): не режется на 440px, прокручивается только когда не влезает в окно. */
   tall?: boolean;
   /** Короткое меню — по ширине содержимого. */
@@ -59,6 +61,7 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
   minWidth?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const hasSearch = Boolean(search);
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', top: 0, left: 0, ...(minWidth ? { minWidth } : {}) });
   useRestoreFocus();
   useEscape(onClose);
@@ -115,8 +118,13 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
       top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ['--origin' as string]: origin,
       ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: 'auto' } : {}),
     });
-    el.querySelector<HTMLElement>('.nx-menu-item:not(:disabled)')?.focus({ preventScroll: true });
   }, [anchor, minWidth]);
+
+  useLayoutEffect(() => {
+    if (style.visibility !== 'hidden') {
+      ref.current?.querySelector<HTMLElement>(hasSearch ? '.nx-menu-search input' : '.nx-menu-item:not(:disabled)')?.focus({ preventScroll: true });
+    }
+  }, [anchor, hasSearch, style.visibility]);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -147,6 +155,13 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
   }, [onClose, anchor]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    const inSearch = e.target instanceof HTMLInputElement;
+    if (inSearch && e.key === 'Enter') {
+      e.preventDefault();
+      ref.current?.querySelector<HTMLButtonElement>('.nx-menu-item:not(:disabled)')?.click();
+      return;
+    }
+    if (inSearch && (e.key === 'Home' || e.key === 'End')) return;
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('.nx-menu-item:not(:disabled)') || []);
@@ -155,25 +170,31 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
     const next = e.key === 'Home' ? 0
       : e.key === 'End' ? items.length - 1
         : e.key === 'ArrowDown' ? (i + 1) % items.length
-          : (i - 1 + items.length) % items.length;
+          : i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length;
     items[next].focus();
   };
 
   const root = overlayRoot();
   if (!root) return null;
   return createPortal(
-    <div ref={ref} className="nx-menu" data-size={compact ? 'compact' : undefined} data-tall={tall ? 'true' : undefined} role="menu" aria-label={label} style={style} onKeyDown={onKeyDown}>
-      {children}
+    <div ref={ref} className="nx-menu" data-size={compact ? 'compact' : undefined} data-tall={tall ? 'true' : undefined} role={search ? 'dialog' : 'menu'} aria-label={label} style={style} onKeyDown={onKeyDown}>
+      {search ? <>
+        <div className="nx-menu-search">
+          <SearchField placeholder={search.label} value={search.value} onChange={search.onChange} />
+        </div>
+        <div role="menu" aria-label={label}>{children}</div>
+      </> : children}
     </div>,
     root,
   );
 }
 
-export function MenuItem({ icon, children, onSelect, tone, disabled }: {
-  icon?: ReactNode; children: ReactNode; onSelect: () => void; tone?: 'danger'; disabled?: boolean;
+export function MenuItem({ icon, children, onSelect, tone, disabled, checked }: {
+  icon?: ReactNode; children: ReactNode; onSelect: () => void; tone?: 'danger'; disabled?: boolean; checked?: boolean;
 }) {
   return (
-    <button type="button" role="menuitem" className="nx-menu-item" data-tone={tone} disabled={disabled} onClick={onSelect}>
+    <button type="button" role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked}
+      className="nx-menu-item" data-tone={tone} disabled={disabled} onClick={onSelect}>
       {icon}
       <span>{children}</span>
     </button>

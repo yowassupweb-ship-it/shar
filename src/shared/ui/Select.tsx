@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { Menu, MenuItem, type MenuAnchor } from './overlay';
 
-export interface SelectOption { value: string; label: string; /** Вложенный пункт (подотдел) — со сдвигом. */ indent?: boolean }
+export interface SelectOption { value: string; label: string; icon?: ReactNode; /** Вложенный пункт (подотдел) — со сдвигом. */ indent?: boolean }
 export interface SelectGroup { label?: string; options: SelectOption[] }
 
 /**
@@ -10,7 +10,7 @@ export interface SelectGroup { label?: string; options: SelectOption[] }
  * заголовки групп, управление с клавиатуры (↑ ↓ Enter Esc). Список не уже своей кнопки.
  * `placeholder` показывается, пока значение не выбрано (пустая строка).
  */
-export function Select({ value, onChange, groups, label, placeholder, className, disabled }: {
+export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel }: {
   value: string;
   onChange: (value: string) => void;
   groups: SelectGroup[];
@@ -19,9 +19,22 @@ export function Select({ value, onChange, groups, label, placeholder, className,
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  searchLabel?: string;
 }) {
   const [anchor, setAnchor] = useState<(MenuAnchor & { element: HTMLElement }) | null>(null);
+  const [query, setQuery] = useState('');
   const current = groups.flatMap((g) => g.options).find((o) => o.value === value);
+  const normalize = (text: string) => text.toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  const terms = normalize(query.trim()).split(/\s+/).filter(Boolean);
+  const shown = terms.length ? groups.map((group) => ({ ...group, options: group.options.filter((option) =>
+    terms.every((term) => normalize(option.label).includes(term)),
+  ) })).filter((group) => group.options.length) : groups;
+
+  function close() {
+    anchor?.element.focus({ preventScroll: true });
+    setAnchor(null);
+    setQuery('');
+  }
 
   return (
     <>
@@ -30,26 +43,32 @@ export function Select({ value, onChange, groups, label, placeholder, className,
         className={`nx-select${className ? ` ${className}` : ''}`}
         data-empty={current ? undefined : 'true'}
         aria-label={label}
-        aria-haspopup="menu"
+        aria-description={current?.label}
+        aria-haspopup={searchLabel ? 'dialog' : 'menu'}
         aria-expanded={Boolean(anchor)}
         disabled={disabled}
-        onClick={(e) => setAnchor(anchor ? null : { element: e.currentTarget, align: 'start' })}
+        onClick={(e) => { if (anchor) close(); else setAnchor({ element: e.currentTarget, align: 'start' }); }}
       >
-        <span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span>
+        <span className="nx-select-display">{current?.icon}<span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span></span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       {anchor && (
-        <Menu anchor={anchor} label={label} onClose={() => setAnchor(null)} minWidth={anchor.element.getBoundingClientRect().width}>
-          {groups.map((group, i) => (
-            <div key={group.label ?? i} role="presentation">
+        <Menu anchor={anchor} label={label} onClose={close} minWidth={anchor.element.getBoundingClientRect().width}
+          search={searchLabel ? { label: searchLabel, value: query, onChange: setQuery } : undefined}>
+          {!shown.length && <div className="nx-menu-label" role="status">Ничего не найдено</div>}
+          {shown.map((group, i) => (
+            <div key={group.label ?? i} role="group" aria-label={group.label}>
               {group.label && <div className="nx-menu-label" role="presentation">{group.label}</div>}
               {group.options.map((o) => (
                 <MenuItem
                   key={o.value}
-                  icon={o.value === value ? <Check size={15} /> : <span className="nx-menu-blank" aria-hidden="true" />}
-                  onSelect={() => { setAnchor(null); if (o.value !== value) onChange(o.value); }}
+                  checked={o.value === value}
+                  icon={o.icon || (o.value === value ? <Check size={15} aria-hidden="true" /> : <span className="nx-menu-blank" aria-hidden="true" />)}
+                  onSelect={() => { close(); if (o.value !== value) onChange(o.value); }}
                 >
-                  <span style={o.indent ? { paddingLeft: 12 } : undefined}>{o.label}</span>
+                  <span className="nx-select-option" style={o.indent ? { paddingLeft: 12 } : undefined}>
+                    {o.label}{o.icon && o.value === value && <Check size={15} aria-hidden="true" />}
+                  </span>
                 </MenuItem>
               ))}
             </div>

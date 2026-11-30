@@ -6,6 +6,7 @@ import { useChatStore } from '@/features/chat';
 import { links, paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
 import { SearchField } from '@/shared/ui/SearchField';
+import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { MailLink } from '@/features/mail';
@@ -13,10 +14,15 @@ import {
   canActOnLead, changeLead, formatLeadDate, getLead, LEADS_PAGE_SIZE, listLeads, loadLeadSettings, STATUS_LABEL,
   type Lead, type LeadChange, type LeadManagement, type LeadScope, type LeadSettings, type LeadStatus,
 } from './api';
+import { LeadPersonSelect } from './LeadPersonSelect';
 import './leads.css';
 
 const FILTERS: { id: LeadStatus | ''; label: string }[] = [
   { id: '', label: 'Все' }, { id: 'new', label: 'Новые' }, { id: 'work', label: 'В работе' }, { id: 'done', label: 'Закрытые' },
+];
+const SCOPES = [
+  { value: '', label: 'Все обращения' }, { value: 'mine', label: 'Мои и по дежурству' },
+  { value: 'unassigned', label: 'Без ответственного' }, { value: 'repeat', label: 'Повторные' },
 ];
 
 const FIELD_LABEL: [keyof Lead['fields'], string][] = [
@@ -128,14 +134,11 @@ export default function LeadsScreen() {
             ))}
           </nav>
           <SearchField value={q} onChange={(value) => { setQ(value); setPage(0); }} placeholder="Имя, телефон, тур" label="Поиск по заявкам" />
-          <select className="nx-field" aria-label="Источник" value={site} onChange={(e) => filterBy('site', e.target.value)}>
-            <option value="">Все источники</option>
-            {Object.entries(settings?.sources || {}).map(([id, source]) => <option key={id} value={id}>{source.url ? source.url.replace(/^https:\/\//, '') : source.label}</option>)}
-          </select>
-          <select className="nx-field" aria-label="Распределение" value={scope} onChange={(e) => filterBy('scope', e.target.value)}>
-            <option value="">Все обращения</option><option value="mine">Мои и по дежурству</option>
-            <option value="unassigned">Без ответственного</option><option value="repeat">Повторные</option>
-          </select>
+          <Select label="Источник" value={site} onChange={(value) => filterBy('site', value)} groups={[{ options: [
+            { value: '', label: 'Все источники' },
+            ...Object.entries(settings?.sources || {}).map(([value, source]) => ({ value, label: source.url.replace(/^https:\/\//, '') || source.label })),
+          ] }]} />
+          <Select label="Распределение" value={scope} onChange={(value) => filterBy('scope', value)} groups={[{ options: SCOPES }]} />
         </div>
         <div className="nld-workspace" data-open={selected ? '' : undefined}>
           <section className="nld-inbox" aria-label="Список заявок" aria-busy={loading}>
@@ -185,13 +188,11 @@ export default function LeadsScreen() {
                       <LeadDetails lead={current} base={settings?.sources[current.site]?.url} />
                       {current.previousLeadId && <Link className="nld-chatlink" to={links.lead(current.previousLeadId)}>Заявка клиента за прошлую неделю <ChevronRight size={14} aria-hidden="true" /></Link>}
                       {management ? (
-                        <label className="nx-label">Ответственный
-                          <select className="nx-field" disabled={busy} value={current.assigneeId || ''} onChange={(e) => update(current, { assigneeId: e.target.value || null })}>
-                            <option value="">Без ответственного</option>
-                            {current.assigneeId && !management.managers.some((u) => u.id === current.assigneeId) && <option value={current.assigneeId}>{current.assigneeName || 'Недоступный сотрудник'}</option>}
-                            {management.managers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                          </select>
-                        </label>
+                        <div className="nx-label">Ответственный
+                          <LeadPersonSelect label="Ответственный" disabled={busy} value={current.assigneeId || ''} people={management.managers}
+                            emptyLabel="Без ответственного" unavailable={current.assigneeName || 'Недоступный сотрудник'}
+                            onChange={(value) => update(current, { assigneeId: value || null })} />
+                        </div>
                       ) : <p className="nld-meta">{current.assigneeName ? `Ответственный · ${current.assigneeName}` : 'Без ответственного'}</p>}
                       <div className="cxl-lead-foot">
                         {current.chatId && current.messageId && <Link className="nld-chatlink" to={links.chat(current.chatId)}><MessageSquare size={14} aria-hidden="true" /> Обсуждение</Link>}
