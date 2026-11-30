@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from app.core import schema
 from app.core.db import db
-from app.core.db.connection import PSYCOPG_VERSION, Json
+from app.core.db.connection import PSYCOPG_VERSION, Json, RealDictCursor
 
 log = logging.getLogger("shar.kv")
 
@@ -44,6 +44,11 @@ def update(key: str, default: Any, fn: Callable[[Any], Any]) -> Any:
 
     Строка блокируется на время вызова fn: параллельные update() ждут своей очереди и
     видят уже изменённое значение. fn должна быть быстрой и без обращений к сети."""
+    return update_with_cursor(key, default, lambda value, _cur: fn(value))
+
+
+def update_with_cursor(key: str, default: Any, fn: Callable[[Any, Any], Any]) -> Any:
+    """Изменить настройку и зависимые строки в одной транзакции."""
     conn = db.conn._get_thread_conn()
     if PSYCOPG_VERSION == 3:
         with conn.transaction():
@@ -62,13 +67,13 @@ def update(key: str, default: Any, fn: Callable[[Any], Any]) -> Any:
 
 
 def _update_locked(conn, key: str, default: Any, fn: Callable[[Any], Any]) -> Any:
-    with conn.cursor() as cur:
+    with (conn.cursor() if PSYCOPG_VERSION == 3 else conn.cursor(cursor_factory=RealDictCursor)) as cur:
         cur.execute("INSERT INTO app_kv (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", (key, Json(default)))
         cur.execute("SELECT value FROM app_kv WHERE key = %s FOR UPDATE", (key,))
         row = cur.fetchone()
         current = row["value"] if isinstance(row, dict) else row[0]
         if isinstance(current, str):
             current = json.loads(current)
-        new_value = fn(current)
+        new_value = fn(current, cur)
         cur.execute("UPDATE app_kv SET value = %s, updated_at = NOW() WHERE key = %s", (Json(new_value), key))
         return new_value

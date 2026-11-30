@@ -80,7 +80,7 @@ def send_notification_endpoint(user_id: str, notification_data: dict, me: Identi
     return send_notification_message(user_id, notification_data)
 
 
-def send_notification_message(user_id: str, notification_data: dict):
+def send_notification_message(user_id: str, notification_data: dict, *, message_id: str | None = None):
     """Отправить уведомление в чат уведомлений пользователя (для кода сервера)."""
     
     # Получаем или создаем чат уведомлений
@@ -121,7 +121,7 @@ def send_notification_message(user_id: str, notification_data: dict):
         logger.warning("[notifications] author resolve failed for %s: %s", user_id, exc)
 
     new_message = {
-        "id": str(uuid.uuid4()),
+        "id": message_id or str(uuid.uuid4()),
         "chat_id": notifications_chat['id'],
         "author_id": message_author_id,
         "author_name": "Система",
@@ -152,7 +152,7 @@ def send_notification_message(user_id: str, notification_data: dict):
 
     saved_message = None
     try:
-        saved_message = db.add_message(new_message)
+        saved_message = db.add_message(new_message, if_new=bool(message_id))
     except Exception as exc:
         if new_message.get("linked_event_id"):
             logger.warning("[notifications] add_message failed with linked_event_id, fallback without it: %s", exc)
@@ -167,6 +167,8 @@ def send_notification_message(user_id: str, notification_data: dict):
         fallback_message.pop("linked_event_id", None)
         saved_message = db.add_message(fallback_message)
 
+    if not saved_message and message_id and db.conn.fetch_one("SELECT id FROM messages WHERE id = %s", (message_id,)):
+        return {"id": message_id, "duplicate": True}
     if not saved_message:
         raise HTTPException(status_code=500, detail="Failed to save notification message")
 

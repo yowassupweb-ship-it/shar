@@ -1,23 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { AlertCircle, ArrowUpRight, Check, ChevronLeft, Hand, Mail, MessageSquare, Phone, RotateCcw, Settings2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Hand, Mail, MessageSquare, Phone, RotateCcw, Settings2 } from 'lucide-react';
 import { LeadsToolIcon } from '@/shared/ui/CoreIcon';
-import { chatTitle, isGroupChat, useChatStore } from '@/features/chat';
+import { useChatStore } from '@/features/chat';
 import { links, paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
-import { Sheet } from '@/shared/ui/overlay';
 import { SearchField } from '@/shared/ui/SearchField';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
+import { MailLink } from '@/features/mail';
 import {
-  changeLead, listLeads, loadLeadSettings, saveLeadSettings, SITE_URLS, STATUS_LABEL,
-  type Lead, type LeadSettings, type LeadStatus,
+  canActOnLead, changeLead, formatLeadDate, getLead, LEADS_PAGE_SIZE, listLeads, loadLeadSettings, STATUS_LABEL,
+  type Lead, type LeadChange, type LeadManagement, type LeadScope, type LeadSettings, type LeadStatus,
 } from './api';
 import './leads.css';
-import { MailLink } from '@/features/mail';
 
 const FILTERS: { id: LeadStatus | ''; label: string }[] = [
-  { id: 'new', label: 'Новые' }, { id: 'work', label: 'В работе' }, { id: 'done', label: 'Закрытые' }, { id: '', label: 'Все' },
+  { id: '', label: 'Все' }, { id: 'new', label: 'Новые' }, { id: 'work', label: 'В работе' }, { id: 'done', label: 'Закрытые' },
 ];
 
 const FIELD_LABEL: [keyof Lead['fields'], string][] = [
@@ -25,183 +24,210 @@ const FIELD_LABEL: [keyof Lead['fields'], string][] = [
   ['organization', 'Организация'], ['tour', 'Тур (из отзыва)'], ['text', 'Отзыв'], ['comment', 'Комментарий'],
 ];
 
-const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const nameOf = (lead: Lead) => lead.fields.name || lead.fields.contact || lead.fields.phone || lead.fields.email || lead.kindLabel;
 
-/** Приложение «Заявки»: все заявки с corp и school, фильтр по статусу, поиск, «Беру»/«Готово».
- *  Админ здесь же выбирает, в какой чат уходит карточка заявки каждого сайта. */
 export default function LeadsScreen() {
-  const navigate = useNavigate();
   const me = useChatStore((s) => s.me);
-  const admin = me?.role === 'admin';
-  const [status, setStatus] = useState<LeadStatus | ''>('new');
+  const [params, setParams] = useSearchParams();
+  const selected = params.get('lead');
+  const status = FILTERS.find((filter) => filter.id === params.get('status'))?.id || '';
+  const scope = (params.get('scope') || '') as LeadScope;
+  const site = params.get('site') || '';
   const [q, setQ] = useState('');
-  const [data, setData] = useState<{ leads: Lead[]; counts: Record<LeadStatus, number> } | null>(null);
-  const [error, setError] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<Awaited<ReturnType<typeof listLeads>> | null>(null);
+  const [settings, setSettings] = useState<LeadSettings | LeadManagement | null>(null);
+  const [detail, setDetail] = useState<Lead | null>(null);
+  const [listError, setListError] = useState('');
+  const [detailError, setDetailError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const previousDetail = useRef<string | null>(null);
 
-  const load = useCallback(() => {
-    listLeads({ status, q })
-      .then((d) => { setData(d); setError(''); })
-      .catch((e: Error) => setError(e.message));
-  }, [status, q]);
+  const refresh = () => setRevision((n) => n + 1);
 
-  useEffect(() => { const t = window.setTimeout(load, q ? 250 : 0); return () => window.clearTimeout(t); }, [load, q]);
-  // Новая заявка или чужое «Беру» — карточка в чате обновилась; список подтягиваем тем же событием.
   useEffect(() => realtime.subscribe((event) => {
-    const e = event as { type?: string; message?: { metadata?: { card?: { kind?: string } } }; card?: { kind?: string } };
-    if ((e.type === 'new_message' && e.message?.metadata?.card?.kind === 'lead') || (e.type === 'card_updated' && e.card?.kind === 'lead')) load();
-  }), [load]);
+    if ((event as { type?: string }).type === 'leads_changed') setRevision((n) => n + 1);
+  }), []);
 
-  const act = (lead: Lead, change: { take?: boolean; status?: LeadStatus }) => {
-    setBusyId(lead.id);
-    changeLead(lead.id, change)
-      .then(() => load())
+  useEffect(() => {
+    const controller = new AbortController();
+    loadLeadSettings(controller.signal).then(setSettings).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setListError('');
+      listLeads({ status, site, q, scope, offset: page * LEADS_PAGE_SIZE }, controller.signal)
+        .then(setData).catch((e: Error) => { if (!controller.signal.aborted) setListError(e.message); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }, q ? 200 : 0);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [status, site, q, scope, page, revision]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    getLead(selected, controller.signal).then(({ lead }) => { setDetail(lead); setDetailError(''); })
+      .catch((e: Error) => { if (!controller.signal.aborted) setDetailError(e.message); });
+    return () => controller.abort();
+  }, [selected, revision]);
+
+  const current = detail?.id === selected ? detail : null;
+  useEffect(() => {
+    if (!current && !selected) previousDetail.current = null;
+    if (current && previousDetail.current !== current.id) {
+      previousDetail.current = current.id;
+      detailHeading.current?.focus();
+    }
+  }, [current, selected]);
+
+  function update(lead: Lead, change: LeadChange) {
+    setBusy(true);
+    changeLead(lead.id, change).then(({ lead: updated }) => setDetail(updated))
       .catch((e: Error) => showToast(e.message, 'error'))
-      .finally(() => setBusyId(null));
-  };
+      .finally(() => { setBusy(false); refresh(); });
+  }
+
+  function closeDetail() {
+    setParams((previous) => { previous.delete('lead'); return previous; });
+    requestAnimationFrame(() => document.getElementById(`lead-row-${selected}`)?.focus());
+  }
+
+  function filterBy(key: 'site' | 'scope' | 'status', value: string) {
+    setParams((previous) => {
+      if (value) previous.set(key, value); else previous.delete(key);
+      return previous;
+    }, { replace: true });
+    setPage(0);
+  }
+
+  const management = settings && 'managers' in settings ? settings : null;
+  const canManage = settings?.canManage || me?.role === 'admin';
 
   return (
     <div className="nx-page nx-scroll-y">
       <div className="nx-page-inner" data-wide="">
         <header className="nx-page-head">
-          <button type="button" className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" onClick={() => navigate(paths.more)}>
-            <ChevronLeft size={20} />
-          </button>
+          <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
           <h1>Заявки</h1>
-          {admin && (
-            <button type="button" className="nx-ghost nx-page-tools" onClick={() => setSettingsOpen(true)}>
-              <Settings2 size={14} aria-hidden="true" /> Куда приходят
-            </button>
-          )}
+          {canManage && <Link className="nx-ghost nx-page-tools" to={paths.leadManagement}><Settings2 size={16} aria-hidden="true" /> Управление заявками</Link>}
         </header>
-
         <div className="nld-bar">
           <nav className="nx-segment" aria-label="Статус">
-            {FILTERS.map((f) => (
-              <button key={f.id || 'all'} type="button" aria-pressed={status === f.id} onClick={() => setStatus(f.id)}>
-                {f.label}{f.id && data ? <span className="nld-count">{data.counts[f.id]}</span> : null}
+            {FILTERS.map((filter) => (
+              <button key={filter.id || 'all'} type="button" aria-pressed={status === filter.id}
+                onClick={() => filterBy('status', filter.id)}>
+                {filter.label}{filter.id && data && <span className="nld-count">{data.counts[filter.id]}</span>}
               </button>
             ))}
           </nav>
-          <SearchField value={q} onChange={setQ} placeholder="Имя, телефон, тур" label="Поиск по заявкам" />
+          <SearchField value={q} onChange={(value) => { setQ(value); setPage(0); }} placeholder="Имя, телефон, тур" label="Поиск по заявкам" />
+          <select className="nx-field" aria-label="Источник" value={site} onChange={(e) => filterBy('site', e.target.value)}>
+            <option value="">Все источники</option>
+            {Object.entries(settings?.sources || {}).map(([id, source]) => <option key={id} value={id}>{source.url ? source.url.replace(/^https:\/\//, '') : source.label}</option>)}
+          </select>
+          <select className="nx-field" aria-label="Распределение" value={scope} onChange={(e) => filterBy('scope', e.target.value)}>
+            <option value="">Все обращения</option><option value="mine">Мои и по дежурству</option>
+            <option value="unassigned">Без ответственного</option><option value="repeat">Повторные</option>
+          </select>
         </div>
-
-        {error ? (
-          <div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{error}</p></div>
-        ) : !data ? (
-          <div className="nx-state"><Spinner size={22} label="Загружаю заявки" /></div>
-        ) : !data.leads.length ? (
-          <div className="nx-state"><LeadsToolIcon size={64} aria-hidden="true" /><p>{q ? 'Ничего не нашлось.' : status === 'new' ? 'Новых заявок нет.' : 'Заявок нет.'}</p></div>
-        ) : (
-          <div className="nld-list">
-            {data.leads.map((l) => {
-              const who = l.fields.name || l.fields.contact || l.fields.phone || l.kindLabel;
-              const tel = l.fields.phone ? `tel:${l.fields.phone.replace(/[^\d+]/g, '')}` : '';
-              return (
-                <article key={l.id} className="nld-item" data-status={l.status}>
-                  <div className="nld-head">
-                    <b>{who}</b>
-                    <span className="nld-meta">{l.kindLabel} · {l.siteLabel}</span>
-                  </div>
-                  <div className="nld-side">
-                    <time dateTime={l.createdAt}>{fmt(l.createdAt)}</time>
-                    <span className="cxl-lead-status" data-status={l.status}>{STATUS_LABEL[l.status]}{l.assigneeName && l.status !== 'new' ? ` · ${l.assigneeName}` : ''}</span>
-                  </div>
-                  <div className="nld-body">
-                    {(l.fields.phone || l.fields.email) && (
-                      <div className="cxl-lead-contacts">
-                        {l.fields.phone && <a href={tel}><Phone size={13} aria-hidden="true" />{l.fields.phone}</a>}
-                        {l.fields.email && <MailLink email={l.fields.email}><Mail size={13} aria-hidden="true" />{l.fields.email}</MailLink>}
+        <div className="nld-workspace" data-open={selected ? '' : undefined}>
+          <section className="nld-inbox" aria-label="Список заявок" aria-busy={loading}>
+            {listError ? (
+              <div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{listError}</p><button className="nx-ghost" onClick={refresh}>Повторить</button></div>
+            ) : !data ? (
+              <div className="nx-state"><Spinner size={22} label="Загружаю заявки" /></div>
+            ) : data.leads.length === 0 ? (
+              <div className="nx-state"><LeadsToolIcon size={64} aria-hidden="true" /><p>{q || site || scope ? 'По этим фильтрам заявок нет.' : 'Заявок в этом списке пока нет.'}</p></div>
+            ) : (
+              <div className="nld-list">
+                {data.leads.map((lead) => (
+                  <button key={lead.id} id={`lead-row-${lead.id}`} type="button" className="nld-list-row" aria-pressed={selected === lead.id}
+                    onClick={() => { setDetailError(''); setDetail(lead); setParams((current) => { current.set('lead', lead.id); return current; }); }}>
+                    <span className="nld-list-main"><strong>{nameOf(lead)}</strong><span>{lead.kindLabel} · {lead.siteLabel}</span>
+                      {lead.previousLeadId && <span className="nld-repeat">{lead.dutyId === me?.id ? 'Повторное · Ваше дежурство' : 'Повторное обращение'}</span>}
+                    </span>
+                    <span className="nld-side">
+                      <time dateTime={lead.createdAt}>{formatLeadDate(lead.createdAt)}</time>
+                      <span className="cxl-lead-status" data-status={lead.status}>{STATUS_LABEL[lead.status]}</span>
+                      <span>{lead.assigneeName || 'Без ответственного'}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {(page > 0 || data?.hasMore) && (
+              <nav className="nld-pages" aria-label="Страницы заявок">
+                <button type="button" className="nx-ghost" disabled={!page || loading} onClick={() => setPage(page - 1)}><ChevronLeft size={16} aria-hidden="true" /> Назад</button>
+                <span>Страница {page + 1}</span>
+                <button type="button" className="nx-ghost" disabled={!data?.hasMore || loading} onClick={() => setPage(page + 1)}>Дальше <ChevronRight size={16} aria-hidden="true" /></button>
+              </nav>
+            )}
+          </section>
+          <section className="nld-detail" aria-label="Карточка заявки" aria-busy={Boolean(selected && !current && !detailError) || busy}>
+            {!selected ? <div className="nx-state"><p>Выберите заявку, чтобы увидеть обращение и контакты.</p></div> : (
+              <>
+                <button type="button" className="nx-ghost nld-detail-back" onClick={closeDetail}><ChevronLeft size={16} aria-hidden="true" /> К списку</button>
+                {detailError ? <p role="alert">{detailError} <button className="nx-ghost" onClick={refresh}>Повторить</button></p> :
+                  !current ? <Spinner size={22} label="Загружаю заявку" /> : (
+                    <>
+                      <header className="nld-detail-head">
+                        <p className="nld-meta">{current.kindLabel} · {current.siteLabel} · {formatLeadDate(current.createdAt)} МСК</p>
+                        <h2 ref={detailHeading} tabIndex={-1}>{nameOf(current)}</h2>
+                        <span className="cxl-lead-status" data-status={current.status}>{STATUS_LABEL[current.status]}</span>
+                      </header>
+                      <LeadDetails lead={current} base={settings?.sources[current.site]?.url} />
+                      {current.previousLeadId && <Link className="nld-chatlink" to={links.lead(current.previousLeadId)}>Заявка клиента за прошлую неделю <ChevronRight size={14} aria-hidden="true" /></Link>}
+                      {management ? (
+                        <label className="nx-label">Ответственный
+                          <select className="nx-field" disabled={busy} value={current.assigneeId || ''} onChange={(e) => update(current, { assigneeId: e.target.value || null })}>
+                            <option value="">Без ответственного</option>
+                            {current.assigneeId && !management.managers.some((u) => u.id === current.assigneeId) && <option value={current.assigneeId}>{current.assigneeName || 'Недоступный сотрудник'}</option>}
+                            {management.managers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                          </select>
+                        </label>
+                      ) : <p className="nld-meta">{current.assigneeName ? `Ответственный · ${current.assigneeName}` : 'Без ответственного'}</p>}
+                      <div className="cxl-lead-foot">
+                        {current.chatId && current.messageId && <Link className="nld-chatlink" to={links.chat(current.chatId)}><MessageSquare size={14} aria-hidden="true" /> Обсуждение</Link>}
+                        {canActOnLead(current, me?.id, canManage) && (current.status === 'new' ?
+                          <button className="nx-primary" disabled={busy} onClick={() => update(current, { take: true })}><Hand size={14} aria-hidden="true" /> Взять в работу</button> :
+                          current.status === 'work' ?
+                            <button className="nx-primary" disabled={busy} onClick={() => update(current, { status: 'done' })}><Check size={14} aria-hidden="true" /> Закрыть заявку</button> :
+                            <button className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'work' })}><RotateCcw size={14} aria-hidden="true" /> Вернуть в работу</button>)}
                       </div>
-                    )}
-                    <dl className="cxl-lead-rows">
-                      {FIELD_LABEL.filter(([k]) => l.fields[k]).map(([k, label]) => <div key={k}><dt>{label}</dt><dd>{l.fields[k]}</dd></div>)}
-                      {l.tours && <div><dt>Туры из избранного</dt><dd>{l.tours}</dd></div>}
-                    </dl>
-                    <div className="cxl-lead-links">
-                      {l.tour && <a href={`${SITE_URLS[l.site]}/tour/${l.tour.id}`} target="_blank" rel="noopener noreferrer">{l.tour.title} (№ {l.tour.id})<ArrowUpRight size={13} aria-hidden="true" /></a>}
-                      {l.page?.startsWith('/') && <a href={SITE_URLS[l.site] + l.page} target="_blank" rel="noopener noreferrer">{l.pageName || 'Страница заявки'}<ArrowUpRight size={13} aria-hidden="true" /></a>}
-                    </div>
-                    <div className="cxl-lead-foot">
-                      {l.chatId && l.messageId ? (
-                        <button type="button" className="nld-chatlink" onClick={() => navigate(links.chat(l.chatId!))}><MessageSquare size={13} aria-hidden="true" /> Обсуждение в чате</button>
-                      ) : <span />}
-                      {l.status === 'new' && <button type="button" className="nx-primary cxl-lead-act" disabled={busyId === l.id} onClick={() => act(l, { take: true })}><Hand size={14} aria-hidden="true" /> Беру</button>}
-                      {l.status === 'work' && <button type="button" className="nx-ghost cxl-lead-act" disabled={busyId === l.id} onClick={() => act(l, { status: 'done' })}><Check size={14} aria-hidden="true" /> Готово</button>}
-                      {l.status === 'done' && <button type="button" className="nx-ghost cxl-lead-act" disabled={busyId === l.id} onClick={() => act(l, { status: 'work' })}><RotateCcw size={14} aria-hidden="true" /> Вернуть</button>}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
+                    </>
+                  )}
+              </>
+            )}
+          </section>
+        </div>
       </div>
-      {settingsOpen && <RoutesSheet onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
 
-/** Куда приходят заявки: чат для каждого сайта (только админ). */
-function RoutesSheet({ onClose }: { onClose: () => void }) {
-  const chats = useChatStore((s) => s.chats);
-  const users = useChatStore((s) => s.users);
-  const me = useChatStore((s) => s.me);
-  const [settings, setSettings] = useState<LeadSettings | null>(null);
-  const [routes, setRoutes] = useState<LeadSettings['routes']>({ corp: null, school: null });
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    loadLeadSettings().then((s) => { setSettings(s); setRoutes(s.routes); }).catch((e: Error) => showToast(e.message, 'error'));
-  }, []);
-
-  const options = useMemo(() => Object.values(chats)
-    .filter((c) => isGroupChat(c))
-    .map((c) => ({ id: String(c.id), title: chatTitle(c, me, users) }))
-    .sort((a, b) => a.title.localeCompare(b.title, 'ru')), [chats, me, users]);
-
-  const save = () => {
-    setBusy(true);
-    saveLeadSettings(routes)
-      .then(() => { showToast('Сохранено', 'success'); onClose(); })
-      .catch((e: Error) => { showToast(e.message, 'error'); setBusy(false); });
-  };
-
+function LeadDetails({ lead, base }: { lead: Lead; base?: string }) {
+  const { phone, email } = lead.fields;
   return (
-    <Sheet
-      title="Куда приходят заявки"
-      onClose={onClose}
-      busy={busy}
-      footer={(
-        <>
-          <button type="button" className="nx-ghost" onClick={onClose}>Отмена</button>
-          <button type="button" className="nx-primary" disabled={busy || !settings} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
-        </>
-      )}
-    >
-      {!settings ? <Spinner size={20} label="Загружаю" /> : (
-        <div className="nld-settings">
-          {(Object.keys(settings.sites) as (keyof LeadSettings['routes'])[]).map((site) => {
-            const current = routes[site];
-            const missing = current && !options.some((o) => o.id === current);
-            return (
-              <label key={site} className="nx-label">
-                {settings.sites[site]}
-                <select className="nx-field" value={current || ''} onChange={(e) => setRoutes((r) => ({ ...r, [site]: e.target.value || null }))}>
-                  <option value="">Не отправлять в чат</option>
-                  {missing && <option value={current!}>{settings.chats[site]?.title || 'Чат, в котором вас нет'}</option>}
-                  {options.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
-                </select>
-                <span className="nld-hint">
-                  {settings.lastReceived?.[site] ? `Последняя заявка с сайта пришла ${fmt(settings.lastReceived[site]!)}` : 'С этого сайта заявок ещё не приходило'}
-                </span>
-              </label>
-            );
-          })}
-          <p className="nld-hint">Карточка заявки появится в выбранном групповом чате, взять её в работу может любой его участник. Письмо менеджерам сайт по-прежнему отправляет. Если заявки давно не приходят, а на сайте они есть, — проверьте на сайте адрес приёма (SHAR_LEADS_URL) и ключ (SHAR_API_KEY): в админке сайта у каждой заявки виден статус отправки в Шар.</p>
-        </div>
-      )}
-    </Sheet>
+    <>
+      {(phone || email) && <div className="cxl-lead-contacts">
+        {phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}><Phone size={14} aria-hidden="true" />{phone}</a>}
+        {email && <MailLink email={email}><Mail size={14} aria-hidden="true" />{email}</MailLink>}
+      </div>}
+      <dl className="cxl-lead-rows">
+        {FIELD_LABEL.filter(([key]) => lead.fields[key]).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{lead.fields[key]}</dd></div>)}
+        {lead.tours && <div><dt>Туры из избранного</dt><dd>{lead.tours}</dd></div>}
+      </dl>
+      {base && <div className="cxl-lead-links">
+        {lead.tour && <a href={`${base}/tour/${encodeURIComponent(lead.tour.id)}`} target="_blank" rel="noopener noreferrer">{lead.tour.title} (№ {lead.tour.id})<ArrowUpRight size={14} aria-hidden="true" /></a>}
+        {lead.page?.startsWith('/') && <a href={base + lead.page} target="_blank" rel="noopener noreferrer">{lead.pageName || 'Страница заявки'}<ArrowUpRight size={14} aria-hidden="true" /></a>}
+      </div>}
+    </>
   );
 }

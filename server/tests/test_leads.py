@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -22,12 +23,17 @@ def lead_payload(**over):
 
 @pytest.fixture()
 def lead_chat(users, admin):
+    from app.core import kv
+    from app.modules.leads.routing import SETTINGS_KEY
+
+    previous = kv.get(SETTINGS_KEY, {})
     r = admin.post("/api/chats", json={"participantIds": [users.ids["anna"], users.ids["boris"]], "isGroup": True, "title": "Заявки"})
     assert r.status_code == 200, r.text
     chat_id = r.json()["id"]
-    r = admin.put("/api/leads/settings", json={"routes": {"corp": chat_id, "school": None}})
+    r = admin.put("/api/leads/settings", json={"routes": {"corp": chat_id, "school": None}, "rules": {"corp": {"mode": "manual"}}})
     assert r.status_code == 200, r.text
-    return chat_id
+    yield chat_id
+    kv.set(SETTINGS_KEY, previous)
 
 
 def chat_cards(client_, chat_id):
@@ -113,3 +119,95 @@ def test_nav_tools_saved_by_user(users, anna):
     assert r.status_code == 200, r.text
     got = anna.get(f"/api/users/{users.ids['anna']}").json()
     assert got.get("navTools") == ["site-leads", "social"]
+
+
+@pytest.fixture()
+def lead_managers(users):
+    from app.core import kv
+    from app.core.db import db
+    from app.modules.leads.routing import SETTINGS_KEY
+
+    previous = kv.get(SETTINGS_KEY, {})
+    for name in ("anna", "boris"):
+        db.update_user(users.ids[name], {"enabledTools": ["site-leads"]})
+    yield users.ids["anna"], users.ids["boris"]
+    kv.set(SETTINGS_KEY, previous)
+    for name in ("anna", "boris"):
+        db.update_user(users.ids[name], {"enabledTools": []})
+
+
+def lead_notices(client_, uid, lead_id):
+    chat = client_.get(f"/api/chats/notifications/{uid}").json()
+    messages = client_.get(f"/api/chats/{chat['id']}/messages").json()
+    if isinstance(messages, dict):
+        messages = messages["messages"]
+    return [message for message in messages if (message.get("metadata") or {}).get("linkedLeadId") == lead_id]
+
+
+def test_queue_retries_and_sources(client, admin, anna, boris, lead_managers):
+    first, second = lead_managers
+    response = admin.put("/api/leads/settings", json={
+        "rules": {"partner": {"mode": "queue", "queue": [first, second]}, "cruise": {"mode": "queue", "queue": [second, first]}},
+        "sources": {"partner": {"label": "Партнёр", "url": "https://partner.example"}},
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["rules"]["partner"]["nextId"] == first
+    assert response.json()["sources"]["cruise"]["url"] == "https://cruise.vs-travel.ru"
+    assert anna.put("/api/leads/settings", json={"rules": {"partner": {"mode": "manual"}}}).status_code == 403
+
+    payload = lead_payload(site="partner")
+    for duplicate in (False, True):
+        response = client.post("/api/integrations/leads", headers=KEY, json=payload)
+        assert response.status_code == 200, response.text
+        assert response.json()["duplicate"] is duplicate
+    partner_lead = anna.get("/api/leads?site=partner&scope=mine").json()["leads"][0]
+    assert partner_lead["assigneeId"] == first
+    assert partner_lead["siteLabel"] == "Партнёр"
+    assert len(lead_notices(anna, first, partner_lead["id"])) == 1
+    assert boris.patch(f"/api/leads/{partner_lead['id']}", json={"take": True}).status_code == 403
+
+    other = lead_payload(id=payload["id"], site="cruise")
+    response = client.post("/api/integrations/leads", headers=KEY, json=other)
+    assert response.status_code == 200, response.text
+    assert admin.get(f"/api/leads/{other['id']}").json()["lead"]["assigneeId"] == second
+    rules = admin.get("/api/leads/settings").json()["rules"]
+    assert rules["cruise"]["nextId"] == first
+    assert rules["partner"]["nextId"] == second
+
+
+def test_previous_week_repeat_is_available_to_both_managers(client, admin, anna, boris, lead_managers):
+    from app.modules.leads.routing import week_start
+
+    owner, duty = lead_managers
+    monday = week_start(datetime.now(timezone.utc))
+    assert admin.put("/api/leads/settings", json={"rules": {"corp": {"mode": "duty", "duty": {monday.isoformat(): duty}}}}).status_code == 200
+    phone = f"9{uuid.uuid4().int % 10**9:09d}"
+    previous = lead_payload(fields={"phone": f"8 ({phone[:3]}) {phone[3:]}"},
+                            createdAt=f"{monday - timedelta(days=3)}T12:00:00+03:00")
+    r = client.post("/api/integrations/leads", headers=KEY, json=previous)
+    assert r.status_code == 200, r.text
+    assert admin.patch(f"/api/leads/{previous['id']}", json={"assigneeId": owner, "status": "done"}).status_code == 200
+    repeat = lead_payload(fields={"phone": f"+7 {phone}"}, createdAt=datetime.now(timezone.utc).isoformat())
+    r = client.post("/api/integrations/leads", headers=KEY, json=repeat)
+    assert r.status_code == 200, r.text
+    for person in (anna, boris):
+        found = next(lead for lead in person.get("/api/leads?scope=mine&status=new").json()["leads"] if lead["id"] == repeat["id"])
+        assert (found["assigneeId"], found["dutyId"], found["previousLeadId"]) == (owner, duty, previous["id"])
+    assert len(lead_notices(anna, owner, repeat["id"])) == 1
+    assert len(lead_notices(boris, duty, repeat["id"])) == 1
+
+
+def test_lead_management_can_be_delegated(admin, clara, users, lead_managers):
+    from app.core.db import db
+
+    owner, _ = lead_managers
+    db.update_user(users.ids["clara"], {"enabledTools": ["manage-leads"]})
+    try:
+        assert clara.get("/api/leads").status_code == 200
+        current = clara.get("/api/leads/settings").json()
+        assert current["canManage"]
+        changes = {"revision": current["revision"], "rules": {"cruise": {"mode": "queue", "queue": [owner]}}}
+        assert clara.put("/api/leads/settings", json=changes).status_code == 200
+        assert admin.put("/api/leads/settings", json=changes).status_code == 409
+    finally:
+        db.update_user(users.ids["clara"], {"enabledTools": []})

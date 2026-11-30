@@ -1,20 +1,25 @@
-/**
- * Заявки с сайтов (corp/school.vs-travel.ru). Сайт передаёт заявку на сервер Шара, та ложится в
- * приложение «Заявки» и карточкой — в чат, выбранный для сайта. Здесь — запросы приложения
- * и действий карточки («Беру», «Готово», «Вернуть»).
- */
-
 export type LeadStatus = 'new' | 'work' | 'done';
+export type DistributionMode = 'manual' | 'queue' | 'duty';
+export type LeadScope = '' | 'mine' | 'unassigned' | 'repeat';
+export type LeadSource = { label: string; url: string; enabled: boolean };
 
 export interface LeadFields {
   name?: string; phone?: string; email?: string; comment?: string; date?: string; count?: string; where?: string;
   question?: string; contact?: string; organization?: string; tour?: string; text?: string;
 }
 
-export interface Lead {
+interface Assignment {
+  assigneeId?: string | null;
+  assigneeName?: string | null;
+  dutyId?: string | null;
+  assignmentMode?: DistributionMode | null;
+  manualAssignment?: boolean;
+}
+
+export interface Lead extends Assignment {
   id: string;
   kind: 'callback' | 'question' | 'custom' | 'review';
-  site: 'corp' | 'school';
+  site: string;
   kindLabel: string;
   siteLabel: string;
   fields: LeadFields;
@@ -24,14 +29,12 @@ export interface Lead {
   pageName: string | null;
   createdAt: string;
   status: LeadStatus;
-  assigneeId: string | null;
-  assigneeName: string | null;
   chatId: string | null;
   messageId: string | null;
+  previousLeadId?: string | null;
 }
 
-/** Карточка заявки в чате (metadata.card сообщения). */
-export interface LeadCardData {
+export interface LeadCardData extends Assignment {
   kind: 'lead';
   leadId: string;
   type: string;
@@ -42,28 +45,53 @@ export interface LeadCardData {
   rows: [string, string][];
   links: { label: string; url: string }[];
   status: LeadStatus;
-  assigneeId?: string | null;
-  assigneeName?: string | null;
 }
 
 export interface LeadSettings {
-  routes: Record<'corp' | 'school', string | null>;
-  chats: Record<'corp' | 'school', { id: string; title?: string } | null>;
-  sites: Record<'corp' | 'school', string>;
-  /** Когда сайт последний раз прислал заявку (ISO) или null. */
-  lastReceived?: Record<'corp' | 'school', string | null>;
+  routes: Record<string, string | null>;
+  chats: Record<string, { id: string; title?: string } | null>;
+  sources: Record<string, LeadSource>;
+  lastReceived: Record<string, string | null>;
+  canManage: boolean;
 }
 
-export const SITE_URLS: Record<Lead['site'], string> = { corp: 'https://corp.vs-travel.ru', school: 'https://school.vs-travel.ru' };
+export interface LeadManagement extends LeadSettings {
+  rules: Record<string, SourceRule>;
+  managers: { id: string; name: string }[];
+  revision: number;
+  currentWeek: string;
+  overview: Record<string, { waiting: number; unassigned: number }>;
+}
 
+export interface SourceRule {
+  mode: DistributionMode;
+  queue: string[];
+  duty: Record<string, string>;
+  nextId?: string | null;
+  currentDutyId?: string | null;
+}
+
+export type LeadRules = Pick<LeadManagement, 'rules' | 'routes' | 'sources' | 'revision'>;
+export type LeadChange = { take?: boolean; status?: LeadStatus; assigneeId?: string | null };
+export const LEADS_PAGE_SIZE = 25;
 export const STATUS_LABEL: Record<LeadStatus, string> = { new: 'Новая', work: 'В работе', done: 'Закрыта' };
 
-async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+export const formatLeadDate = (iso: string) => new Date(iso).toLocaleString('ru-RU', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
+});
+
+export function canActOnLead(lead: Assignment, userId?: string, canManage?: boolean) {
+  return canManage || !lead.assigneeId || (!lead.manualAssignment && (!lead.assignmentMode || lead.assignmentMode === 'manual')) ||
+    lead.assigneeId === userId || lead.dutyId === userId;
+}
+
+async function call<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
     method,
     cache: 'no-store',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
   if (!res.ok) {
     let detail = '';
@@ -73,16 +101,19 @@ async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> 
   return (await res.json()) as T;
 }
 
-export function listLeads(filter: { status?: LeadStatus | ''; site?: Lead['site'] | ''; q?: string }) {
-  const qs = new URLSearchParams();
+export function listLeads(filter: { status?: LeadStatus | ''; site?: string; q?: string; scope?: LeadScope; offset?: number }, signal?: AbortSignal) {
+  const qs = new URLSearchParams({ limit: String(LEADS_PAGE_SIZE), offset: String(filter.offset || 0) });
   if (filter.status) qs.set('status', filter.status);
   if (filter.site) qs.set('site', filter.site);
   if (filter.q?.trim()) qs.set('q', filter.q.trim());
-  return call<{ leads: Lead[]; counts: Record<LeadStatus, number> }>(`/api/leads?${qs}`);
+  if (filter.scope) qs.set('scope', filter.scope);
+  return call<{ leads: Lead[]; counts: Record<LeadStatus, number>; hasMore: boolean }>(`/api/leads?${qs}`, 'GET', undefined, signal);
 }
 
-export const changeLead = (id: string, change: { take?: boolean; status?: LeadStatus; assigneeId?: string | null }) =>
+export const changeLead = (id: string, change: LeadChange) =>
   call<{ lead: Lead }>(`/api/leads/${encodeURIComponent(id)}`, 'PATCH', change);
-
-export const loadLeadSettings = () => call<LeadSettings>('/api/leads/settings');
-export const saveLeadSettings = (routes: LeadSettings['routes']) => call<LeadSettings>('/api/leads/settings', 'PUT', { routes });
+export const getLead = (id: string, signal?: AbortSignal) =>
+  call<{ lead: Lead }>(`/api/leads/${encodeURIComponent(id)}`, 'GET', undefined, signal);
+export const loadLeadSettings = (signal?: AbortSignal) =>
+  call<LeadSettings | LeadManagement>('/api/leads/settings', 'GET', undefined, signal);
+export const saveLeadSettings = (rules: LeadRules) => call<LeadManagement>('/api/leads/settings', 'PUT', rules);

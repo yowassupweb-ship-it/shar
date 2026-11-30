@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ArrowUpRight, Check, Globe, Hand, Mail, Phone, RotateCcw } from 'lucide-react';
 import { showToast } from '@/shared/ui/Toast';
-import { changeLead, STATUS_LABEL, type LeadCardData, type LeadStatus } from './api';
+import { useChatStore } from '@/features/chat/store';
+import { canActOnLead, changeLead, STATUS_LABEL, type LeadCardData, type LeadStatus } from './api';
 import './leads.css';
 import { MailLink } from '@/features/mail';
 
@@ -13,6 +14,9 @@ import { MailLink } from '@/features/mail';
  */
 export function LeadCard({ card, time, createdAt }: { card: LeadCardData; time: string; createdAt: string }) {
   const [busy, setBusy] = useState(false);
+  const me = useChatStore((s) => s.me);
+  const account = useChatStore((s) => s.users[s.me?.id || '']) as { enabledTools?: string[] } | undefined;
+  const canAct = canActOnLead(card, me?.id, me?.role === 'admin' || account?.enabledTools?.includes('manage-leads'));
   const act = (change: { take?: boolean; status?: LeadStatus }) => {
     setBusy(true);
     changeLead(card.leadId, change)
@@ -51,15 +55,15 @@ export function LeadCard({ card, time, createdAt }: { card: LeadCardData; time: 
         )}
         <div className="cxl-lead-foot">
           <span className="cxl-lead-status" data-status={card.status}>
-            {STATUS_LABEL[card.status]}{card.assigneeName && card.status !== 'new' ? ` · ${card.assigneeName}` : ''}
+            {STATUS_LABEL[card.status]}{card.assigneeName ? ` · ${card.assigneeName}` : ''}
           </span>
-          {card.status === 'new' && (
+          {canAct && card.status === 'new' && (
             <button type="button" className="nx-primary cxl-lead-act" disabled={busy} onClick={() => act({ take: true })}><Hand size={14} aria-hidden="true" /> Беру</button>
           )}
-          {card.status === 'work' && (
+          {canAct && card.status === 'work' && (
             <button type="button" className="nx-ghost cxl-lead-act" disabled={busy} onClick={() => act({ status: 'done' })}><Check size={14} aria-hidden="true" /> Готово</button>
           )}
-          {card.status === 'done' && (
+          {canAct && card.status === 'done' && (
             <button type="button" className="nx-ghost cxl-lead-act" disabled={busy} onClick={() => act({ status: 'work' })}><RotateCcw size={14} aria-hidden="true" /> Вернуть</button>
           )}
         </div>

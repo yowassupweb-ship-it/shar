@@ -320,6 +320,7 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   new_comment: 'Новый комментарий',
   mention: 'Упоминание',
   new_executor: 'Новый исполнитель',
+  lead: 'Заявки',
   removed_executor: 'Исполнитель удалён',
   post_updated: 'Обновление публикации',
   post_status_changed: 'Статус публикации',
@@ -338,6 +339,7 @@ export function notificationInfo(m: Message) {
   const chatId = str(m.linkedChatId || md.linkedChatId || md.linked_chat_id);
   const fileId = str(md.linkedFileId || md.fileId);
   const folderId = str(md.linkedFolderId || md.folderId);
+  const leadId = str(md.linkedLeadId);
   const actionUrl = str(md.actionUrl).trim();
   const type = str(m.notificationType).trim().toLowerCase();
   const manager = str(md.source) === 'manager';
@@ -346,6 +348,7 @@ export function notificationInfo(m: Message) {
   let action: { label: string; icon: ReactNode; run: () => void } | null = null;
   const go = (url: string) => () => { navigate(url); };
   if (actionUrl) action = { label: str(md.actionLabel).trim() || 'Открыть в менеджерке', icon: <Bell size={14} />, run: () => { window.open(actionUrl, '_blank', 'noopener,noreferrer'); } };
+  else if (leadId) action = { label: 'Открыть заявку', icon: <ArrowRight size={14} />, run: go(links.lead(leadId)) };
   else if (taskId) action = { label: 'Открыть задачу', icon: <CheckSquare size={14} />, run: go(links.task(taskId)) };
   // Событие открывается здесь же, в редакторе календаря, — без ухода со страницы.
   else if (eventId) action = { label: 'Открыть событие', icon: <Calendar size={14} />, run: () => { void openEventById(eventId); } };

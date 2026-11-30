@@ -1,43 +1,36 @@
-"""Заявки с сайтов (corp.vs-travel.ru и school.vs-travel.ru): приложение «Заявки».
-
-Сайт сохраняет заявку у себя, отправляет письмо менеджерам и передаёт её сюда служебным ключом
-интеграций (POST /api/integrations/leads, заголовок X-Shar-Api-Key). Заявка ложится в site_leads
-и карточкой — в чат, выбранный для этого сайта в настройках приложения. Повторная доставка той же
-заявки (сайт повторяет отправку после сбоя) ничего не дублирует: id заявки — id строки, а id
-карточки выводится из него.
-
-Доступ к приложению — как у остальных выдаваемых инструментов: админ или тот, кому выдан
-`site-leads` (users.enabled_tools). Взять заявку или закрыть её из карточки может и участник чата,
-куда она пришла, — для этого доступ к приложению не нужен."""
+"""Приём заявок, рабочий список и управление распределением."""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from app.core import kv, schema
 from app.core.db import db
+from app.core.db.connection import Json
 from app.core.realtime import sse_manager
-from app.core.security import Identity, current_identity, require_admin
+from app.core.security import Identity, current_identity
 from app.modules.chats.access import participant_ids
 from app.modules.chats.cache import _get_chat_cached
+from app.modules.chats.chat_notifications import send_notification_message
 from app.modules.integrations.cards import post_card, update_card
 from app.modules.integrations.router import _require_integration_key
+
+from .routing import (
+    BUILTIN, MODES, SETTINGS_KEY, assign, can_manage, can_work, clean_sources, managers, settings, week_start,
+)
 
 router = APIRouter()
 log = logging.getLogger("shar.leads")
 
-TOOL = "site-leads"
 SOURCE = "leads"
 AUTHOR = "Заявки"
-SETTINGS_KEY = "site_leads_settings"
-SITES = {"corp": "Корпоративный сайт", "school": "Школьный сайт"}
-SITE_URLS = {"corp": "https://corp.vs-travel.ru", "school": "https://school.vs-travel.ru"}
 KINDS = {"callback": "Заявка", "question": "Вопрос", "custom": "Подбор маршрута", "review": "Отзыв"}
 STATUSES = ("new", "work", "done")
 
@@ -71,72 +64,148 @@ LIMITS = {"name": 120, "phone": 40, "email": 160, "comment": 2000, "date": 40, "
 # ─── Доступ ──────────────────────────────────────────────────────────────────
 
 def _has_tool(me: Identity) -> bool:
-    if me.is_admin:
-        return True
-    user = db.get_user(me.user_id) or {}
-    tools = user.get("enabled_tools") or user.get("enabledTools") or []
-    return TOOL in tools
+    return me.is_admin or can_work(db.get_user(me.user_id) or {})
+
+
+def _can_manage(me: Identity) -> bool:
+    return me.is_admin or can_manage(db.get_user(me.user_id) or {})
 
 
 def require_tool(me: Identity = Depends(current_identity)) -> Identity:
     if not _has_tool(me):
-        raise HTTPException(status_code=403, detail="Нет доступа к заявкам")
+        raise HTTPException(403, "Нет доступа к заявкам")
     return me
 
 
-# ─── Настройки: куда какой сайт ─────────────────────────────────────────────
-
-def _settings() -> Dict[str, Any]:
-    data = kv.get(SETTINGS_KEY, {}) or {}
-    routes = data.get("routes") if isinstance(data.get("routes"), dict) else {}
-    return {"routes": {site: (str(routes.get(site)) if routes.get(site) else None) for site in SITES}}
+def require_management(me: Identity = Depends(current_identity)) -> Identity:
+    if not _can_manage(me):
+        raise HTTPException(403, "Нет доступа к управлению заявками")
+    return me
 
 
 @router.get("/api/leads/settings")
 def get_settings(me: Identity = Depends(require_tool)):
-    s = _settings()
+    s = settings()
     chats = {}
     for site, chat_id in s["routes"].items():
         chat = _get_chat_cached(chat_id) if chat_id else None
         chats[site] = {"id": chat_id, "title": (chat or {}).get("title") or (chat or {}).get("name")} if chat_id else None
-    # Когда сайт последний раз что-то присылал: тишина дольше обычной — повод проверить ключ и адрес на стороне сайта.
-    last = {site: None for site in SITES}
-    try:
-        for r in db.conn.fetch_all("SELECT site, max(created_at) AS at FROM site_leads GROUP BY site") or []:
-            if r["site"] in last and r.get("at"):
-                last[r["site"]] = r["at"].isoformat()
-    except Exception as e:  # noqa: BLE001 — таблицы может не быть на прод-схеме; настройки важнее
-        log.debug("leads: last received failed: %s", e)
-    return {"routes": s["routes"], "chats": chats, "sites": SITES, "lastReceived": last}
+    last = dict.fromkeys(s["sources"])
+    overview = {}
+    for row in db.conn.fetch_all(
+        "SELECT site, max(created_at) AS at, count(*) FILTER (WHERE status = 'new') AS waiting, "
+        "count(*) FILTER (WHERE status != 'done' AND assignee_id IS NULL) AS unassigned FROM site_leads GROUP BY site"
+    ):
+        if row["site"] in last and row["at"]:
+            last[row["site"]] = row["at"].isoformat()
+            overview[row["site"]] = {"waiting": row["waiting"], "unassigned": row["unassigned"]}
+    view = {
+        "routes": s["routes"], "chats": chats, "sites": {id_: entry["label"] for id_, entry in s["sources"].items()},
+        "lastReceived": last, "sources": s["sources"], "canManage": _can_manage(me),
+    }
+    if view["canManage"]:
+        people = managers()
+        current_week = week_start(datetime.now(timezone.utc)).isoformat()
+        rules = {}
+        for site, rule in s["rules"].items():
+            queue = [uid for uid in rule["queue"] if uid in people]
+            duty_id = rule["duty"].get(current_week)
+            rules[site] = {
+                **rule, "nextId": rule.get("nextId") if rule.get("nextId") in queue else next(iter(queue), None),
+                "currentDutyId": duty_id if duty_id in people else None,
+            }
+        view.update(
+            rules=rules, revision=s["revision"], currentWeek=current_week, overview=overview,
+            managers=[{"id": id_, "name": u.get("name") or u.get("username") or id_} for id_, u in people.items()],
+        )
+    return view
+
+
+def _clean_rule(raw: dict, previous: dict, eligible: dict) -> dict:
+    if not isinstance(raw, dict):
+        raise HTTPException(400, "Неверные настройки распределения")
+    mode = raw.get("mode", previous["mode"])
+    if mode not in MODES:
+        raise HTTPException(400, "Выберите способ распределения")
+    queue = raw.get("queue", previous["queue"])
+    if not isinstance(queue, list) or any(not isinstance(uid, str) for uid in queue) or len(queue) != len(set(queue)):
+        raise HTTPException(400, "Очередь должна состоять из разных сотрудников")
+    if any(uid not in eligible and uid not in previous["queue"] for uid in queue):
+        raise HTTPException(400, "Для сотрудника нужен доступ к «Заявкам»")
+    if mode == "queue" and not set(queue) & eligible.keys():
+        raise HTTPException(400, "Добавьте в очередь хотя бы одного сотрудника")
+    duty = raw.get("duty", previous["duty"])
+    if not isinstance(duty, dict):
+        raise HTTPException(400, "Неверный график")
+    for week, uid in duty.items():
+        try:
+            day = date.fromisoformat(week)
+        except ValueError:
+            raise HTTPException(400, "Укажите понедельник в формате ГГГГ-ММ-ДД") from None
+        if day.isoformat() != week or day.weekday() != 0 or not isinstance(uid, str):
+            raise HTTPException(400, "Укажите понедельник и дежурного")
+        if uid not in eligible and uid != previous["duty"].get(week):
+            raise HTTPException(400, "Для дежурного нужен доступ к «Заявкам»")
+    return {
+        "mode": mode, "queue": queue, "duty": duty,
+        "nextId": previous.get("nextId") if queue == previous["queue"] else next(iter(queue), None),
+    }
 
 
 @router.put("/api/leads/settings")
-def put_settings(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_admin)):
-    """Админ выбирает чат для каждого сайта. Чат должен существовать; пусто — заявки этого сайта
-    в чат не идут (только в приложение)."""
-    routes_in = body.get("routes") if isinstance(body.get("routes"), dict) else {}
-    routes: Dict[str, Optional[str]] = {}
-    for site in SITES:
-        chat_id = str(routes_in.get(site) or "").strip() or None
-        if chat_id and not _get_chat_cached(chat_id):
-            raise HTTPException(status_code=400, detail=f"Чат для «{SITES[site]}» не найден")
-        routes[site] = chat_id
-    kv.update(SETTINGS_KEY, {}, lambda state: {**(state or {}), "routes": routes})
+def put_settings(body: dict = Body(...), me: Identity = Depends(require_management)):
+    eligible = managers()
+
+    def save(raw):
+        state = settings(raw)
+        if "revision" in body and body["revision"] != state["revision"]:
+            raise HTTPException(409, "Настройки уже изменились. Обновите страницу и повторите")
+        sources = clean_sources(body["sources"], state["sources"]) if "sources" in body else state["sources"]
+        routes = body.get("routes", state["routes"])
+        if not isinstance(routes, dict):
+            raise HTTPException(400, "Неверные настройки чатов")
+        normalized_routes = dict(state["routes"])
+        for source, chat in routes.items():
+            if source not in sources:
+                raise HTTPException(400, "Неизвестный источник")
+            chat_id = str(chat or "").strip() or None
+            if chat_id and chat_id != state["routes"].get(source) and not _get_chat_cached(chat_id):
+                raise HTTPException(400, f"Чат для «{sources[source]['label']}» не найден")
+            normalized_routes[source] = chat_id
+        configs = body.get("rules", {})
+        if not isinstance(configs, dict) or set(configs) - set(sources):
+            raise HTTPException(400, "Неизвестный источник для распределения")
+        previous_rules = state["rules"]
+        empty = {"mode": "manual", "queue": [], "duty": {}, "nextId": None}
+        rules = {site: previous_rules.get(site, empty) for site in sources}
+        for site, config in configs.items():
+            rules[site] = _clean_rule(config, rules[site], eligible)
+        return {**state, "sources": sources, "routes": normalized_routes, "rules": rules, "revision": state["revision"] + 1}
+
+    kv.update(SETTINGS_KEY, {}, save)
+    _changed(None)
     return get_settings(me)
 
 
 # ─── Приём с сайта ───────────────────────────────────────────────────────────
 
-def _clean(payload: Dict[str, Any]) -> Dict[str, Any]:
+def _clean(payload: Dict[str, Any], sources: dict) -> Dict[str, Any]:
     """Сайт уже всё проверил, но служебный ключ — не повод доверять размерам и типам."""
     s = lambda v, n: v.strip()[:n] if isinstance(v, str) else ""  # noqa: E731
-    lead_id = s(payload.get("id"), 40)
-    if not lead_id:
+    lead_id = s(payload.get("id"), 100)
+    if not re.fullmatch(r"[A-Za-z0-9._:-]+", lead_id):
         raise HTTPException(status_code=400, detail="id is required")
     kind = s(payload.get("kind"), 20)
-    site = s(payload.get("site"), 20) or "corp"
-    if kind not in KINDS or site not in SITES:
+    site = s(payload.get("site"), 32) or "corp"
+    if kind not in KINDS or site not in sources:
         raise HTTPException(status_code=400, detail="unknown kind or site")
+    stamp = s(payload.get("createdAt"), 40)
+    try:
+        created = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else datetime.now(timezone.utc)
+    except ValueError:
+        raise HTTPException(400, "invalid createdAt") from None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
     raw = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
     fields = {k: s(raw.get(k), n) for k, n in LIMITS.items() if s(raw.get(k), n)}
     tour_raw = payload.get("tour") if isinstance(payload.get("tour"), dict) else None
@@ -145,7 +214,7 @@ def _clean(payload: Dict[str, Any]) -> Dict[str, Any]:
         "id": lead_id, "kind": kind, "site": site, "fields": fields, "tour": tour,
         "tours": s(payload.get("tours"), 3000) or None, "page": s(payload.get("page"), 300),
         "pageName": s(payload.get("pageName"), 200) or None, "source": s(payload.get("source"), 60),
-        "createdAt": s(payload.get("createdAt"), 40) or datetime.now(timezone.utc).isoformat(),
+        "createdAt": created.isoformat(),
         "consentAt": s(payload.get("consentAt"), 40) or None,
     }
 
@@ -168,8 +237,8 @@ def _summary(lead: Dict[str, Any]) -> str:
     return f"{head}: {', '.join(bits)}" if bits else head
 
 
-def _card(lead: Dict[str, Any], status: str = "new", assignee: Optional[dict] = None) -> Dict[str, Any]:
-    base = SITE_URLS[lead["site"]]
+def _card(lead: Dict[str, Any], source: dict, status: str, assignee: Optional[dict] = None) -> Dict[str, Any]:
+    base = source.get("url")
     f = lead["fields"]
     title = _who(lead) or KINDS[lead["kind"]]
     # Телефон и почта — отдельной строкой ссылок; поле, ставшее заголовком, не повторяем.
@@ -177,22 +246,24 @@ def _card(lead: Dict[str, Any], status: str = "new", assignee: Optional[dict] = 
     if lead.get("tours"):
         rows.append(["Туры из избранного", lead["tours"]])
     links = []
-    if lead.get("tour"):
+    if base and lead.get("tour"):
         links.append({"label": f"{lead['tour']['title']} (№ {lead['tour']['id']})", "url": f"{base}/tour/{lead['tour']['id']}"})
-    if lead.get("page") and lead["page"].startswith("/"):
+    if base and lead.get("page", "").startswith("/"):
         links.append({"label": lead.get("pageName") or "Страница заявки", "url": base + lead["page"]})
+    routing = lead.get("routing") or {}
     return {
-        "kind": "lead", "leadId": lead["id"], "type": KINDS[lead["kind"]], "site": SITES[lead["site"]],
+        "kind": "lead", "leadId": lead["id"], "type": KINDS[lead["kind"]], "site": source["label"],
         "title": title, "phone": f.get("phone"), "email": f.get("email"),
         "rows": rows, "links": links, "status": status,
         "assigneeId": (assignee or {}).get("id"), "assigneeName": (assignee or {}).get("name"),
+        "assignmentMode": routing.get("mode"), "dutyId": routing.get("dutyId"),
     }
 
 
 def _involved(chat_id: Optional[str]) -> set:
     """Кому важны изменения заявок: у кого есть приложение (и админы) и участники чата, куда заявка пришла."""
     ids = {str(u["id"]) for u in (db.get_users() or []) if u.get("id") and (
-        u.get("role") == "admin" or TOOL in (u.get("enabled_tools") or u.get("enabledTools") or []))}
+        can_work(u))}
     chat = _get_chat_cached(chat_id) if chat_id else None
     if chat:
         ids |= set(participant_ids(chat))
@@ -210,62 +281,124 @@ def _changed(chat_id: Optional[str]) -> None:
 
 @router.get("/api/leads/waiting")
 def leads_waiting(me: Identity = Depends(current_identity)):
-    """Невзятые заявки (статус «новая») — для единички на значке и на иконке «Заявки».
-    С приложением — все новые; без него — только пришедшие в чаты, где человек участник."""
-    if _has_tool(me):
+    if _can_manage(me):
         row = db.conn.fetch_one("SELECT count(*) AS n FROM site_leads WHERE status = 'new'") or {}
         return {"total": int(row.get("n") or 0)}
-    rows = db.conn.fetch_all("SELECT chat_id, count(*) AS n FROM site_leads WHERE status = 'new' AND chat_id IS NOT NULL GROUP BY chat_id") or []
+    personal = "assignee_id = %s OR data->'routing'->>'dutyId' = %s"
+    if _has_tool(me):
+        row = db.conn.fetch_one(
+            f"SELECT count(*) AS n FROM site_leads WHERE status = 'new' AND (assignee_id IS NULL OR {personal})",
+            (me.user_id, me.user_id),
+        ) or {}
+        return {"total": int(row.get("n") or 0)}
+    rows = db.conn.fetch_all(
+        "SELECT chat_id, count(*) AS n FROM site_leads WHERE status = 'new' AND chat_id IS NOT NULL "
+        "AND assignee_id IS NULL GROUP BY chat_id"
+    )
     total = 0
-    for r in rows:
-        chat = _get_chat_cached(str(r["chat_id"]))
+    for row in rows:
+        chat = _get_chat_cached(str(row["chat_id"]))
         if chat and me.user_id in participant_ids(chat):
-            total += int(r["n"])
+            total += int(row["n"])
     return {"total": total}
+
+
+def _tell(uid: str, lead_id: str, key: str, text: str) -> None:
+    message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"shar:lead-notice:{uid}:{lead_id}:{key}"))
+    try:
+        send_notification_message(uid, {
+            "content": text, "notificationType": "lead",
+            "metadata": {"linkedLeadId": lead_id},
+        }, message_id=message_id)
+    except Exception:
+        log.warning("lead %s: notification delivery failed", lead_id, exc_info=True)
 
 
 @router.post("/api/integrations/leads")
 def receive_lead(request: Request, payload: Dict[str, Any] = Body(...)):
-    """Заявка с сайта. Ответ 200 и при повторе — сайт по нему понимает, что заявка дошла."""
+    """Сохранить входящее обращение. Повтор доставки не сдвигает очередь."""
     _require_integration_key(request)
-    lead = _clean(payload)
-    created = db.conn.fetch_one(
-        "INSERT INTO site_leads (id, site, kind, data, created_at) VALUES (%s, %s, %s, %s::jsonb, %s) "
-        "ON CONFLICT (id) DO NOTHING RETURNING id",
-        (lead["id"], lead["site"], lead["kind"], json.dumps(lead, ensure_ascii=False), lead["createdAt"]),
-    )
-    row = db.conn.fetch_one("SELECT chat_id, message_id FROM site_leads WHERE id = %s", (lead["id"],)) or {}
-    if not created and row.get("message_id"):
-        return {"ok": True, "id": lead["id"], "duplicate": True}
-    chat_id = _settings()["routes"].get(lead["site"])
-    message_id = None
-    if chat_id and _get_chat_cached(chat_id):
+    people = managers()
+    now = datetime.now(timezone.utc)
+    received = {}
+
+    def insert(raw, cur):
+        s = settings(raw)
+        lead = _clean(payload, s["sources"])
+        site, external_id = lead["site"], lead["id"]
+        source = s["sources"][site]
+        lead_id = external_id
+        cur.execute("SELECT * FROM site_leads WHERE id = %s", (lead_id,))
+        existing = cur.fetchone()
+        if site not in BUILTIN or (existing and existing["site"] != site):
+            lead_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"shar:lead:{site}:{external_id}"))
+            cur.execute("SELECT * FROM site_leads WHERE id = %s", (lead_id,))
+            existing = cur.fetchone()
+        received.update(externalId=external_id, source=source)
+        if existing:
+            received.update(row=existing, duplicate=True)
+            return raw
+        if not source["enabled"]:
+            raise HTTPException(400, "Источник выключен")
+        rule = s["rules"][site]
+        assignee, routing, after = assign(cur, lead, rule, set(people), now)
+        lead.update(id=lead_id, routing={**routing, "initialAssigneeId": assignee})
+        cur.execute(
+            "INSERT INTO site_leads (id, site, kind, data, created_at, assignee_id, chat_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            (lead_id, site, lead["kind"], Json(lead), lead["createdAt"], assignee, s["routes"].get(site)),
+        )
+        received.update(row=cur.fetchone(), duplicate=False)
+        return {**raw, "rules": {**s["rules"], site: after}} if after != rule else raw
+
+    kv.update_with_cursor(SETTINGS_KEY, {}, insert)
+    row = received["row"]
+    lead = row["data"]
+    lead_id, chat_id, message_id = row["id"], row["chat_id"], row["message_id"]
+    duplicate = received["duplicate"]
+    if chat_id and not message_id and _get_chat_cached(chat_id):
         try:
-            msg = post_card(chat_id, source=SOURCE, author_name=AUTHOR, content=_summary(lead), card=_card(lead), message_id=_card_id(lead["id"]))
+            owner = people.get(str(row["assignee_id"])) if row["assignee_id"] else None
+            msg = post_card(chat_id, source=SOURCE, author_name=AUTHOR, content=_summary(lead),
+                            card=_card(lead, received["source"], row["status"], owner), message_id=_card_id(lead_id))
             message_id = msg["id"]
+            db.conn.execute_query("UPDATE site_leads SET message_id = %s WHERE id = %s", (message_id, lead_id))
         except HTTPException as e:
-            log.warning("lead %s: card not posted: %s", lead["id"], e.detail)
-        db.conn.execute_query("UPDATE site_leads SET chat_id = %s, message_id = %s WHERE id = %s", (chat_id, message_id, lead["id"]))
-    elif chat_id:
-        log.warning("lead %s: chat %s for site %s is gone", lead["id"], chat_id, lead["site"])
-    if created:
-        _changed(chat_id if message_id else None)
-    return {"ok": True, "id": lead["id"], "duplicate": not created, "chat": bool(message_id)}
+            log.warning("lead %s: card not posted: %s", lead_id, e.detail)
+    routing = lead.get("routing") or {}
+    owner = routing.get("initialAssigneeId")
+    duty = routing.get("dutyId")
+    if owner in people:
+        _tell(owner, lead_id, "assigned", "Вам назначено повторное обращение" if routing.get("previousLeadId") else "Вам назначена новая заявка")
+    if duty in people and duty != owner:
+        _tell(duty, lead_id, "duty", "Повторное обращение от клиента прошлой недели")
+    if routing.get("mode") in ("queue", "duty") and not owner:
+        for uid, user in people.items():
+            if can_manage(user):
+                _tell(uid, lead_id, "unassigned", "Новая заявка осталась без ответственного")
+    if not duplicate:
+        _changed(chat_id)
+    if duplicate and row["message_id"]:
+        return {"ok": True, "id": received["externalId"], "duplicate": True}
+    return {"ok": True, "id": received["externalId"], "duplicate": duplicate, "chat": bool(message_id)}
 
 
 # ─── Приложение ──────────────────────────────────────────────────────────────
 
-def _view(row: dict, users: Dict[str, dict]) -> dict:
+def _view(row: dict, users: Dict[str, dict], sources: dict) -> dict:
     data = row.get("data") or {}
     assignee = users.get(str(row.get("assignee_id") or ""))
+    routing = data.get("routing") or {}
+    public = {k: v for k, v in data.items() if k != "routing"}
     return {
-        **data,
+        **public, "id": row["id"], "dutyId": routing.get("dutyId"), "previousLeadId": routing.get("previousLeadId"),
+        "assignmentMode": routing.get("mode"), "manualAssignment": bool(routing.get("manualAssignment")),
         "status": row.get("status") or "new",
         "assigneeId": row.get("assignee_id"), "assigneeName": (assignee or {}).get("name") if assignee else None,
         "chatId": row.get("chat_id"), "messageId": row.get("message_id"),
         "createdAt": (row["created_at"].isoformat() if hasattr(row.get("created_at"), "isoformat") else data.get("createdAt")),
         "updatedAt": row["updated_at"].isoformat() if hasattr(row.get("updated_at"), "isoformat") else None,
-        "siteLabel": SITES.get(row.get("site"), row.get("site")), "kindLabel": KINDS.get(row.get("kind"), row.get("kind")),
+        "siteLabel": (sources.get(row.get("site")) or {}).get("label", row.get("site")), "kindLabel": KINDS.get(row.get("kind"), row.get("kind")),
     }
 
 
@@ -274,23 +407,43 @@ def _users_by_id() -> Dict[str, dict]:
 
 
 @router.get("/api/leads")
-def list_leads(status: str = "", site: str = "", q: str = "", limit: int = 300, me: Identity = Depends(require_tool)):
+def list_leads(status: str = "", site: str = "", q: str = "", scope: str = "", limit: int = 50, offset: int = 0, me: Identity = Depends(require_tool)):
     where, params = [], []
-    if status in STATUSES:
-        where.append("status = %s")
-        params.append(status)
-    if site in SITES:
+    sources = settings()["sources"]
+    if scope == "mine":
+        where.append("(assignee_id = %s OR data->'routing'->>'dutyId' = %s)")
+        params.extend((me.user_id, me.user_id))
+    elif scope == "unassigned":
+        where.append("assignee_id IS NULL AND status <> 'done'")
+    elif scope == "repeat":
+        where.append("data->'routing'->>'previousLeadId' IS NOT NULL")
+    if site:
         where.append("site = %s")
         params.append(site)
     if q.strip():
         where.append("data::text ILIKE %s")
         params.append(f"%{q.strip()[:100]}%")
-    sql = "SELECT * FROM site_leads" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC LIMIT %s"
-    params.append(max(1, min(limit, 1000)))
+    criteria = " WHERE " + " AND ".join(where) if where else ""
+    counts = {r["status"]: int(r["n"]) for r in db.conn.fetch_all(
+        "SELECT status, count(*) AS n FROM site_leads" + criteria + " GROUP BY status", tuple(params),
+    )}
+    if status in STATUSES:
+        where.append("status = %s")
+        params.append(status)
+    sql = "SELECT * FROM site_leads" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s"
+    size = max(1, min(limit, 300))
+    params.extend((size + 1, max(0, offset)))
     rows = db.conn.fetch_all(sql, tuple(params)) or []
-    counts = {r["status"]: int(r["n"]) for r in (db.conn.fetch_all("SELECT status, count(*) AS n FROM site_leads GROUP BY status") or [])}
     users = _users_by_id()
-    return {"leads": [_view(dict(r), users) for r in rows], "counts": {s: counts.get(s, 0) for s in STATUSES}}
+    return {"leads": [_view(dict(r), users, sources) for r in rows[:size]], "counts": {s: counts.get(s, 0) for s in STATUSES}, "hasMore": len(rows) > size}
+
+
+@router.get("/api/leads/{lead_id}")
+def get_lead(lead_id: str, me: Identity = Depends(require_tool)):
+    row = db.conn.fetch_one("SELECT * FROM site_leads WHERE id = %s", (lead_id,))
+    if not row:
+        raise HTTPException(404, "Заявка не найдена")
+    return {"lead": _view(dict(row), _users_by_id(), settings()["sources"])}
 
 
 @router.patch("/api/leads/{lead_id}")
@@ -307,27 +460,48 @@ def change_lead(lead_id: str, body: Dict[str, Any] = Body(...), me: Identity = D
     if not in_chat and not _has_tool(me):
         raise HTTPException(status_code=403, detail="Нет доступа к заявке")
 
-    status = row.get("status") or "new"
-    assignee_id = row.get("assignee_id")
+    status = row["status"] or "new"
+    assignee_id = row["assignee_id"]
+    routing = row["data"].get("routing") or {}
+    manage = _can_manage(me)
+    protected = assignee_id and (routing.get("mode") in ("queue", "duty") or routing.get("manualAssignment"))
+    if not manage and protected and me.user_id not in (assignee_id, routing.get("dutyId")):
+        raise HTTPException(403, "У заявки уже есть ответственный")
+    if "assigneeId" in body and not manage:
+        raise HTTPException(403, "Назначать ответственных может руководитель")
     if body.get("take"):
-        assignee_id, status = me.user_id, "work"
-    if "assigneeId" in body:
-        assignee_id = str(body.get("assigneeId") or "") or None
+        if status != "new":
+            raise HTTPException(409, "Заявка уже в работе или закрыта")
+        assignee_id, status = assignee_id or me.user_id, "work"
     if body.get("status") in STATUSES:
         status = body["status"]
         if status == "new":
             assignee_id = None
-    db.conn.execute_query(
-        "UPDATE site_leads SET status = %s, assignee_id = %s, updated_at = now(), updated_by = %s WHERE id = %s",
-        (status, assignee_id, me.user_id, lead_id),
+    data = row["data"]
+    if "assigneeId" in body:
+        assignee_id = str(body.get("assigneeId") or "") or None
+        if assignee_id and assignee_id not in managers():
+            raise HTTPException(400, "У сотрудника должен быть доступ к «Заявкам»")
+        if not assignee_id and status == "work":
+            status = "new"
+        data = {**data, "routing": {**routing, "manualAssignment": bool(assignee_id)}}
+    if (status, assignee_id, data) == (row["status"], row["assignee_id"], row["data"]):
+        return {"lead": _view(row, _users_by_id(), settings()["sources"])}
+    fresh = db.conn.fetch_one(
+        "UPDATE site_leads SET status = %s, assignee_id = %s, data = %s, updated_at = now(), updated_by = %s "
+        "WHERE id = %s AND updated_at IS NOT DISTINCT FROM %s RETURNING *",
+        (status, assignee_id, Json(data), me.user_id, lead_id, row["updated_at"]),
     )
+    if not fresh:
+        raise HTTPException(409, "Заявка уже изменилась. Обновите её и повторите")
     assignee = db.get_user(assignee_id) if assignee_id else None
-    if row.get("message_id"):
+    if row["message_id"]:
         update_card(str(row["message_id"]), {
             "status": status, "assigneeId": assignee_id,
-            "assigneeName": (assignee or {}).get("name") or (assignee or {}).get("username") if assignee else None,
+            "assigneeName": (assignee or {}).get("name") or (assignee or {}).get("username"),
+            "manualAssignment": bool((data.get("routing") or {}).get("manualAssignment")),
         })
-    _changed(row.get("chat_id"))
-    fresh = db.conn.fetch_one("SELECT * FROM site_leads WHERE id = %s", (lead_id,))
-    return {"lead": _view(dict(fresh), _users_by_id())}
-
+    if assignee_id and assignee_id != me.user_id and assignee_id != row["assignee_id"]:
+        _tell(assignee_id, lead_id, fresh["updated_at"].isoformat(), "Вам передали заявку")
+    _changed(row["chat_id"])
+    return {"lead": _view(dict(fresh), _users_by_id(), settings()["sources"])}
