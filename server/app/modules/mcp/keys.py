@@ -169,8 +169,8 @@ def create_key(body: KeyBody, me: Identity = Depends(current_identity)):
     if count >= MAX_KEYS:
         raise HTTPException(status_code=400, detail=f"Не больше {MAX_KEYS} ключей: отзовите ненужный")
     scope = clean_scope(body.scope.model_dump(), me.user_id)
-    if not scope["kinds"]:
-        raise HTTPException(status_code=400, detail="Отметьте хотя бы один вид материалов")
+    if not scope["kinds"] and not scope["apps"]:
+        raise HTTPException(status_code=400, detail="Отметьте хотя бы один вид материалов или раздел")
     token = PREFIX + secrets.token_urlsafe(32)
     row = db.conn.fetch_one(
         "INSERT INTO mcp_keys (user_id, name, token_hash, token_start, scope, expires_at) "
@@ -189,8 +189,8 @@ def change_key(key_id: str, body: KeyPatch, me: Identity = Depends(current_ident
         db.conn.execute_query("UPDATE mcp_keys SET name = %s WHERE id = %s", (body.name.strip() or "Ключ MCP", int(key_id)))
     if body.scope is not None:
         scope = clean_scope(body.scope.model_dump(), me.user_id)
-        if not scope["kinds"]:
-            raise HTTPException(status_code=400, detail="Отметьте хотя бы один вид материалов")
+        if not scope["kinds"] and not scope["apps"]:
+            raise HTTPException(status_code=400, detail="Отметьте хотя бы один вид материалов или раздел")
         db.conn.execute_query("UPDATE mcp_keys SET scope = %s WHERE id = %s", (Json(scope), int(key_id)))
     return {"key": _view(_own_key(key_id, me.user_id))}
 

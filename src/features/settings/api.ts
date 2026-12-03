@@ -112,8 +112,11 @@ export const revokeOtherDevices = () => call('/api/auth/devices/revoke-others', 
 
 export type McpAccess = 'read' | 'edit' | 'create';
 export type McpKind = 'note' | 'document' | 'table' | 'presentation';
-/** Куда пускает ключ: уровень, виды, папки (null — весь «Офис», иначе выбранные и вложенные в них), чужие материалы. */
-export interface McpScope { access: McpAccess; kinds: McpKind[]; folders: string[] | null; shared: boolean }
+/** Разделы Шара сверх «Офиса», которые можно открыть ключу. */
+export type McpApp = 'calendar' | 'tasks' | 'files' | 'people' | 'agent' | 'integrations' | 'tours';
+/** Куда пускает ключ: уровень, виды, папки (null — весь «Офис», иначе выбранные и вложенные в них), чужие материалы,
+ *  разделы сверх «Офиса» (задачи, календарь…): у старых ключей их нет. */
+export interface McpScope { access: McpAccess; kinds: McpKind[]; folders: string[] | null; shared: boolean; apps?: McpApp[] }
 /** Личный ключ MCP: самого ключа сервер не хранит и не отдаёт — только начало для узнавания. */
 export interface McpKey {
   id: string; name: string; start: string; scope: McpScope;

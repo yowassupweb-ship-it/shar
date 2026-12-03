@@ -157,6 +157,16 @@ def test_keys_are_personal_revocable_and_expire(client, anna, boris):
     assert anna.post("/api/mcp/keys", json={"name": "x", "scope": {**FULL, "kinds": []}}).status_code == 400
 
 
+def test_key_can_be_limited_to_tasks_without_office_kinds(client, anna):
+    token, _ = _key(anna, {"access": "read", "kinds": [], "folders": None, "shared": True, "apps": ["tasks"]})
+    _rpc(client, token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+    names = {t["name"] for t in _rpc(client, token, "tools/list").json()["result"]["tools"]}
+    assert "tasks_list" in names and "task_read" in names
+    assert "read_item" not in names and "list_items" not in names and "list_folders" not in names
+    listed = _ok(client, token, "tasks_list", limit=5)
+    assert isinstance(listed["tasks"], list) and "lists" in listed
+
+
 def test_protocol_and_tools_follow_access_level(client, anna):
     token, _ = _key(anna, {**FULL, "access": "read"})
     init = _rpc(client, token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}).json()

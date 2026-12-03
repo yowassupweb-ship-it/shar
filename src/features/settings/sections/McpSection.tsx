@@ -4,7 +4,7 @@ import { absolute } from '@/shared/navigation/routes';
 import { askConfirm } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
 import { loadMcpKeys, loadMcpLog, revokeMcpKey, type McpKey, type McpLogEntry } from '../api';
-import McpKeySheet, { ACCESS, KINDS } from './McpKeySheet';
+import McpKeySheet, { ACCESS, APPS, KINDS } from './McpKeySheet';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const day = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -19,13 +19,16 @@ async function copy(text: string, what: string) {
   try { await navigator.clipboard.writeText(text); showToast(`${what} — скопировано`, 'success'); } catch { showToast('Не удалось скопировать', 'error'); }
 }
 
-/** Доступ ключа словами: что можно, какие материалы, где, чьи. */
+/** Доступ ключа словами: что можно, какие материалы, какие разделы, где, чьи. */
 function scopeText(key: McpKey): string {
   const s = key.scope;
   const access = ACCESS.find((a) => a.value === s.access)?.label ?? s.access;
-  const kinds = s.kinds.length === KINDS.length ? 'все материалы' : KINDS.filter((k) => s.kinds.includes(k.value)).map((k) => k.label.replace(/ \(.*\)$/, '').toLowerCase()).join(', ');
-  const where = s.folders === null ? 'весь «Офис»' : `папок: ${s.folders.length}`;
-  return [access, kinds, where, s.shared ? 'свои и чужие' : 'только свои'].join(' · ');
+  const kinds = s.kinds.length === 0 ? ''
+    : s.kinds.length === KINDS.length ? 'все материалы'
+    : KINDS.filter((k) => s.kinds.includes(k.value)).map((k) => k.label.replace(/ \(.*\)$/, '').toLowerCase()).join(', ');
+  const apps = (s.apps ?? []).map((a) => APPS.find((x) => x.value === a)?.label).filter(Boolean).join(', ');
+  const where = kinds ? (s.folders === null ? 'весь «Офис»' : `папок: ${s.folders.length}`) : '';
+  return [access, kinds, apps, where, s.shared ? 'свои и чужие' : 'только свои'].filter(Boolean).join(' · ');
 }
 
 function KeyLog({ keyId }: { keyId: string }) {

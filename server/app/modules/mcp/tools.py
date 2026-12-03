@@ -1401,12 +1401,18 @@ from app.modules.computer import router as _computer  # noqa: E402
 
 TOOLS += _apps.TOOLS + _files.TOOLS + _computer.TOOLS
 BY_NAME = {t["name"]: t for t in TOOLS}
+# Служебные инструменты, полезные любому ключу; остальные без app — инструменты «Офиса».
+GENERIC_TOOLS = {"capabilities", "tool_search", "batch"}
+OFFICE_TOOLS = {t["name"] for t in TOOLS if not t.get("app")} - GENERIC_TOOLS
 
 
 def _open(ctx: KeyContext, tool: dict[str, Any]) -> bool:
-    """Инструмент «Офиса» — по уровню доступа; календарь, задачи, файлы и прочее — ещё и по списку apps ключа."""
+    """Инструмент «Офиса» — по уровню доступа и видам; календарь, задачи, файлы и прочее — ещё и по списку apps ключа."""
     # Управление компьютером человека (computer_*) — только запускам «Ядра» (ключ с job), не личным ключам внешних программ.
     if tool.get("core") and not ctx.scope.get("job"):
+        return False
+    # Ключ без «офисных» видов (только задачи или календарь) не должен видеть инструменты «Офиса» и его папки.
+    if tool["name"] in OFFICE_TOOLS and not ctx.scope.get("kinds"):
         return False
     return LEVELS[tool["level"]] <= LEVELS[ctx.scope["access"]] and (not tool.get("app") or tool["app"] in ctx.scope.get("apps", []))
 
@@ -1423,11 +1429,15 @@ def summary(ctx: KeyContext) -> str:
     """Что открыто ключу — словами, для агента (instructions при initialize)."""
     scope = ctx.scope
     access = {"read": "только чтение", "edit": "чтение и правка существующего", "create": "чтение, правка, создание и раскладка по папкам"}[scope["access"]]
-    kinds = ", ".join(KIND_NAMES[k] for k in scope["kinds"]) or "ничего"
+    kinds = ", ".join(KIND_NAMES[k] for k in scope["kinds"])
     where = "весь «Офис»" if scope["folders"] is None else "только выбранные папки и вложенные в них (list_folders)"
     whose = "свои материалы и те, которыми поделились" if scope["shared"] else "только свои материалы"
     apps = ", ".join(_apps.APP_NAMES[a] for a in scope.get("apps", []) if a in _apps.APP_NAMES)
-    return f"Доступ ключа «{ctx.key_name}»: {access}; виды: {kinds}; где: {where}; {whose}." + (f" Ещё: {apps}." if apps else "")
+    parts = [f"Доступ ключа «{ctx.key_name}»: {access}."]
+    parts.append(f"«Офис»: {kinds}; где: {where}; {whose}." if kinds else "«Офис» не открыт.")
+    if apps:
+        parts.append(f"Ещё: {apps}.")
+    return " ".join(parts)
 
 
 def run(ctx: KeyContext, tool: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:

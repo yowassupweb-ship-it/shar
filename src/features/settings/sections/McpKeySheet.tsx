@@ -4,7 +4,7 @@ import { Sheet } from '@/shared/ui/overlay';
 import { Switch } from '@/shared/ui/controls';
 import { Select } from '@/shared/ui/Select';
 import { showToast } from '@/shared/ui/Toast';
-import { createMcpKey, loadOfficeFolders, updateMcpKey, type McpAccess, type McpKey, type McpKind, type McpScope, type OfficeFolder } from '../api';
+import { createMcpKey, loadOfficeFolders, updateMcpKey, type McpAccess, type McpApp, type McpKey, type McpKind, type McpScope, type OfficeFolder } from '../api';
 
 export const ACCESS: Array<{ value: McpAccess; label: string; hint: string }> = [
   { value: 'read', label: 'Только читать', hint: 'Находит и читает материалы, ничего не меняет.' },
@@ -15,6 +15,10 @@ export const ACCESS: Array<{ value: McpAccess; label: string; hint: string }> = 
 export const KINDS: Array<{ value: McpKind; label: string }> = [
   { value: 'note', label: 'Заметки' }, { value: 'document', label: 'Документы' },
   { value: 'table', label: 'Таблицы' }, { value: 'presentation', label: 'Презентации (только чтение)' },
+];
+
+export const APPS: Array<{ value: McpApp; label: string }> = [
+  { value: 'tasks', label: 'Задачи' },
 ];
 
 const EXPIRY = [
@@ -71,6 +75,7 @@ export default function McpKeySheet({ edit, onClose, onCreated, onSaved }: {
   const [name, setName] = useState(edit?.name ?? '');
   const [access, setAccess] = useState<McpAccess>(edit?.scope.access ?? 'read');
   const [kinds, setKinds] = useState<McpKind[]>(edit?.scope.kinds ?? ['note', 'document', 'table', 'presentation']);
+  const [apps, setApps] = useState<McpApp[]>(edit?.scope.apps ?? []);
   const [whole, setWhole] = useState(edit ? edit.scope.folders === null : true);
   const [picked, setPicked] = useState<string[]>(edit?.scope.folders ?? []);
   const [shared, setShared] = useState(edit?.scope.shared ?? true);
@@ -80,12 +85,12 @@ export default function McpKeySheet({ edit, onClose, onCreated, onSaved }: {
 
   useEffect(() => { loadOfficeFolders().then(setFolders).catch(() => setFolders([])); }, []);
 
-  const problem = !kinds.length ? 'Отметьте хотя бы один вид материалов'
+  const problem = !kinds.length && !apps.length ? 'Отметьте хотя бы один вид материалов или раздел'
     : !whole && !picked.length ? 'Отметьте хотя бы одну папку или откройте весь «Офис»' : '';
 
   const save = async () => {
     if (problem) { showToast(problem, 'error'); return; }
-    const scope: McpScope = { access, kinds, folders: whole ? null : picked, shared };
+    const scope: McpScope = { access, kinds, folders: whole ? null : picked, shared, apps };
     setBusy(true);
     try {
       if (edit) onSaved?.(await updateMcpKey(edit.id, { name: name.trim(), scope }));
@@ -97,6 +102,7 @@ export default function McpKeySheet({ edit, onClose, onCreated, onSaved }: {
   };
 
   const toggleKind = (kind: McpKind) => setKinds((cur) => (cur.includes(kind) ? cur.filter((k) => k !== kind) : [...cur, kind]));
+  const toggleApp = (app: McpApp) => setApps((cur) => (cur.includes(app) ? cur.filter((a) => a !== app) : [...cur, app]));
 
   return (
     <Sheet
@@ -141,6 +147,21 @@ export default function McpKeySheet({ edit, onClose, onCreated, onSaved }: {
               );
             })}
           </div>
+        </section>
+
+        <section className="nst-mcp-part" aria-labelledby="mcp-apps">
+          <h3 id="mcp-apps">Ещё разделы</h3>
+          <div className="nst-mcp-kinds" role="group" aria-labelledby="mcp-apps">
+            {APPS.map((a) => {
+              const on = apps.includes(a.value);
+              return (
+                <button key={a.value} type="button" role="checkbox" aria-checked={on} className="nst-mcp-kind" onClick={() => toggleApp(a.value)}>
+                  <span className="nx-check" aria-hidden="true">{on && <Check size={11} strokeWidth={3} />}</span>{a.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="nx-note">Задачи — по уровню доступа выше: «Только читать» даёт список и текст задач.</p>
         </section>
 
         <section className="nst-mcp-part" aria-labelledby="mcp-where">
