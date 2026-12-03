@@ -123,11 +123,15 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
           {progress.total > 0 && <span className="ntl-progress" style={{ '--p': `${Math.round((progress.done / progress.total) * 100)}%` } as CSSProperties}>{progress.done}/{progress.total}</span>}
         </span>
       </span>
-      {Boolean(t.unreadComments) && (
+      {t.unreadComments ? (
         <span className="ntl-badge-comments" aria-label={`Новых комментариев: ${t.unreadComments}`} title="Новые комментарии">
           <MessageSquare size={12} aria-hidden="true" />{t.unreadComments! > 99 ? '99+' : t.unreadComments}
         </span>
-      )}
+      ) : t.openComments ? (
+        <span className="ntl-badge-comments" data-open="true" aria-label={`Незакрытых комментариев: ${t.openComments}`} title="Незакрытые комментарии">
+          <MessageSquare size={12} aria-hidden="true" />{t.openComments! > 99 ? '99+' : t.openComments}
+        </span>
+      ) : null}
       {people.length > 0 && (
         <span className="ntl-faces" aria-label={people.map((id) => displayName(users[id])).join(', ')}>
           {people.slice(0, 2).map((id) => <Avatar key={id} name={displayName(users[id]) || '?'} seed={id} src={users[id]?.avatar} person size={22} />)}

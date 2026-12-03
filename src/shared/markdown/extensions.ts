@@ -1,8 +1,11 @@
 import type { AnyExtension } from '@tiptap/core';
+import { Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Paragraph from '@tiptap/extension-paragraph';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import Image from '@tiptap/extension-image';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { imageWidth, withImageWidth } from './imageSize';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from 'tiptap-markdown';
@@ -131,6 +134,30 @@ const ResizableImage = Image.extend({
 });
 
 /** Набор визуального редактора markdown (задачи): тот же и в проверке visual.check.ts. */
+/**
+ * Пустые абзацы (в том числе метка пустой строки U+200B) получают класс nve-empty. В задаче этот класс
+ * рисуется тем же зазором, что пустая строка в просмотре, — документ в правке не становится выше.
+ */
+const EmptyParagraphs = Extension.create({
+  name: 'sharEmptyParagraphs',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: new PluginKey('sharEmptyParagraphs'),
+      props: {
+        decorations(state) {
+          const marks: Decoration[] = [];
+          state.doc.descendants((node, pos) => {
+            if (node.type.name === 'paragraph' && node.textContent.replace(/[\s\u200b\u200c\u200d]/g, '') === '') {
+              marks.push(Decoration.node(pos, pos + node.nodeSize, { class: 'nve-empty' }));
+            }
+          });
+          return DecorationSet.create(state.doc, marks);
+        },
+      },
+    })];
+  },
+});
+
 export function markdownExtensions(placeholder = ''): AnyExtension[] {
   return [
     StarterKit.configure({ underline: false, paragraph: false, link: { openOnClick: false, autolink: true } }),
@@ -140,5 +167,6 @@ export function markdownExtensions(placeholder = ''): AnyExtension[] {
     ResizableImage,
     Placeholder.configure({ placeholder }),
     Markdown.configure({ html: false, tightLists: true, bulletListMarker: '-', breaks: true, transformPastedText: true, transformCopiedText: true }),
+    EmptyParagraphs,
   ];
 }

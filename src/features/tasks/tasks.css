@@ -95,7 +95,7 @@
 .ntl-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .ntl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: var(--weight-medium); line-height: var(--leading-tight); }
 .ntl-row[data-done="true"] .ntl-name { color: var(--text-muted); text-decoration: line-through; }
-.ntl-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ntl-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-2xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .ntl-meta:empty { display: none; }
 .ntl-meta [data-tone="danger"] { color: var(--state-danger); font-weight: var(--weight-medium); }
 .ntl-flag { color: var(--note-red); font-weight: var(--weight-semibold); }
@@ -240,6 +240,39 @@
 .ntd-table th,
 .ntd-table td { padding: 6px 10px; border: 1px solid var(--border-color); }
 .ntd-table th { background: var(--surface-hover); font-weight: var(--weight-semibold); }
+
+/* Правка задачи выглядит как просмотр: та же ширина, кегль и ритм текста.
+   Отличается только панель инструментов над текстом — она и появляется при правке. */
+.ntd-page .nve-bar { width: 100%; margin: 0 0 var(--space-3); }
+.ntd-page .nve-page { width: 100%; }
+.ntd-page .nve-content {
+  min-height: 0; padding-bottom: 0;
+  font-size: var(--text-reading, var(--text-md)); line-height: 1.7;
+}
+.ntd-page .nve-content > :first-child { margin-top: 0; }
+.ntd-page .nve-content p { margin: 0 0 0.7em; }
+.ntd-page .nve-content p[data-empty],
+.ntd-page .nve-content p.nve-empty { height: 0.7em; margin: 0; line-height: 0; overflow: hidden; }
+.ntd-page .nve-content > :last-child { margin-bottom: 0; }
+.ntd-page .nve-content h1,
+.ntd-page .nve-content h2,
+.ntd-page .nve-content h3,
+.ntd-page .nve-content h4 { margin: 1em 0 0.3em; letter-spacing: normal; line-height: 1.3; }
+.ntd-page .nve-content h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
+.ntd-page .nve-content h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.ntd-page .nve-content h3,
+.ntd-page .nve-content h4 { font-size: var(--text-md); color: var(--text-2); font-weight: var(--weight-semibold); }
+.ntd-page .nve-content ul,
+.ntd-page .nve-content ol { margin: 0 0 0.7em; padding-left: 24px; }
+.ntd-page .nve-content li::marker { color: var(--accent-color); }
+.ntd-page .nve-content blockquote { margin: 0.3em 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
+.ntd-page .nve-content code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--surface-hover); font-size: 0.9em; }
+.ntd-page .nve-content pre { margin: 0.5em 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--bg-sunken); font-size: var(--text-sm); line-height: 1.55; }
+.ntd-page .nve-content hr { margin: 1em 0; border-top: 1px solid var(--border-color); }
+.ntd-page .nve-content a { text-decoration: none; }
+@media (hover: hover) { .ntd-page .nve-content a:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.ntd-page .nve-content ul[data-type="taskList"] input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--state-ok); }
+.ntd-page .nve-img { margin: 0.5em 0; }
 
 .ntd-people { display: grid; gap: 1px; margin-top: var(--space-2); }
 .ntd-picked { flex: none; color: var(--accent-color); }
@@ -670,5 +703,7 @@
 
 /* Новые комментарии у задачи — как непрочитанные у чата: акцентная пилюля с числом справа. */
 .ntl-badge-comments { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent, #fff); font-size: 11px; font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+/* Незакрытые ветки без новых: число видно всегда, но не спорит с непрочитанными. */
+.ntl-badge-comments[data-open] { background: var(--surface-hover); color: var(--text-2); }
 
 @media (prefers-reduced-motion: reduce) { .ntd-shell > .nws-cm, .ntd-shell > .nws-cm[data-closing] { animation: none; } }

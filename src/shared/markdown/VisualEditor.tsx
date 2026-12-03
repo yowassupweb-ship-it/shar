@@ -18,7 +18,7 @@ import './visual.css';
 // Пустые строки Шара (каждая — свой зазор) переживают круг через редактор: см. toEditorMarkdown / fromEditorMarkdown.
 const getMarkdown = (editor: Editor): string => fromEditorMarkdown((editor.storage as unknown as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown());
 
-export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus }: {
+export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true }: {
   value: string;
   onChange: (markdown: string) => void;
   placeholder?: string;
@@ -28,6 +28,9 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   /** Дополнительные кнопки панели (прикрепить файл и т. п.). */
   extraTools?: { key: string; title: string; icon: ReactNode; onClick: () => void }[];
   autoFocus?: boolean;
+  /** Просмотр: текст нельзя править, панель скрыта, но вид и вёрстка те же, что в правке. */
+  readOnly?: boolean;
+  showBar?: boolean;
 }) {
   const emitted = useRef(value);
   const upload = useRef(uploadImage);
@@ -37,8 +40,31 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     extensions: markdownExtensions(placeholder || ''),
     content: toEditorMarkdown(value),
     autofocus: autoFocus ? 'end' : false,
+    editable: !readOnly,
     editorProps: {
-      attributes: { class: 'nve-content', 'aria-label': 'Текст', role: 'textbox', 'aria-multiline': 'true' },
+      attributes: { class: 'nve-content', 'aria-label': 'Текст', role: 'textbox', 'aria-multiline': 'true', 'aria-readonly': readOnly ? 'true' : 'false' },
+      handleClick: (view, pos, event) => {
+        // В просмотре ссылка открывается, как в обычном тексте.
+        if (view.editable) return false;
+        const target = event.target as HTMLElement;
+        if (target.closest('input[type="checkbox"]')) {
+          // Чек-лист в просмотре: отмечаем пункт, как раньше в статье.
+          const $pos = view.state.doc.resolve(pos);
+          for (let depth = $pos.depth; depth >= 0; depth -= 1) {
+            const node = $pos.node(depth);
+            if (node.type.name === 'taskItem') {
+              view.dispatch(view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: !node.attrs.checked }));
+              event.preventDefault();
+              return true;
+            }
+          }
+        }
+        const link = target.closest('a');
+        if (!link) return false;
+        const href = link.getAttribute('href');
+        if (href) window.open(href, '_blank', 'noopener');
+        return true;
+      },
       handlePaste: (view, event) => {
         const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
         if (!files.length || !upload.current) return false;
@@ -61,6 +87,11 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     },
     onBlur: () => onBlur?.(),
   });
+
+  // Режим просмотра — та же вёрстка, только без правки и панели: переключаем без пересоздания редактора.
+  useEffect(() => {
+    if (editor && editor.isEditable !== !readOnly) editor.setEditable(!readOnly);
+  }, [editor, readOnly]);
 
   async function insertImages(files: File[]) {
     if (!editor || !upload.current) return;
@@ -121,7 +152,8 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   };
 
   return (
-    <div className="nve">
+    <div className="nve" data-readonly={readOnly || undefined}>
+      {showBar && !readOnly && (
       <div className="nve-bar" role="toolbar" aria-label="Форматирование">
         {btn('Заголовок 1', <Heading1 size={16} />, () => chain().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}
         {btn('Заголовок 2', <Heading2 size={16} />, () => chain().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}
@@ -145,6 +177,7 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
         {extraTools && extraTools.length > 0 && <span className="nve-sep" aria-hidden="true" />}
         {extraTools?.map((t) => btn(t.title, t.icon, t.onClick))}
       </div>
+      )}
       <EditorContent editor={editor} className="nve-page" />
     </div>
   );

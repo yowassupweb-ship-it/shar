@@ -14,7 +14,7 @@ from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity
 from app.modules.calendar.router import _roll_recurring_calendar_events
 from app.modules.chats.chat_notifications import send_notification_message
-from app.modules.todos import chain, folders, seen
+from app.modules.todos import chain, comments, folders, seen
 
 router = APIRouter()
 
@@ -144,8 +144,11 @@ def get_todos(userId: Optional[str] = None, taskId: Optional[str] = None, me: Id
     # «Новое» — поручили другие, ещё не открывал (как у материалов «Офиса»; todos/seen.py).
     seen.flag_new(todos, uid)
     unread = seen.unread_comments(uid)
+    opened = comments.open_counts([str(t.get('id')) for t in todos if t.get('id')])
     for t in todos:
-        t['unreadComments'] = unread.get(str(t.get('id')), 0)
+        tid = str(t.get('id'))
+        t['unreadComments'] = unread.get(tid, 0)
+        t['openComments'] = opened.get(tid, 0)
     lists = [snake_to_camel(list_item) for list_item in lists]
     categories = [snake_to_camel(cat) for cat in categories]
     

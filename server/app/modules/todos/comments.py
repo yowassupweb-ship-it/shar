@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +19,8 @@ from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity
 from app.modules.todos import folders
 from app.modules.workspace import store
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -47,6 +50,27 @@ _COLUMNS = ("id::text AS id, parent_id::text AS parent_id, author_id, body, anch
 
 def ready() -> bool:
     return store.table_ready("task_comments")
+
+
+def open_counts(task_ids: list[str]) -> dict[str, int]:
+    """{task_id: сколько незакрытых веток} для списка задач.
+
+    Считаем только корни (parent_id IS NULL) без resolved — так же, как кнопка комментариев в задаче
+    (useComments: open = threads без resolved). Таблицы ещё нет — пусто, список задач работает как раньше.
+    """
+    ids = [str(t) for t in task_ids if t]
+    if not ids or not ready():
+        return {}
+    try:
+        rows = db.conn.fetch_all(
+            "SELECT task_id, count(*)::int AS n FROM task_comments "
+            "WHERE parent_id IS NULL AND NOT resolved AND task_id = ANY(%s) GROUP BY task_id",
+            (ids,),
+        ) or []
+    except Exception as exc:
+        log.debug("open task comments failed: %s", exc)
+        return {}
+    return {str(r["task_id"]): int(r["n"]) for r in rows}
 
 
 def _task_or_404(task_id: str, me: Identity) -> dict:
@@ -134,12 +158,13 @@ def _notify(task: dict, by_id: str, by_name: str, text: str) -> None:
         _send_task_notice(uid, "task_comment", str(task.get("id")), f"💬 {by_name or 'Коллега'} — «{title}»\n{snippet}", by_id)
 
 
-def _announce(task: dict, by_id: str, action: str, comment_id: Any) -> None:
+def _announce(task: dict, by_id: str, action: str, comment_id: Any, parent_id: Any = None) -> None:
     """Участникам задачи и тем, кому открыта папка, — перечитать комментарии (себе не шлём)."""
     recipients = participants(task)
     recipients |= folders.members(task.get("list_id"))
     recipients.discard(str(by_id))
-    payload = {"type": "task_comments", "taskId": str(task.get("id")), "action": action, "commentId": comment_id}
+    payload = {"type": "task_comments", "taskId": str(task.get("id")), "action": action, "commentId": comment_id,
+               "parentId": str(parent_id) if parent_id else None}
     for uid in recipients:
         try:
             sse_manager.push(uid, payload)
@@ -191,7 +216,7 @@ def add_task_comment(task_id: str, body: CommentBody, me: Identity = Depends(cur
         (str(task_id), parent, me.user_id, text, store.as_json(_clean_reply(body.anchor) if parent else _clean_anchor(body.anchor))),
     )
     comment = _present(row, _users([row]))
-    _announce(task, me.user_id, "added", comment["id"])
+    _announce(task, me.user_id, "added", comment["id"], parent_id=comment.get("parentId"))
     try:
         _notify(task, me.user_id, comment["authorName"] or me.display_name, text)
     except Exception:  # noqa: BLE001 — уведомление не должно ломать сам комментарий

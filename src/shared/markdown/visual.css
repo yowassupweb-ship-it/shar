@@ -2,7 +2,8 @@
 .nve { display: flex; flex-direction: column; min-height: 0; }
 .nve-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 6px; margin: 0 auto var(--space-3); width: min(100%, 720px);
-  border-radius: var(--radius-md); background: var(--surface-hover); position: sticky; top: 0; z-index: 2;
+  border-radius: var(--radius-md); background: var(--surface-panel, var(--element-bg, #26272b)); box-shadow: 0 0 0 1px var(--border-color);
+  position: sticky; top: 0; z-index: 2;
 }
 .nve-bar .nx-icon-btn { width: 30px; height: 30px; }
 .nve-bar .nx-icon-btn[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-color); }

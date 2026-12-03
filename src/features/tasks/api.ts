@@ -43,6 +43,8 @@ export interface Task {
   isNew?: boolean;
   /** Комментарии других после того, как я последний раз открывал задачу (сервер: todos/seen.unread_comments). */
   unreadComments?: number;
+  /** Незакрытые ветки комментариев — видны всегда, пока ветку не закрыли (сервер: todos/comments.open_counts). */
+  openComments?: number;
 }
 
 export interface TaskList {
@@ -230,6 +232,34 @@ function put(t: Task) {
   writeCacheSoon();
 }
 
+/** Число незакрытых веток в списке — когда задача загрузилась или ветку закрыли/открыли. */
+export function setTaskOpenComments(id: string, count: number): void {
+  const t = useTasks.getState().tasks[id];
+  if (t && t.openComments !== count) put({ ...t, openComments: count });
+}
+
+const openCommentTimers = new Map<string, number>();
+
+/** Закрытие ветки приходит событием без нового числа — перечитываем комментарии этой задачи. */
+function scheduleOpenComments(id: string): void {
+  const prev = openCommentTimers.get(id);
+  if (prev) window.clearTimeout(prev);
+  openCommentTimers.set(id, window.setTimeout(() => {
+    openCommentTimers.delete(id);
+    void refreshOpenComments(id);
+  }, 400));
+}
+
+async function refreshOpenComments(id: string): Promise<void> {
+  if (!useTasks.getState().tasks[id]) return;
+  try {
+    const res = await fetch(`/api/todos/${encodeURIComponent(id)}/comments`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = (await res.json()) as { comments?: { parentId?: string | null; resolved?: boolean }[] };
+    setTaskOpenComments(id, (data.comments || []).filter((c) => !c.parentId && !c.resolved).length);
+  } catch { /* нет связи — останется прежнее число */ }
+}
+
 /** Задачи приходят по тому же сокету, что и чаты: task_created / task_updated. */
 function listen() {
   realtime.subscribe((e: RealtimeEvent) => {
@@ -252,15 +282,23 @@ function listen() {
     put({ ...cur, ...incoming, id });
   });
   // Комментарий к задаче — как сообщение: открыта эта задача и окно на виду — сразу прочитано; иначе +1 у задачи.
+  // Незакрытые ветки считаются отдельно: число видно в списке, пока ветку не закрыли.
   realtime.subscribe((e: RealtimeEvent) => {
-    if (e.type !== 'task_comments' || (e as { action?: string }).action !== 'added') return;
+    if (e.type !== 'task_comments') return;
     const id = String(e.taskId || '');
     const t = useTasks.getState().tasks[id];
     if (!t) return;
-    if (openTaskId === id && document.visibilityState === 'visible') { markTaskSeen(id, true); return; }
-    const me = myId();
-    const mine = assigneesOf(t).includes(me) || [t.assignedById, t.authorId, (t.metadata?.chain as { owner?: string } | undefined)?.owner].some((x) => x && String(x) === me);
-    if (mine) put({ ...t, unreadComments: (t.unreadComments || 0) + 1 });
+    const action = (e as { action?: string }).action;
+    if (action === 'added') {
+      if (!(e as { parentId?: string | null }).parentId) put({ ...t, openComments: (t.openComments || 0) + 1 });
+      if (openTaskId === id && document.visibilityState === 'visible') { markTaskSeen(id, true); return; }
+      const me = myId();
+      const mine = assigneesOf(t).includes(me) || [t.assignedById, t.authorId, (t.metadata?.chain as { owner?: string } | undefined)?.owner].some((x) => x && String(x) === me);
+      if (mine) put({ ...t, unreadComments: (t.unreadComments || 0) + 1 });
+      return;
+    }
+    // Ветку закрыли/удалили — точное число знает сервер: перечитываем комментарии этой задачи.
+    scheduleOpenComments(id);
   });
   // Агент пишет задачу (MCP task_create/task_update): частичный текст — только на экран, в базу пишет итог.
   realtime.subscribe((e: RealtimeEvent) => {

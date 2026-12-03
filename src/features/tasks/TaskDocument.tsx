@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
   AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, Cloud, Eye, FileText, Flag, FolderClosed, FolderPlus, MessageSquare, History, Link2, MoreHorizontal, Paperclip, Pencil,
   Repeat, Search, Trash2, UserPlus,
@@ -9,18 +9,15 @@ import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import {
-  assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, setChain, setOpenTask, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
+  assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
   type Priority, type Status, type Task,
 } from './api';
-import { renderMarkdown, toggleTaskLine } from './markdown';
 import { daysId, daysOf, repeatIdOf, repeatLabel, repeatTimeOf, syncTaskRepeat, TASK_REPEATS, WEEKDAYS } from './repeat';
 import { DatePicker } from '@/shared/ui/DatePicker';
 import { parseDue } from './due';
 import { TaskVersionsSheet } from './VersionsSheet';
 import { FolderSheet } from './Folders';
-import { CommentsPanel } from '@/features/workspace/CommentsPanel';
-import { useCommentSource } from '@/features/workspace/useComments';
-import type { CommentAnchor } from '@/features/workspace/types';
+import { CommentsPanel, useCommentSource, type CommentAnchor } from '@/features/workspace';
 import { recordVisit } from '@/features/spotlight';
 import { links } from '@/shared/navigation/routes';
 import { findQuote, selectionAnchor, taskCommentSource, TaskTextMenu, useQuoteHighlights } from './TaskComments';
@@ -31,6 +28,39 @@ import { taskAgent, type TaskAgent } from './api';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import { Spinner } from '@/shared/ui/Spinner';
 import { AttachmentList, AttachPicker, attachmentsOf, LinkSheet, newId, type Attachment } from './attachments';
+
+/** Сообщает, что ленивый редактор уже на экране: после этого возвращаем прокрутку. */
+function AfterMount({ onMount }: { onMount: () => void }) {
+  useEffect(() => { onMount(); }, [onMount]);
+  return null;
+}
+
+/** Точка в тексте, к которой возвращаемся при смене режима: номер видимого блока и его сдвиг. */
+type ScrollAnchor = { index: number; delta: number };
+
+/** Первый видимый блок содержимого и его сдвиг от верха области прокрутки. */
+function captureScrollAnchor(root: HTMLElement | null): ScrollAnchor | null {
+  if (!root) return null;
+  const content = root.querySelector('.nve-content');
+  const box = root.getBoundingClientRect();
+  const children = content ? [...content.children] : [];
+  for (let index = 0; index < children.length; index += 1) {
+    const rect = children[index].getBoundingClientRect();
+    if (rect.bottom <= box.top + 1) continue;
+    return { index, delta: rect.top - box.top };
+  }
+  return null;
+}
+
+/** Ставим тот же блок на то же место экрана — редактор и просмотр дают одинаковый DOM. */
+function applyScrollAnchor(root: HTMLElement, saved: ScrollAnchor): boolean {
+  const content = root.querySelector('.nve-content');
+  const child = content?.children[saved.index];
+  if (!child) return false;
+  const box = root.getBoundingClientRect();
+  root.scrollTop += (child.getBoundingClientRect().top - box.top) - saved.delta;
+  return true;
+}
 
 /**
  * Задача — документ, как заметка MBOX: первая строка — крупный заголовок,
@@ -79,8 +109,18 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   // Два режима: просмотр и «Правка» (визуальный редактор, без разметки). Хранится по-прежнему markdown.
   const [mode, setMode] = useState<'preview' | 'visual'>(() => (initial.title || initial.md.trim() ? 'preview' : 'visual'));
   const editing = mode !== 'preview';
+  // Прокрутка страницы при смене режима: редактор ленивый, на миг показывает заглушку — без этого
+  // список возвращался бы к началу документа. Запоминаем до переключения и возвращаем после.
+  const keepScroll = useRef(0);
+  const keepHeight = useRef(0);
+  const scrollAnchor = useRef<ScrollAnchor | null>(null);
   const switchMode = (next: 'preview' | 'visual') => {
     if (next === mode) return;
+    if (pageRef.current) {
+      keepScroll.current = pageRef.current.scrollTop;
+      keepHeight.current = pageRef.current.scrollHeight;
+      scrollAnchor.current = captureScrollAnchor(pageRef.current);
+    }
     if (editing) void save();
     setMode(next);
   };
@@ -108,9 +148,41 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   }, [cmOpen]);
   const commentSource = useMemo(() => taskCommentSource(draft ? null : task.id), [draft, task.id]);
   const comments = useCommentSource(commentSource);
+  // В списке у задачи — то же число, что на кнопке комментариев: незакрытые ветки.
+  useEffect(() => {
+    if (!draft && comments.loaded) setTaskOpenComments(task.id, comments.open.length);
+  }, [comments.loaded, comments.open.length, draft, task.id]);
   const [cmFocus, setCmFocus] = useState(0);
   const [cmThread, setCmThread] = useState<{ sheet: string; cell: string; quote?: string; tick: number } | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  const restorePosition = useCallback(() => {
+    const el = pageRef.current;
+    if (!el) return;
+    if (scrollAnchor.current && applyScrollAnchor(el, scrollAnchor.current)) return;
+    el.scrollTop = keepScroll.current;
+    requestAnimationFrame(() => { if (pageRef.current) pageRef.current.scrollTop = keepScroll.current; });
+  }, []);
+  // Смена режима: вернуть то же место (скриншот/абзац), когда новый вид уже отрисован.
+  useLayoutEffect(() => { restorePosition(); }, [mode, restorePosition]);
+  // Скриншоты догружаются после переключения — возвращаем якорь и после их загрузки.
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el) return undefined;
+    const restore = () => { if (scrollAnchor.current) applyScrollAnchor(el, scrollAnchor.current); };
+    const cancel = () => { scrollAnchor.current = null; };
+    el.addEventListener('load', restore, true);
+    el.addEventListener('wheel', cancel, { passive: true, once: true });
+    el.addEventListener('touchstart', cancel, { passive: true, once: true });
+    el.addEventListener('keydown', cancel, { once: true });
+    const timer = window.setTimeout(() => el.removeEventListener('load', restore, true), 2500);
+    return () => {
+      el.removeEventListener('load', restore, true);
+      el.removeEventListener('wheel', cancel);
+      el.removeEventListener('touchstart', cancel);
+      el.removeEventListener('keydown', cancel);
+      window.clearTimeout(timer);
+    };
+  }, [mode]);
   const [textMenu, setTextMenu] = useState<{ x: number; y: number } | null>(null);
   // Привязка — последнее выделение в тексте задачи: в поле комментария фокус уходит из текста, и выделение гаснет.
   const lastAnchor = useRef<CommentAnchor | null>(null);
@@ -255,10 +327,10 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [save, mode, finishEditing, draft, publish, startComment]);
 
-  // В правке — фокус в заголовок.
+  // В правке — фокус в заголовок, но без прыжка страницы наверх (preventScroll).
   useEffect(() => {
     if (mode === 'preview') return;
-    titleRef.current?.focus();
+    titleRef.current?.focus({ preventScroll: true });
   }, [mode, task.id]);
 
   // Высота заголовка по содержимому — страница прокручивается целиком, как документ.
@@ -474,8 +546,8 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
           e.preventDefault();
           setTextMenu({ x: e.clientX, y: e.clientY });
         }}>
-        {editing ? (
-          <div className="ntd-page">
+        <div className="ntd-page ntd-read" onDoubleClick={() => { if (!editing && !viewOnly) switchMode('visual'); }}>
+          {editing ? (
             <textarea
               ref={titleRef}
               className="ntd-title"
@@ -487,28 +559,28 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
               placeholder="Что нужно сделать"
               aria-label="Заголовок задачи"
             />
-            <Suspense fallback={<div className="nx-state"><Spinner size={20} label="Загружаю редактор" /></div>}>
+          ) : (
+            <h1 className="ntd-title-view" data-done={done ? 'true' : undefined}>{(stream && stream.title) || title || 'Без названия'}</h1>
+          )}
+          {stream && !editing && <div className="ntd-stream" role="status"><i aria-hidden="true" />{stream.agent} пишет…</div>}
+          {!editing && !stream && !md.trim() ? (
+            <p className="ntd-empty">Описания нет. Двойной клик или «Правка» — добавить подробности и чек-лист.</p>
+          ) : (
+            <Suspense fallback={<div className="nx-state" style={{ minHeight: keepHeight.current ? Math.min(keepHeight.current, 4000) : undefined }}><Spinner size={20} label="Загружаю редактор" /></div>}>
+              <AfterMount onMount={restorePosition} />
               <VisualEditor
-                value={md}
+                value={stream?.md ?? md}
                 onChange={setMd}
+                readOnly={!editing}
+                showBar={editing}
                 onBlur={() => void save()}
-                placeholder="Подробности, чек-лист, ссылки. Картинку можно вставить из буфера. Сохраняется само."
+                placeholder={editing ? 'Подробности, чек-лист, ссылки. Картинку можно вставить из буфера. Сохраняется само.' : ''}
                 uploadImage={async (file) => (await (await import('@/shared/api/uploadFile')).uploadFileWithProgress(file, () => {})).url}
-                extraTools={attachTools}
+                extraTools={editing ? attachTools : undefined}
               />
             </Suspense>
-          </div>
-        ) : (
-          <article className="ntd-page ntd-read" onDoubleClick={() => { if (!viewOnly) setMode('visual'); }} data-streaming={stream ? 'true' : undefined}>
-            {stream && <div className="ntd-stream" role="status"><i aria-hidden="true" />{stream.agent} пишет…</div>}
-            <h1 className="ntd-title-view" data-done={done ? 'true' : undefined}>{(stream && stream.title) || title || 'Без названия'}</h1>
-            {stream
-              ? <div className="ntd-md">{renderMarkdown(stream.md)}<span className="ntd-stream-caret" aria-hidden="true" /></div>
-              : md.trim()
-              ? <div className="ntd-md">{renderMarkdown(md, { onToggleTask: (line) => setMd((cur) => toggleTaskLine(cur, line)) })}</div>
-              : <p className="ntd-empty">Описания нет. Двойной клик или «Правка» — добавить подробности и чек-лист.</p>}
-          </article>
-        )}
+          )}
+        </div>
       </div>
 
       {menu?.kind === 'status' && (
