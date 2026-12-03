@@ -47,10 +47,23 @@
 
 ```powershell
 npm run typecheck; npm run lint; cd server; .venv\Scripts\python.exe -m pytest -q; cd ..
-./scripts/deploy-server.ps1 -Label <что-выкладываем>                     # сухой прогон: проверки и план
-./scripts/deploy-server.ps1 -Label <что-выкладываем> -Schema -Execute    # выкладка
-./scripts/deploy-server.ps1 -Label <что-выкладываем> -ServerOnly -Execute # только бэкенд: сайт и Shar OS не затрагиваются
+$releaseLabel = 'название-выпуска'
+./scripts/deploy-server.ps1 -Label $releaseLabel                         # проверки, сборка dist и план
+./scripts/deploy-server.ps1 -Label $releaseLabel -SkipBuild -Execute     # выкладка готового dist
 ```
+
+Для полного выпуска сначала поднимите версию Shar OS, закоммитьте её и отправьте `main` в `origin`. Сухой прогон уже
+собирает `dist` и записывает коммит в `dist/.built-from`. После успешного прогона используйте `-SkipBuild`, пока `main`
+остаётся на том же коммите. Если нужна смена схемы, добавьте `-Schema` к обеим командам, чтобы этот шаг был виден в плане.
+
+Для выпуска только API используйте этот сценарий:
+
+```powershell
+./scripts/deploy-server.ps1 -Label $releaseLabel -ServerOnly
+./scripts/deploy-server.ps1 -Label $releaseLabel -ServerOnly -Execute
+```
+
+В обычном выпуске сохраняйте кэш Docker. `-PruneDocker` нужен, если места недостаточно и очистка согласована.
 
 Режимы и флаги:
 
@@ -118,6 +131,13 @@ cd desktop; npm version patch --no-git-tag-version; cd ..   # версия вы�
 - Сайт выкладывается **раньше**: скрипт сверяет `index-*.js` локального `dist` с тем, что отдаёт сайт.
 - `npm run build:win` в `desktop/` копирует `../dist` в `desktop/web` (`scripts/prepare-web.cjs`) без эмодзи (их отдаёт
   сервер) и собирает NSIS web installer в `desktop/release/nsis-web/`. Пересборка `dist` — только `node scripts/prepare-web.cjs --build`, для проверок.
+- Если `npm run build:win` уже успешно отработал для этой версии и этого `dist`, публикуйте через
+  `./scripts/publish-electron.ps1 -SkipBuild -Execute`. Готовая сборка должна совпадать с сайтом и `desktop/web/dist`.
+  При ограниченной памяти дождитесь окончания выкладки сайта перед сборкой установщика, чтобы упаковка архива и NSIS
+  не шли одновременно.
+- Перед публикацией клиента проверьте `/api/v2/health` и `index-*.js` на сайте. Если сразу после перезапуска пришёл `503`,
+  проверьте состояние контейнеров и повторите запросы после прогрева. Повторная сборка нужна только при изменении исходников
+  или сбое сборки. После публикации проверьте версию в `latest.yml`, доступность установщика и пакета и их SHA-512.
 - Порядок загрузки: пакет `.7z` → `Shar setup-<версия>.exe` → `Shar setup.exe` (ссылка «скачать») → `latest.yml` (через `.tmp` + `mv`).
 - Бэкапы прежних `latest.yml` и `Shar setup.exe` лежат в `/root/backups/*.before-<версия>`.
 - `-PruneOld` удаляет пакеты и установщики старше трёх последних версий (каждый пакет ~108 МБ).
