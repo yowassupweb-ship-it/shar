@@ -1,4 +1,4 @@
-import type { Department } from '@/shared/types/user';
+import type { Department, UserGender } from '@/shared/types/user';
 import { myId } from '@/shared/session/session';
 
 export type { Department };
@@ -6,6 +6,7 @@ export type { Department };
 export interface AdminUser {
   id: string;
   name?: string;
+  gender?: UserGender | null;
   username?: string;
   email?: string;
   role: 'admin' | 'user';
@@ -15,7 +16,6 @@ export interface AdminUser {
   phone?: string;
   workSchedule?: string;
   enabledTools?: string[];
-  canSeeAllTasks?: boolean;
   isDepartmentHead?: boolean;
   telegramId?: string;
   isDisabled?: boolean;

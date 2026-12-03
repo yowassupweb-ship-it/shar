@@ -95,11 +95,14 @@ class UsersRepo:
         if primary_dept and primary_dept not in dept_ids:
             dept_ids = [primary_dept, *dept_ids]
 
-        query = """
+        gender = user.get('gender')
+        gender_column = ', gender' if gender is not None else ''
+        gender_value = ', %s' if gender is not None else ''
+        query = f"""
             INSERT INTO users
             (id, name, username, email, password, role, todo_role, position, department,
-             phone, work_schedule, enabled_tools, can_see_all_tasks, avatar, department_ids)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::text[])
+             phone, work_schedule, enabled_tools, avatar, department_ids{gender_column})
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::text[]{gender_value})
             ON CONFLICT (email) DO NOTHING
             RETURNING *
         """
@@ -116,10 +119,11 @@ class UsersRepo:
             user.get('phone'),
             user.get('work_schedule', user.get('workSchedule')),
             Json(user.get('enabled_tools', user.get('enabledTools', []))),
-            user.get('can_see_all_tasks', user.get('canSeeAllTasks', False)),
             user.get('avatar'),
             dept_ids,
         )
+        if gender is not None:
+            params += (gender,)
         result = self.conn.fetch_one(query, params)
         return dict(result) if result else None
 
@@ -128,7 +132,6 @@ class UsersRepo:
         # Mapping camelCase to snake_case
         field_map = {
             'enabledTools': 'enabled_tools',
-            'canSeeAllTasks': 'can_see_all_tasks',
             'isDepartmentHead': 'is_department_head',
             'todoRole': 'todo_role',
             'workSchedule': 'work_schedule',
@@ -157,7 +160,7 @@ class UsersRepo:
         # name never was).
         allowed_direct_keys = {
             'username', 'name', 'email', 'password', 'role', 'position',
-            'department', 'phone', 'avatar', 'last_seen',
+            'department', 'phone', 'avatar', 'last_seen', 'gender',
         }
         self._ensure_users_columns()
 

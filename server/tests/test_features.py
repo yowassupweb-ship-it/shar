@@ -7,18 +7,19 @@ import uuid
 
 # ── задачи ─────────────────────────────────────────────────────────────────
 
-def test_todos_visibility(users, anna, boris, clara):
+def test_todos_visibility(users, anna, boris, clara, admin):
     r = anna.post("/api/todos", json={"title": "Секретная задача", "assignedToId": users.ids["boris"], "assignedToIds": [users.ids["boris"]], "authorId": users.ids["clara"]})
     assert r.status_code == 200, r.text
     task = r.json()
     assert task["authorId"] == users.ids["anna"]  # автор — вошедший, не из тела
     tid = task["id"]
-    titles = lambda c: [t["title"] for t in c.get("/api/todos").json()["todos"]]  # noqa: E731
-    assert "Секретная задача" in titles(anna) and "Секретная задача" in titles(boris)
-    assert "Секретная задача" not in titles(clara)           # без userId раньше отдавало всё
-    assert clara.get(f"/api/todos?taskId={tid}").status_code == 403
-    assert clara.put("/api/todos", json={"id": tid, "title": "взлом"}).status_code == 403
-    assert clara.delete(f"/api/todos?id={tid}").status_code == 403
+    task_ids = lambda c: {t["id"] for t in c.get("/api/todos").json()["todos"]}  # noqa: E731
+    assert tid in task_ids(anna) and tid in task_ids(boris)
+    for other in (clara, admin):
+        assert tid not in task_ids(other)
+        assert other.get(f"/api/todos?taskId={tid}").status_code == 403
+        assert other.put("/api/todos", json={"id": tid, "title": "Чужая правка"}).status_code == 403
+        assert other.delete(f"/api/todos?id={tid}").status_code == 403
     assert boris.delete(f"/api/todos?id={tid}").status_code == 403          # исполнитель не удаляет
     assert boris.put("/api/todos", json={"id": tid, "status": "in-progress"}).status_code == 200
     assert anna.delete(f"/api/todos?id={tid}").status_code == 200

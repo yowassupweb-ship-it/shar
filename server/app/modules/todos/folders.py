@@ -102,8 +102,8 @@ def members(list_id: Optional[str]) -> set[str]:
 
 
 def require_write(task: dict, me: Identity, involved: bool) -> None:
-    """Правка задачи: участнику и админу можно всегда, «только просмотр» через папку — нельзя."""
-    if me.is_admin or involved:
+    """Участник задачи может её править и в папке с доступом «только просмотр»."""
+    if involved:
         return
     level = task_level(task, me.user_id)
     if level == "view":
@@ -112,7 +112,7 @@ def require_write(task: dict, me: Identity, involved: bool) -> None:
 
 def require_can_add(list_id: Optional[str], me: Identity) -> None:
     """Добавить задачу в чужую папку: если она открыта только на просмотр — нельзя."""
-    if not list_id or me.is_admin:
+    if not list_id:
         return
     if levels_of(me.user_id).get(str(list_id)) == "view":
         raise HTTPException(status_code=403, detail="Папка открыта вам только на просмотр")
@@ -133,7 +133,7 @@ def _own_list(list_id: str, me: Identity) -> dict:
     row = db.conn.fetch_one("SELECT * FROM todo_lists WHERE id = %s", (list_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Папка не найдена")
-    if not (me.is_admin or str(row.get("creator_id") or "") == me.user_id):
+    if str(row.get("creator_id") or "") != me.user_id:
         raise HTTPException(status_code=403, detail="Доступом к папке управляет её создатель")
     return dict(row)
 

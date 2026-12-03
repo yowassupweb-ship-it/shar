@@ -76,7 +76,7 @@ export default function ContactDetail({ contact, departments, onBack }: {
 
   const deptIds = contact.departmentIds?.length ? contact.departmentIds : contact.department ? [contact.department] : [];
   const depts = deptIds.map((id) => departments.find((d) => d.id === id) || { id, name: id } as Department);
-  const canSeeTasks = me?.role === 'admin' || Boolean(me?.isDepartmentHead && me?.department && deptIds.includes(me.department));
+  const canSeeTasks = Boolean(me?.isDepartmentHead && me?.department && deptIds.includes(me.department));
 
   // Карточка пересоздаётся на каждого сотрудника (key в ContactsScreen) —
   // сбрасывать todos здесь не нужно.

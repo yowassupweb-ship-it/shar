@@ -58,9 +58,15 @@ def test_admin_cannot_lock_self_out(users, admin):
 
 
 def test_admin_creates_and_deletes(users, admin):
-    r = admin.post("/api/users", json={"name": "Новый", "email": "new@test.local", "username": "newbie-x", "password": "start-pass"})
+    r = admin.post("/api/users", json={"name": "Новый", "email": "new@test.local", "username": "newbie-x", "password": "start-pass", "gender": "male"})
     assert r.status_code == 200 and "password" not in r.text
     uid = r.json()["id"]
+    assert r.json()["gender"] == "male"
+    profile = f"/api/users/{uid}"
+    assert admin.put(profile, json={"gender": "invalid"}).status_code == 422
+    assert admin.put(profile, json={"gender": "female"}).status_code == 200
+    assert admin.get(profile).json()["gender"] == "female"
+    assert admin.put(profile, json={"gender": None}).json()["gender"] is None
     assert admin.post("/api/users", json={"name": "Дубль", "email": "new@test.local", "password": "start-pass"}).status_code == 409
     assert admin.delete(f"/api/users/{uid}").status_code == 200
 

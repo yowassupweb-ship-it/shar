@@ -26,18 +26,12 @@ class TasksRepo:
         """Get all tasks, optionally filtered by user or list"""
         if user_id:
             # Проверяем права пользователя
-            user_query = "SELECT can_see_all_tasks, is_department_head, department, role FROM users WHERE id = %s"
+            user_query = "SELECT is_department_head, department FROM users WHERE id = %s"
             user_result = self.conn.fetch_one(user_query, (user_id,))
-            can_see_all = user_result and user_result.get('can_see_all_tasks', False)
-            is_admin = user_result and user_result.get('role') == 'admin'
             is_dept_head = user_result and user_result.get('is_department_head', False)
             user_dept = user_result.get('department') if user_result else None
             
-            if can_see_all or is_admin:
-                # Пользователь видит все задачи
-                query = "SELECT * FROM tasks ORDER BY created_at DESC"
-                return self.conn.fetch_all(query)
-            elif is_dept_head and user_dept:
+            if is_dept_head and user_dept:
                 # Руководитель отдела видит все задачи участников своего отдела
                 dept_users_query = "SELECT id, name FROM users WHERE department = %s"
                 dept_users = self.conn.fetch_all(dept_users_query, (user_dept,))
@@ -61,24 +55,26 @@ class TasksRepo:
                     SELECT * FROM tasks
                     WHERE assigned_by_id IN ({placeholders_ids})
                     OR author_id IN ({placeholders_ids})
+                    OR assigned_to_id IN ({placeholders_ids})
+                    OR assigned_to IN ({placeholders_ids})
                     OR assigned_to IN ({placeholders_names})
                     OR ({' OR '.join(assigned_to_ids_checks)})
                     ORDER BY created_at DESC
                 """
 
                 names_params = dept_user_names if dept_user_names else ['']
-                params = tuple(dept_user_ids + dept_user_ids + names_params + assigned_to_ids_params)
+                params = tuple(dept_user_ids * 4 + names_params + assigned_to_ids_params)
                 return self.conn.fetch_all(query, params)
             else:
                 # Фильтруем только по связанным задачам (заказчик или исполнитель)
                 query = """
                     SELECT * FROM tasks 
-                    WHERE assigned_by_id = %s 
+                    WHERE assigned_by_id = %s OR author_id = %s OR assigned_to_id = %s
                     OR assigned_to = %s
                     OR assigned_to_ids::jsonb @> %s::jsonb
                     ORDER BY created_at DESC
                 """
-                return self.conn.fetch_all(query, (user_id, user_id, f'["{user_id}"]'))
+                return self.conn.fetch_all(query, (user_id, user_id, user_id, user_id, f'["{user_id}"]'))
         elif list_id:
             query = "SELECT * FROM tasks WHERE list_id = %s ORDER BY task_order, created_at DESC"
             return self.conn.fetch_all(query, (list_id,))
@@ -230,28 +226,18 @@ class TasksRepo:
         
         if user_id:
             # Получаем информацию о пользователе
-            user_query = "SELECT can_see_all_tasks, department, is_department_head, role, name FROM users WHERE id = %s"
+            user_query = "SELECT department, is_department_head, name FROM users WHERE id = %s"
             user_result = self.conn.fetch_one(user_query, (user_id,))
             
             if not user_result:
                 logger.debug(f"[get_todo_lists] Пользователь {user_id} не найден!")
                 return []
             
-            can_see_all = user_result.get('can_see_all_tasks', False)
-            is_admin = user_result.get('role') == 'admin'
             is_dept_head = user_result.get('is_department_head', False)
             user_dept = user_result.get('department')
             user_name = user_result.get('name')
             
-            logger.debug(f"[get_todo_lists] Пользователь: {user_name}, can_see_all={can_see_all}, is_admin={is_admin}, dept={user_dept}")
-            
-            # Админы и пользователи с can_see_all_tasks видят все списки
-            if is_admin or can_see_all:
-                logger.debug("[get_todo_lists] Пользователь - админ или имеет can_see_all_tasks, возвращаем все списки")
-                query = "SELECT * FROM todo_lists ORDER BY list_order, created_at"
-                result = self.conn.fetch_all(query)
-                logger.debug(f"[get_todo_lists] Найдено списков для админа: {len(result)}")
-                return result
+            logger.debug(f"[get_todo_lists] Пользователь: {user_name}, dept={user_dept}")
             
             # Начальники отдела видят списки своих подчиненных
             if is_dept_head and user_dept:
@@ -281,12 +267,15 @@ class TasksRepo:
                         OR l.id IN (
                             SELECT DISTINCT list_id FROM tasks 
                             WHERE assigned_by_id IN ({placeholders_assigned_by})
+                            OR author_id IN ({placeholders_assigned_by})
+                            OR assigned_to_id IN ({placeholders_assigned_by})
+                            OR assigned_to IN ({placeholders_assigned_by})
                             OR assigned_to IN (SELECT name FROM users WHERE id IN ({placeholders_names}))
                             OR ({' OR '.join(assigned_to_checks)})
                         )
                         ORDER BY l.list_order, l.created_at
                     """
-                    params = tuple(dept_user_ids + dept_user_ids + dept_user_ids + assigned_to_params)
+                    params = tuple(dept_user_ids * 6 + assigned_to_params)
                     result = self.conn.fetch_all(query, tuple(params))
                     logger.debug(f"[get_todo_lists] Найдено списков для начальника отдела: {len(result)}")
                     return result
@@ -303,8 +292,8 @@ class TasksRepo:
                 WHERE l.creator_id = %s
                 OR l.id IN (
                     SELECT DISTINCT list_id FROM tasks
-                    WHERE assigned_by_id = %s
-                    OR assigned_to = %s
+                    WHERE assigned_by_id = %s OR author_id = %s OR assigned_to_id = %s
+                    OR assigned_to IN (%s, %s)
                     OR assigned_to_ids::jsonb @> %s::jsonb
                 )
                 OR (
@@ -327,7 +316,7 @@ class TasksRepo:
             """
             # Normalize-on-both-sides fallback for legacy allowed_departments entries saved
             # before the departments table existed (mixed raw-name / id formats).
-            result = self.conn.fetch_all(query, (user_id, user_id, user_name, f'["{user_id}"]', user_id, user_name, user_dept, user_dept, user_dept))
+            result = self.conn.fetch_all(query, (user_id, user_id, user_id, user_id, user_id, user_name, f'["{user_id}"]', user_id, user_name, user_dept, user_dept, user_dept))
             logger.debug(f"[get_todo_lists] Найдено списков для обычного пользователя: {len(result)}")
             if len(result) == 0:
                 logger.debug(f"[get_todo_lists] WARNING: Проверьте права доступа для пользователя {user_id} ({user_name})")

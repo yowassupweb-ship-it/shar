@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode,
+  useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
@@ -27,12 +27,24 @@ function useRestoreFocus() {
   }, []);
 }
 
+const escapeHandlers: Array<() => void> = [];
+
 function useEscape(onClose: () => void) {
+  const close = useEffectEvent(onClose);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    const dismiss = () => close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || escapeHandlers.at(-1) !== dismiss) return;
+      e.stopImmediatePropagation();
+      dismiss();
+    };
+    escapeHandlers.push(dismiss);
     document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      escapeHandlers.splice(escapeHandlers.indexOf(dismiss), 1);
+    };
+  }, []);
 }
 
 /** Закрытие по затемнению: только если и нажали, и отпустили на нём самом.

@@ -1,6 +1,7 @@
 // Модель пользователя системы
 
 export type UserRole = 'admin' | 'user';
+export type UserGender = 'female' | 'male';
 
 export interface User {
   id: string;
@@ -8,6 +9,7 @@ export interface User {
   // Основные данные
   username: string;           // Логин
   name: string;               // ФИО
+  gender?: UserGender | null;
   email: string;              // Рабочая почта (для связи)
   password?: string;          // Пароль (не возвращается клиенту)
   
@@ -24,7 +26,7 @@ export interface User {
   // Роли и права
   role: UserRole;             // Системная роль: admin или user
   
-  canSeeAllTasks?: boolean;   // Суперадмин - видит ВСЕ задачи (включая чужие приватные)
+  canSeeAllTasks?: boolean;   // Совместимость со старым календарём
   
   // Доступные инструменты
   enabledTools: string[];     // Список ID доступных инструментов
@@ -86,9 +88,6 @@ export function canSeeTask(
   },
   allowedListIds: Set<string>
 ): boolean {
-  // Суперадмин видит всё
-  if (viewer.canSeeAllTasks) return true;
-  
   // Задача в доступном списке
   if (allowedListIds.has(task.listId)) return true;
   

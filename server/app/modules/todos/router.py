@@ -44,17 +44,14 @@ def _involved(task: dict, uid: str) -> bool:
 
 
 def _can_access_task(task: Optional[dict], me: Identity) -> bool:
-    """Видит/правит задачу тот, кто в ней участвует; админ и «видящие все» — любую;
-    руководитель отдела — задачи отдела (правило из db.get_tasks)."""
+    """Доступ через участие, общую папку или руководство отделом."""
     if not task:
         return False
-    if me.is_admin or _involved(task, me.user_id):
+    if _involved(task, me.user_id):
         return True
     if folders.task_level(task, me.user_id):  # папка с задачей открыта человеку (todos/folders.py)
         return True
     row = db.get_user_by_id(me.user_id) or {}
-    if row.get('can_see_all_tasks'):
-        return True
     if row.get('is_department_head'):
         return any(str(t.get('id')) == str(task.get('id')) for t in db.get_tasks(user_id=me.user_id))
     return False
@@ -77,7 +74,7 @@ def _list_owner_or_403(list_id: str, me: Identity) -> None:
     item = next((l for l in db.get_todo_lists(user_id=me.user_id) if str(l.get('id')) == str(list_id)), None)
     if not item:
         raise HTTPException(status_code=404, detail="List not found")
-    if not (me.is_admin or str(item.get('creator_id') or '') == me.user_id):
+    if str(item.get('creator_id') or '') != me.user_id:
         raise HTTPException(status_code=403, detail="Список меняет его создатель")
 
 
@@ -582,7 +579,7 @@ def update_todo(request: Request, todo_data: dict = Body(...), me: Identity = De
 
 @router.delete("/api/todos")
 def delete_todo(id: str, type: str = 'todo', me: Identity = Depends(current_identity)):
-    """Удалить задачу (автор, постановщик, админ), список (создатель, админ) или категорию (админ)"""
+    """Удалить доступную задачу, свою папку или категорию."""
     if not id:
         raise HTTPException(status_code=400, detail="ID is required")
 
@@ -624,7 +621,6 @@ def get_todo_people(me: Identity = Depends(current_identity)):
             'name': user.get('name') or user.get('username'),  # fallback to username
             'telegramId': user.get('telegram_id'),
             'todoPersonId': user.get('todo_person_id'),
-            'canSeeAllTasks': user.get('can_see_all_tasks', False),
             'role': user.get('todo_role') or 'universal',  # используем todo_role
             'lastSeen': user.get('last_seen'),
             'isOnline': user.get('is_online', False)

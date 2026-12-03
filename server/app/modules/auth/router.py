@@ -76,6 +76,7 @@ def _public_user(user: dict) -> dict:
         "id": user.get("id"),
         "username": user.get("username", ""),
         "name": user.get("name", ""),
+        "gender": user.get("gender"),
         "role": user.get("role", "user"),
     }
 

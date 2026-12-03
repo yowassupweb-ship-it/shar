@@ -38,7 +38,7 @@ export function randomPassword(): string {
 
 const EMPTY: UserDraft = {
   username: '', name: '', email: '', password: '', role: 'user', position: '', department: '',
-  departmentIds: [], phone: '', workSchedule: '', telegramId: '', canSeeAllTasks: false, isDepartmentHead: false,
+  departmentIds: [], phone: '', workSchedule: '', telegramId: '', isDepartmentHead: false,
 };
 
 export default function UserSheet({ user, departments, onClose, onSaved }: {
@@ -67,6 +67,7 @@ export default function UserSheet({ user, departments, onClose, onSaved }: {
     };
     // Пароль меняется только отдельным действием «Сбросить пароль».
     if (editing) delete payload.password;
+    if ((draft.gender ?? null) === (user?.gender ?? null)) delete payload.gender;
     delete (payload as Partial<AdminUser>).isDisabled;
     // Роль в задачах как сущность больше не используется — не пишем её.
     delete (payload as Record<string, unknown>).todoRole;
@@ -107,6 +108,12 @@ export default function UserSheet({ user, departments, onClose, onSaved }: {
         <div className="nx-form-grid">
           {field('username', 'Логин *', 'text', 'ivanov')}
           {field('name', 'Имя', 'text', 'Иван Иванов')}
+          <label className="nx-label">
+            Пол
+            <Select label="Пол" value={draft.gender ?? ''} disabled={busy} preferBelow
+              onChange={(value) => set('gender', value === 'female' || value === 'male' ? value : null)}
+              groups={[{ options: [{ value: '', label: 'Не указан' }, { value: 'female', label: 'Женский' }, { value: 'male', label: 'Мужской' }] }]} />
+          </label>
           {field('email', 'Почта', 'email', 'user@example.com')}
           {!editing && (
             <label className="nx-label">
@@ -137,10 +144,6 @@ export default function UserSheet({ user, departments, onClose, onSaved }: {
           <div className="nx-row">
             <span className="nx-row-text"><span className="nx-row-label">Руководитель отдела</span><span className="nx-row-hint">Видит все задачи своего отдела</span></span>
             <Switch checked={Boolean(draft.isDepartmentHead)} onChange={(v) => set('isDepartmentHead', v)} label="Руководитель отдела" />
-          </div>
-          <div className="nx-row">
-            <span className="nx-row-text"><span className="nx-row-label">Видит все задачи</span><span className="nx-row-hint">Задачи всей компании</span></span>
-            <Switch checked={Boolean(draft.canSeeAllTasks)} onChange={(v) => set('canSeeAllTasks', v)} label="Видит все задачи" />
           </div>
         </div>
         {error && <p className="nx-error" role="alert">{error}</p>}

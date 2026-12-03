@@ -15,12 +15,12 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.core import sessions
+from app.core import schema, sessions
 from app.core.camel import snake_to_camel
 from app.core.db import db
 from app.core.security import (
@@ -35,6 +35,11 @@ from app.modules.calls.rooms import _force_leave_all_calls
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+UserGender = Literal["female", "male"]
+schema.register("users.gender", """
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT CHECK (gender IN ('female', 'male'));
+""")
 
 # Секреты, которые не покидают сервер ни в каком ответе.
 SECRET_FIELDS = ("password", "passwordHash", "password_hash")
@@ -54,6 +59,11 @@ def public_user(user: Any) -> Any:
     return user
 
 
+def _require_gender_column(user_id: str) -> None:
+    if "gender" not in (db.get_user_by_id(user_id) or {}):
+        raise HTTPException(status_code=503, detail="Пол можно сохранить после обновления схемы базы")
+
+
 @router.post("/api/users/{user_id}/status")
 @router.post("/api/users/{user_id}/heartbeat")
 def legacy_presence_noop(user_id: str, me: Identity = Depends(current_identity)):
@@ -65,6 +75,7 @@ def legacy_presence_noop(user_id: str, me: Identity = Depends(current_identity))
 class UserCreate(BaseModel):
     username: Optional[str] = None  # Логин пользователя
     name: str
+    gender: Optional[UserGender] = None
     email: str
     password: str = Field(min_length=MIN_PASSWORD_LEN)
     role: str = "user"
@@ -77,13 +88,13 @@ class UserCreate(BaseModel):
     telegramId: Optional[str] = None  # Telegram ID
     telegramUsername: Optional[str] = None  # Telegram username
     isDepartmentHead: Optional[bool] = None  # Руководитель отдела
-    canSeeAllTasks: Optional[bool] = None  # Может видеть все задачи
     enabledTools: List[str] = []
 
 
 class UserUpdate(BaseModel):
     username: Optional[str] = None  # Логин пользователя
     name: Optional[str] = None
+    gender: Optional[UserGender] = None
     email: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=MIN_PASSWORD_LEN)
     role: Optional[str] = None
@@ -98,7 +109,6 @@ class UserUpdate(BaseModel):
     telegramUsername: Optional[str] = None  # Telegram username
     enabledTools: Optional[List[str]] = None
     avatar: Optional[str] = None  # URL аватара пользователя
-    canSeeAllTasks: Optional[bool] = None  # Может видеть все задачи
     isActive: Optional[bool] = None  # Активен ли пользователь
     isDisabled: Optional[bool] = None  # Отключён (скрыт везде, но не удалён)
     isDepartmentHead: Optional[bool] = None  # Руководитель отдела
@@ -171,6 +181,8 @@ def get_user(user_id: str, me: Identity = Depends(current_identity)):
 def create_user(user: UserCreate, me: Identity = Depends(require_admin)):
     """Создать пользователя (админ)."""
     user_data = user.model_dump()
+    if user.gender is not None:
+        _require_gender_column(me.user_id)
     if db.get_user_by_login(user_data.get("username") or user_data["email"]) or db.get_user_by_login(user_data["email"]):
         raise HTTPException(status_code=409, detail="Пользователь с таким логином или почтой уже есть")
     # id по Telegram ID — как раньше, чтобы совпадали с ботом; иначе уникальный.
@@ -200,6 +212,8 @@ def update_user(user_id: str, user: UserUpdate, request: Request, me: Identity =
         forbidden = sorted(set(user_data) - SELF_FIELDS - {"password"})
         if forbidden:
             raise HTTPException(status_code=403, detail=f"Эти поля меняет только администратор: {', '.join(forbidden)}")
+    if "gender" in user_data:
+        _require_gender_column(me.user_id)
     if str(user_id) == me.user_id:
         # Админ не должен запереть систему без админов.
         if user_data.get("isDisabled") or (user_data.get("role") and user_data["role"] != me.role):

@@ -413,11 +413,10 @@ export async function deleteTask(id: string): Promise<void> {
 
 export const FOLDER_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#6b7280'];
 
-/** Управляю ли я папкой: создатель или админ. Остальным — только задачи в ней. */
+/** Доступом и настройками папки управляет её создатель. */
 export function canManageFolder(l: TaskList): boolean {
   if (l.sharedLevel) return false;
-  const role = (() => { try { return localStorage.getItem('userRole'); } catch { return null; } })();
-  return role === 'admin' || String(l.creatorId || '') === myId();
+  return String(l.creatorId || '') === myId();
 }
 
 /** Может ли человек добавлять задачи в папку: своя, общая на правку или открытая всем (view — нельзя). */
