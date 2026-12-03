@@ -5,6 +5,8 @@ import {
   Blinds, Brackets, Scissors as SplitIcon, CopyMinus, Space as SpaceIcon, Shuffle, Keyboard as KeyboardIcon, ChartColumn, ImagePlus, SquareCheck, NotebookPen, Palette, Group as GroupIcon, Ungroup, ZoomIn, ZoomOut, ArrowRightToLine, ArrowDownToLine,
 } from 'lucide-react';
 import { useMailConnected, writeMail } from '@/features/mail';
+// Лёгкий history, а не публичный API: иначе в чанк просмотра потянется весь Spotlight с его поиском.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { recordVisit } from '@/features/spotlight/history';
 import { absolute, links, paths } from '@/shared/navigation/routes';
 import { navigate } from '@/shared/navigation/navigate';

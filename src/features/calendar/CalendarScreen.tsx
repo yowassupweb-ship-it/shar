@@ -9,7 +9,7 @@ import { deleteEvent, isMine, leaveEvent, loadRange, myId, reload, updateEvent, 
 import EventEditor, { askScope, newDraft, type EditorState } from './EventEditor';
 import { DayAgenda, MiniMonth, MonthView } from './MonthViews';
 import TimeGrid from './TimeGrid';
-import { birthdayEvents, isBirthdayEvent, loadBirthdays, useBirthdays } from '@/features/birthdays/store';
+import { birthdayEvents, isBirthdayEvent, loadBirthdays, useBirthdays } from '@/features/birthdays';
 import { isTaskEvent, loadTasks, taskEvents, taskIdOfEvent, useTasks } from '@/features/tasks';
 import { navigate } from '@/shared/navigation/navigate';
 import { links } from '@/shared/navigation/routes';

@@ -12,7 +12,7 @@ import { addNavTool, NAV_TOOL_DRAG, removeNavTool } from './navTools';
 import { useToolBadges } from './toolBadges';
 import { navigate } from '@/shared/navigation/navigate';
 import { openSpotlight } from '@/features/spotlight';
-import { toggleCorePanel } from '@/features/core/panel';
+import { toggleCorePanel } from '@/features/core';
 import { myId } from '@/shared/session/session';
 
 /**

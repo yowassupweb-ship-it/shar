@@ -10,7 +10,7 @@ import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay
 import SharMark from '@/shared/ui/SharMark';
 import { isIosBrowserTab, notificationState, requestNotifications, type NotificationState } from '@/shared/platform/notifications';
 import { deleteChat, setArchived, setArchiveView, togglePin } from './actions';
-import { BirthdayBanner } from '@/features/birthdays/BirthdayBanner';
+import { BirthdayBanner } from '@/features/birthdays';
 import { ListRow, type RowHandlers } from './ListRow';
 import NewChatSheet from './NewChatSheet';
 import RequestSheet from './RequestSheet';

@@ -31,7 +31,7 @@ cp .env.example .env   # заполнить DB_*, SHAR_SECRET_KEY
 ## Проверки
 
 ```bash
-npm run typecheck && npm run lint && npm run build
+npm run typecheck && npm run lint && npm test && npm run build
 cd server && .venv/bin/python -m pytest -q   # нужны Postgres и Redis (SHAR_TEST_DB_*, REDIS_URL — см. tests/conftest.py)
 ```
 

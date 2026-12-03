@@ -4,3 +4,4 @@
  */
 export { EventEditorHost, openEventById, openReminderFromText } from './EditorHost';
 export type { CalEvent } from './model';
+export { addDays, dayIso, MONTHS, monthGrid, parseLocal, startOfWeek, WEEKDAYS } from './model';

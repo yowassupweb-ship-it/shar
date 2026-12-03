@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { Cloud, ExternalLink, Link2, Paperclip, Search, X } from 'lucide-react';
-import { KindIcon } from '@/features/workspace/KindIcon';
+import { KindIcon } from '@/features/workspace';
 import { internalPath, links } from '@/shared/navigation/routes';
 import { Sheet } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';

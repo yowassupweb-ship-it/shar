@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 import { chatTitle, useChatStore } from '@/features/chat';
-import { TOOLS } from '@/features/more/tools';
-import { useTasks } from '@/features/tasks/api';
+import { TOOLS } from '@/features/more';
+import { useTasks } from '@/features/tasks';
 import { links } from '@/shared/navigation/routes';
 import { recordVisit } from './history';
 

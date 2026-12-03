@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, Check, Globe, Hand, Mail, Phone, RotateCcw } from 'lucide-react';
 import { showToast } from '@/shared/ui/Toast';
-import { useChatStore } from '@/features/chat/store';
+import { useChatStore } from '@/features/chat';
 import { canActOnLead, changeLead, STATUS_LABEL, type LeadCardData, type LeadStatus } from './api';
 import './leads.css';
 import { MailLink } from '@/features/mail';

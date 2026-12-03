@@ -8,3 +8,12 @@ export const DocPanel = lazy(() => import('./viewer/DocPanel'));
 export { viewKindOf, canOpenInEditor, type FileRef, type ViewKind } from './viewer/kinds';
 export { openInEditor } from './viewer/openInEditor';
 export { diffLines, diffStats, type DiffLine } from './lib/diff';
+
+// Общие части «Офиса», которыми пользуются задачи, контакты, «Ядро» и поиск.
+export { KindIcon } from './KindIcon';
+export { KINDS, KIND_LIST } from './kinds';
+export { CommentsPanel } from './CommentsPanel';
+export { useCommentSource } from './useComments';
+export type { Comment, CommentAnchor } from './types';
+export { PeoplePicker, PersonLabel, type PickTarget } from './PeoplePicker';
+export { workspaceApi } from './api';

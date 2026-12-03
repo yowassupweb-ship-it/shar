@@ -9,17 +9,16 @@ import { isImageIcon } from '@/shared/ui/CoreIcon';
 import {
   chatTitle, isFavorites, isGroupChat, isNotifications, lastActivity, otherParticipant, requestJump, useChatStore,
 } from '@/features/chat';
-import { useTasks, loadTasks } from '@/features/tasks/api';
-import { availableTools, TOOLS, type Tool } from '@/features/more/tools';
-import { KIND_LIST, KINDS } from '@/features/workspace/kinds';
-import { workspaceApi } from '@/features/workspace/api';
+import { useTasks, loadTasks } from '@/features/tasks';
+import { availableTools, TOOLS, type Tool } from '@/features/more';
+import { KIND_LIST, KINDS, workspaceApi } from '@/features/workspace';
 import { navigate } from '@/shared/navigation/navigate';
 import { links, paths } from '@/shared/navigation/routes';
 import { myId } from '@/shared/session/session';
 import { Avatar } from '@/shared/ui/Avatar';
 import { SectionIcon, type SectionIconName } from '@/shared/ui/SectionIcon';
 import { showToast } from '@/shared/ui/Toast';
-import { toggleCorePanel } from '@/features/core/panel';
+import { toggleCorePanel } from '@/features/core';
 import { clearVisits, forgetVisit, getVisits, onVisitsChanged, type Visit } from './history';
 import { norm, relativeTime, scoreText, variants } from './engine';
 import './spotlight.css';
@@ -141,6 +140,7 @@ interface Action { id: string; title: string; subtitle: string; words: string; i
 
 export async function createOffice(kind: keyof typeof KINDS) {
   try {
+    // Осознанно глубже публичного API: тянем редактор «Офиса» отдельным куском только в момент создания.
     const { initialContent } = await import('@/features/workspace/ItemView');
     const item = await workspaceApi.create({ kind, title: '', content: await initialContent(kind) });
     navigate(links.office(kind, item.id));

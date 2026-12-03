@@ -5,8 +5,7 @@ import { askConfirm } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
 import { removeAvatar, saveProfile, uploadAvatar, type Profile, type ProfileFields } from '../api';
 import { Group, Row } from '@/shared/ui/controls';
-import { BirthdaySheet } from '@/features/birthdays/BirthdaySheet';
-import { formatBirthday, loadBirthdays, useBirthdays } from '@/features/birthdays/store';
+import { BirthdaySheet, formatBirthday, loadBirthdays, useBirthdays } from '@/features/birthdays';
 
 const FIELDS: { key: keyof ProfileFields; label: string; type: string; autoComplete?: string }[] = [
   { key: 'position', label: 'Должность', type: 'text', autoComplete: 'organization-title' },

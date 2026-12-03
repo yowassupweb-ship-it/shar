@@ -5,7 +5,7 @@ import { Group } from '@/shared/ui/controls';
 import { Sheet } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
 import { myId } from '@/shared/session/session';
-import { PeoplePicker, PersonLabel, type PickTarget } from '@/features/workspace/PeoplePicker';
+import { PeoplePicker, PersonLabel, type PickTarget } from '@/features/workspace';
 import { MailLink } from '@/features/mail';
 import {
   EMPTY_DRAFT, EMPTY_PERSON, personalApi, personalTitle, siteLabel,

@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties }
 import { createPortal } from 'react-dom';
 import { Building2, X } from 'lucide-react';
 import { useChatStore } from '@/features/chat';
-import { useContacts } from '@/features/contacts/data';
+import { useContacts } from '@/features/contacts';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Select } from '@/shared/ui/Select';
 import { myId } from '@/shared/session/session';

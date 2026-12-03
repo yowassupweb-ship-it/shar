@@ -1,10 +1,12 @@
 import { useState, type KeyboardEvent } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
-import { addDays, dayIso, monthGrid, MONTHS, parseLocal, startOfWeek, WEEKDAYS } from '@/features/calendar/model';
+import { addDays, dayIso, monthGrid, MONTHS, parseLocal, startOfWeek, WEEKDAYS } from '@/features/calendar';
 import { DatePicker } from '@/shared/ui/DatePicker';
 import type { MenuAnchor } from '@/shared/ui/overlay';
 import { LeadPersonSelect } from './LeadPersonSelect';
 import type { DutyAbsence, LeadManagement } from './api';
+// Стили календаря переиспользуются как есть; отдельной публичной копии CSS не заводим.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import '@/features/calendar/calendar.css';
 
 const ABSENCE_LABEL = { vacation: 'Отпуск', sick: 'Больничный' } as const;

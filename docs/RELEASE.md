@@ -46,7 +46,7 @@
 ## Сайт и API
 
 ```powershell
-npm run typecheck; npm run lint; cd server; .venv\Scripts\python.exe -m pytest -q; cd ..
+npm run typecheck; npm run lint; npm test; cd server; .venv\Scripts\python.exe -m pytest -q; cd ..
 $releaseLabel = 'название-выпуска'
 ./scripts/deploy-server.ps1 -Label $releaseLabel                         # проверки, сборка dist и план
 ./scripts/deploy-server.ps1 -Label $releaseLabel -SkipBuild -Execute     # выкладка готового dist

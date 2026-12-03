@@ -7,7 +7,11 @@ import reactHooks from 'eslint-plugin-react-hooks';
  *   app → features → shared, и никогда обратно;
  *   фича импортирует другую фичу только через её index.ts.
  */
-const featureNames = ['chat', 'tasks', 'calendar', 'contacts', 'files', 'mail', 'more', 'settings', 'admin', 'utm', 'guide'];
+const featureNames = [
+  'chat', 'tasks', 'calendar', 'contacts', 'files', 'mail', 'more', 'settings',
+  'admin', 'utm', 'guide', 'leads', 'social', 'core', 'studio', 'workspace',
+  'spotlight', 'birthdays',
+];
 
 export default tseslint.config(
   { ignores: ['dist', 'node_modules'] },
@@ -36,13 +40,19 @@ export default tseslint.config(
   ...featureNames.map((name) => ({
     files: [`src/features/${name}/**/*.{ts,tsx}`],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [
-        { group: ['@/app', '@/app/*'], message: 'Фичи не зависят от app.' },
-        {
-          group: featureNames.filter((n) => n !== name).map((n) => `@/features/${n}/*`),
-          message: 'Другая фича — только через её публичный API: @/features/<name>.',
-        },
-      ] }],
+      // Вариант правила из typescript-eslint: `import type` не попадает в сборку,
+      // поэтому типы можно брать напрямую, а значения — только через index.ts.
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': ['error', {
+        patterns: [
+          { group: ['@/app', '@/app/*'], message: 'Фичи не зависят от app.', allowTypeImports: true },
+          {
+            group: featureNames.filter((n) => n !== name).map((n) => `@/features/${n}/*`),
+            message: 'Другая фича — только через её публичный API: @/features/<name>.',
+            allowTypeImports: true,
+          },
+        ],
+      }],
     },
   })),
 );

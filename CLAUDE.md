@@ -19,7 +19,7 @@
    (`store.table_ready`), потому что на проде схема догоняется отдельно.
 3. **Проверить:**
    ```bash
-   npm run typecheck && npm run lint
+   npm run typecheck && npm run lint && npm test
    cd server && .venv/bin/python -m pytest -q        # тесты на новое — рядом, в server/tests
    ```
    Интерфейс — глазами: `npm run dev` или `./scripts/dev-prod.ps1 -Electron` (на боевой базе!).
