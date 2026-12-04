@@ -164,17 +164,14 @@
   filter: blur(20px) saturate(1.1) brightness(.85);
 }
 .cxm-media-top[data-single="true"] .cxm-photo { position: relative; background: transparent; }
-.cxm-media-top[data-single="true"] .cxm-photo-single { object-fit: contain; }
 .cxm-photo {
   display: block;
   background: var(--surface-hover);
   object-fit: cover;
   cursor: zoom-in;
 }
-/* Одно фото: коробка всегда по настоящим пропорциям картинки (см. Photo), поэтому
-   cover не режет её, а поля вокруг — «подбородки» — не появляются. */
-.cxm-photo-single { object-fit: cover; }
-.cxm-media-top .cxm-photo-single { object-fit: cover; }
+/* Для старых фото без размеров рамка резервируется заранее. contain сохраняет весь снимок. */
+.cxm-photo-single { object-fit: contain; }
 .cxm-photo-fill { width: 100%; height: 100%; }
 /* Клетка альбома заполняется снимком без зазоров (cover), и с подписью тоже. Правило «фото с подписью»
    (.cxm-media-top .cxm-photo: высота по пропорциям, contain) раньше доставалось и клеткам альбома: снимок с другими
@@ -219,7 +216,28 @@
 .cxm-audio audio { width: 100%; min-width: 220px; max-width: 300px; height: 40px; }
 
 .cxm-stack { display: grid; gap: 6px; margin-top: 6px; }
-.cxm-link-preview { padding-top: 6px; }
+.cxm-link-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 290px;
+  max-width: 100%;
+  height: 72px;
+  margin-top: 8px;
+  padding: 7px;
+  overflow: hidden;
+  border: 1px solid var(--apple-border-color);
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+.cxm-link-card-copy { display: grid; gap: 2px; min-width: 0; font-size: 12px; line-height: 16px; }
+.cxm-link-card-copy > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cxm-link-card-copy small, .cxm-link-card-copy span { opacity: .7; }
+.cxm-link-card-image { position: relative; display: grid; place-items: center; width: 56px; height: 56px; background: var(--element-bg); border-radius: 8px; overflow: hidden; }
+.cxm-link-card-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .cxm-emoji {
   padding-top: 2px;
@@ -527,6 +545,7 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 /* ── Служебные строки ──────────────────────────────────────────────────── */
 .cxm-day {
   position: sticky;
+  overflow-anchor: none;
   top: var(--space-2);
   z-index: 10;
   display: flex;
@@ -560,6 +579,16 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 }
 .cxm-start { padding: var(--space-4) 0 var(--space-2); text-align: center; font-size: var(--text-xs); color: var(--text-muted); }
 .cxm-older { display: flex; justify-content: center; padding: var(--space-2) 0; color: var(--text-muted); }
+.cxm-history-loading {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--header-h, 0px) + var(--space-2));
+  inset-inline: 0;
+  display: grid;
+  justify-items: center;
+  color: var(--text-muted);
+  pointer-events: none;
+}
 
 .cxm-edited {
   padding: 2px 0 0 36px;

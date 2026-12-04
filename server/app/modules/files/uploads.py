@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -28,6 +29,8 @@ from app.modules.files import thumbs as media_thumbs
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+_PHOTO_WARMUP = BoundedSemaphore(2)
+_PHOTO_WARMUP_MAX_BYTES = 24 * 1024 * 1024
 
 
 def _get_upload_size(upload: UploadFile) -> int:
@@ -138,7 +141,7 @@ async def _read_limited(file: UploadFile) -> bytes:
 
 
 @router.post("/api/upload")
-async def upload_file(file: UploadFile = File(...), me: Identity = Depends(current_identity)):
+async def upload_file(background: BackgroundTasks, file: UploadFile = File(...), me: Identity = Depends(current_identity)):
     """Загрузка файла в S3 или на локальный диск, если S3 не настроен."""
     orig_filename = file.filename or ""
     content = await _read_limited(file)
@@ -149,7 +152,11 @@ async def upload_file(file: UploadFile = File(...), me: Identity = Depends(curre
     if transcoded:
         content, effective_filename, content_type = transcoded
 
-    return await run_in_threadpool(save_upload_bytes, effective_filename, content, content_type, me.user_id)
+    result = await run_in_threadpool(save_upload_bytes, effective_filename, content, content_type, me.user_id)
+    name = Path(result["key"]).name
+    if len(content) <= _PHOTO_WARMUP_MAX_BYTES and media_thumbs.available() and media_thumbs.is_thumbnailable(name):
+        background.add_task(_warm_photo, name, content)
+    return result
 
 
 def save_upload_bytes(effective_filename: str, content: bytes, content_type: Optional[str], user_id: str) -> dict:
@@ -241,7 +248,7 @@ class UploadCompleteRequest(BaseModel):
 
 
 @router.post("/api/upload/complete")
-def complete_upload(req: UploadCompleteRequest, me: Identity = Depends(current_identity)):
+def complete_upload(req: UploadCompleteRequest, background: BackgroundTasks, me: Identity = Depends(current_identity)):
     """Подтверждение загрузки: ACL в S3 либо локальный адрес.
 
     key принимаем только вида uploads/<uuid>[.ext]: иначе можно было бы выставить
@@ -249,10 +256,14 @@ def complete_upload(req: UploadCompleteRequest, me: Identity = Depends(current_i
     prefix, _, name = req.key.partition("/")
     if prefix != "uploads" or not is_upload_name(name):
         raise HTTPException(status_code=400, detail="Invalid key")
+    make_preview = media_thumbs.available() and media_thumbs.is_thumbnailable(name)
     proxy_url = f"/api/uploads/{name}"
     if not s3_storage.enabled:
-        if not (UPLOAD_DIR / "uploads" / name).exists():
+        path = UPLOAD_DIR / "uploads" / name
+        if not path.is_file():
             raise HTTPException(status_code=404, detail="Файл не загружен")
+        if make_preview and path.stat().st_size <= _PHOTO_WARMUP_MAX_BYTES:
+            background.add_task(_warm_photo, name)
         return {"success": True, "url": proxy_url, "filename": req.filename, "key": req.key,
                 "size": req.size, "storage": "local"}
     try:
@@ -262,11 +273,60 @@ def complete_upload(req: UploadCompleteRequest, me: Identity = Depends(current_i
             actual_size = int(head.get("ContentLength", req.size))
         except Exception:
             actual_size = req.size
-        return {"success": True, "url": f"/api/uploads/{Path(req.key).name}" if _is_svg(req.key) else s3_storage.public_url(req.key), "filename": req.filename,
+        if make_preview and actual_size <= _PHOTO_WARMUP_MAX_BYTES:
+            background.add_task(_warm_photo, name)
+        return {"success": True, "url": f"/api/uploads/{name}" if make_preview or _is_svg(req.key) else s3_storage.public_url(req.key), "filename": req.filename,
                 "key": req.key, "size": actual_size, "storage": "s3"}
     except Exception:
         logger.exception("[Upload/Complete] failed for %s", req.key)
         raise HTTPException(status_code=502, detail="Не удалось завершить загрузку")
+
+
+def _read_photo(name: str) -> Optional[bytes]:
+    if s3_storage.enabled:
+        obj = s3_storage.get_object(f"uploads/{name}")
+        if not obj:
+            return None
+        stream = obj['Body']
+        try:
+            return stream.read()
+        finally:
+            stream.close()
+    path = UPLOAD_DIR / "uploads" / name
+    return path.read_bytes() if path.exists() else None
+
+
+def _write_thumbnail(key: str, content: bytes):
+    if s3_storage.enabled:
+        s3_storage.upload_fileobj(io.BytesIO(content), key, content_type='image/webp')
+        return
+    cached = UPLOAD_DIR / key
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    # GET сможет увидеть файл только после окончания записи.
+    tmp = tempfile.NamedTemporaryFile(dir=cached.parent, delete=False)
+    path = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(content)
+        path.replace(cached)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _warm_photo(name: str, data: Optional[bytes] = None):
+    if not _PHOTO_WARMUP.acquire(blocking=False):
+        return
+    try:
+        data = data if data is not None else _read_photo(name)
+        if data:
+            for width in (320, 640):
+                made = media_thumbs.make_thumbnail(data, width)
+                if made:
+                    _write_thumbnail(media_thumbs.cache_key(name, width), made[0])
+    except Exception:
+        logger.warning("[thumbs] warmup failed for %s", name, exc_info=True)
+    finally:
+        _PHOTO_WARMUP.release()
 
 
 @router.get("/api/thumbs/{width}/{filename}")
@@ -289,30 +349,19 @@ def get_thumbnail(width: int, filename: str):
             return RedirectResponse(s3_storage.public_url(key), status_code=302, headers=cache_headers)
         except Exception:
             pass
-        obj = s3_storage.get_object(f"uploads/{safe}")
-        if not obj:
-            raise HTTPException(status_code=404, detail="File not found")
-        data = obj['Body'].read()
     else:
         cached = UPLOAD_DIR / key
         if cached.exists():
             return FileResponse(str(cached), media_type='image/webp', headers=cache_headers)
-        local_path = UPLOAD_DIR / "uploads" / safe
-        if not local_path.exists():
-            raise HTTPException(status_code=404, detail="File not found")
-        data = local_path.read_bytes()
-
+    data = _read_photo(safe)
+    if data is None:
+        raise HTTPException(status_code=404, detail="File not found")
     made = media_thumbs.make_thumbnail(data, w)
     if not made:
         return RedirectResponse(original_url, status_code=302)
     body, tw, th = made
     try:
-        if s3_storage.enabled:
-            s3_storage.upload_fileobj(io.BytesIO(body), key, content_type='image/webp')
-        else:
-            cached = UPLOAD_DIR / key
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            cached.write_bytes(body)
+        _write_thumbnail(key, body)
     except Exception as e:
         logger.warning(f"[thumbs] cache write failed for {key}: {e}")
     return Response(content=body, media_type='image/webp', headers={**cache_headers, 'X-Image-Size': f"{tw}x{th}"})

@@ -3,7 +3,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { isRetryableStatus } from './api';
 import { writeDraft } from './drafts';
 import { forwardToAgent } from '@/shared/core/agentBridge';
-import { internals, loadChats, markMessageDeleted, plainFromMarkdown, setCompose, type Thread } from './store';
+import { internals, loadChats, markMessageDeleted, plainFromMarkdown, removeMsg, setCompose, type Thread } from './store';
 import { sendMessage } from './transport';
 
 /**
@@ -173,12 +173,7 @@ export async function deleteMessage(chatId: string, messageId: string) {
     markMessageDeleted(messageId, chatId);
     patchMsg(chatId, messageId, (m) => ({ ...m, _leaving: true } as Message));
     window.setTimeout(() => {
-      patchThread(chatId, (t: Thread) => {
-        if (!t.byId[messageId]) return t;
-        const byId = { ...t.byId };
-        delete byId[messageId];
-        return { ...t, byId, ids: t.ids.filter((x) => x !== messageId) };
-      });
+      patchThread(chatId, (t) => removeMsg(t, messageId));
     }, 220);
     reloadChatsAfterDelete();
   } catch {

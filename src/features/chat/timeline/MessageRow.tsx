@@ -209,7 +209,6 @@ export const MessageRow = memo(function MessageRow({
   const hasReactions = Object.values(m.metadata?.reactions || {}).some((ids) => Array.isArray(ids) && ids.length);
   const bubbleless = p.emojiCount > 0 || Boolean(p.sticker);
   const tail = last && !notification && !bubbleless && !p.mediaOnly && !p.voiceOnly && !card;
-  const allUrls = p.images.map((i) => i.url);
   const url = p.hasText && !p.images.length && !bubbleless && !notification ? firstUrl(m.content) : null;
 
   // Время живёт в пузыре. Без реакций — справа в последней строке текста
@@ -289,22 +288,17 @@ export const MessageRow = memo(function MessageRow({
           <button
             type="button"
             className="cxm-quote"
-            onClick={(e) => { e.stopPropagation(); if (reply) ctx.onJump(String(reply.id)); }}
-            disabled={!reply}
+            onClick={(e) => { e.stopPropagation(); if (m.replyToId) ctx.onJump(String(m.replyToId)); }}
           >
             <b>{reply ? readerName(ctx.users[String(reply.authorId)], reply.authorName) : 'Сообщение'}</b>
-            <span>{reply ? previewText(reply) || 'Сообщение' : 'Сообщение удалено или ещё не загружено'}</span>
+            <span>{reply ? previewText(reply) || 'Сообщение' : 'Открыть исходное сообщение'}</span>
           </button>
         )}
         {(p.images.length > 0 || p.videos.length > 0) && (
           <div
             className="cxm-media-top"
             data-single={p.images.length === 1 && !p.videos.length ? 'true' : undefined}
-            style={{
-              '--photo-cap': `${singleH}px`,
-              // Вертикальное фото уже пузыря с подписью — по бокам размытая копия, а не пустые полосы.
-              ...(p.images.length === 1 ? { '--media-bg': `url("${p.images[0].url.replace(/"/g, '%22')}")` } : {}),
-            } as CSSProperties}
+            style={{ '--photo-cap': `${singleH}px` } as CSSProperties}
           >
             <Media images={p.images} videos={p.videos} maxWidth={p.images.length > 1 ? albumW : mediaW} maxHeight={p.images.length > 1 ? albumH : singleH} onOpen={ctx.onOpenImage} />
           </div>
@@ -321,7 +315,7 @@ export const MessageRow = memo(function MessageRow({
             {inlineMeta && <span className="cxm-meta-spacer" data-edited={m.isEdited ? 'true' : undefined} aria-hidden="true" />}
           </div>
         )}
-        {url && <div className="cxm-link-preview"><LinkPreview url={url} isMyMessage={mine} /></div>}
+        {url && <LinkPreview url={url} isMyMessage={mine} compact />}
         {p.poll && (
           <PollBubble
             poll={p.poll as unknown as PollData}

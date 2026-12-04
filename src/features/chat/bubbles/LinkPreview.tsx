@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { Link2 } from 'lucide-react';
 
 export interface PreviewData {
   title: string;
@@ -11,31 +12,57 @@ export interface PreviewData {
 interface LinkPreviewProps {
   url: string;
   isMyMessage?: boolean;
+  compact?: boolean;
 }
 
 // Кэш на модуль: живёт между монтированиями. Запрос в полёте — общий: одна ссылка в ленте и в профиле
 // (или в нескольких сообщениях) — один поход сервера на чужой сайт.
-const previewCache = new Map<string, PreviewData | false>();
+const previewCache = new Map<string, { data: PreviewData | false; expires: number }>();
 const inflight = new Map<string, Promise<PreviewData | false>>();
+const queue: Array<() => void> = [];
+let active = 0;
+
+function cachedPreview(url: string) {
+  const hit = previewCache.get(url);
+  if (hit && hit.expires > Date.now()) return hit.data;
+  previewCache.delete(url);
+  return undefined;
+}
+
+function processQueue() {
+  while (active < 4 && queue.length) queue.shift()?.();
+}
 
 export function loadPreview(url: string): Promise<PreviewData | false> {
-  const cached = previewCache.get(url);
+  const cached = cachedPreview(url);
   if (cached !== undefined) return Promise.resolve(cached);
   let job = inflight.get(url);
   if (!job) {
-    job = fetch(`/api/preview?url=${encodeURIComponent(url)}`)
-      .then((r) => r.json())
-      .then((d: PreviewData) => (d?.title ? d : false) as PreviewData | false)
-      .catch(() => false as const)
-      .then((result) => { previewCache.set(url, result); inflight.delete(url); return result; });
+    job = new Promise((resolve) => {
+      queue.push(() => {
+        active++;
+        void fetch(`/api/preview?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(8000) })
+          .then((r) => r.ok ? r.json() : null)
+          .then((d: PreviewData | null) => d?.title ? d : false as const)
+          .catch(() => false as const)
+          .then((data) => {
+            if (previewCache.size >= 400) previewCache.delete(previewCache.keys().next().value!);
+            previewCache.set(url, { data, expires: Date.now() + (data ? 3600_000 : 60_000) });
+            inflight.delete(url);
+            resolve(data);
+          })
+          .finally(() => { active--; processQueue(); });
+      });
+    });
     inflight.set(url, job);
+    processQueue();
   }
   return job;
 }
 
 /** Текст превью из кэша (заголовок, описание, сайт) — для поиска по ссылкам; пусто, пока не загружено. */
 export function previewText(url: string): string {
-  const d = previewCache.get(url);
+  const d = cachedPreview(url);
   return d ? `${d.title} ${d.description} ${d.siteName}`.toLowerCase() : '';
 }
 
@@ -45,7 +72,7 @@ export function previewText(url: string): string {
  */
 export function warmPreviews(urls: string[], onLoaded: () => void): () => void {
   let alive = true;
-  const queue = [...new Set(urls)].filter((u) => !isOwnLink(u) && !previewCache.has(u));
+  const queue = [...new Set(urls)].filter((u) => !isOwnLink(u) && cachedPreview(u) === undefined);
   const worker = async () => {
     while (alive && queue.length) {
       const d = await loadPreview(queue.shift()!);
@@ -86,17 +113,17 @@ function isOwnLink(url: string) {
   }
 }
 
-export default function LinkPreview({ url, isMyMessage }: LinkPreviewProps) {
-  if (isOwnLink(url)) return null;
-  return <ExternalPreview url={url} isMyMessage={isMyMessage} />;
+export default function LinkPreview(props: LinkPreviewProps) {
+  if (isOwnLink(props.url)) return null;
+  return <ExternalPreview key={props.url} {...props} />;
 }
 
-function ExternalPreview({ url, isMyMessage }: LinkPreviewProps) {
-  const [data, setData] = useState<PreviewData | false | undefined>(() => previewCache.get(url));
-  const probe = useRef<HTMLSpanElement>(null);
+function ExternalPreview({ url, isMyMessage, compact }: LinkPreviewProps) {
+  const [data, setData] = useState<PreviewData | false | undefined>(() => cachedPreview(url));
+  const probe = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const known = previewCache.get(url);
+    const known = cachedPreview(url);
     if (known !== undefined) { setData(known); return undefined; }
     let alive = true;
     const el = probe.current;
@@ -105,15 +132,28 @@ function ExternalPreview({ url, isMyMessage }: LinkPreviewProps) {
     return () => { alive = false; stop(); };
   }, [url]);
 
-  // Пока не знаем — пустая метка для наблюдателя (места не занимает).
-  if (data === undefined) return <span ref={probe} className="nx-lp-probe" aria-hidden="true" />;
-  // Нет данных (у страницы нет Open Graph или не загрузилась) — ничего не показываем.
-  if (!data) return null;
-
   const hostname = (() => {
     try { return new URL(url).hostname.replace(/^www\./, ''); }
     catch { return url; }
   })();
+
+  if (compact) return (
+    <a ref={(el) => { probe.current = el; }} href={url} target="_blank" rel="noopener noreferrer"
+      className="cxm-link-card" onClick={(event) => event.stopPropagation()}>
+      <div className="cxm-link-card-copy">
+        <small>{(data && data.siteName) || hostname}</small>
+        <strong>{(data && data.title) || hostname}</strong>
+        {data && data.description && <span>{data.description}</span>}
+      </div>
+      <div className="cxm-link-card-image" aria-hidden="true">
+        <Link2 size={18} />
+        {data && data.image && <img src={data.image} alt="" decoding="async" loading="lazy"
+          onError={(event) => { event.currentTarget.hidden = true; }} />}
+      </div>
+    </a>
+  );
+  if (data === undefined) return <span ref={(el) => { probe.current = el; }} className="nx-lp-probe" aria-hidden="true" />;
+  if (!data) return null;
 
   return (
     <a

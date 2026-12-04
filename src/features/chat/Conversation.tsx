@@ -10,8 +10,7 @@ import { takeJump } from './jump';
 import { DocPanel } from '@/features/workspace';
 import { useEdgeBack } from './useEdgeBack';
 import { subscribeAttention } from '@/shared/platform/push/userAttention';
-import { showToast } from '@/shared/ui/Toast';
-import { chatTitle, ensureLoaded, isNotifications, markActiveRead, openPerson, setPanel, useChatStore, type Msg } from './store';
+import { chatTitle, isNotifications, markActiveRead, openPerson, setPanel, useChatStore, type Msg } from './store';
 
 /**
  * Экран переписки. Шапка и композер — пилюли, висящие над лентой без
@@ -40,7 +39,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, []);
-  const [jumpTo, setJumpTo] = useState<{ id: string; n: number } | null>(null);
+  const [jumpTo, setJumpTo] = useState<{ chatId: string; id: string; n: number; createdAt?: string } | null>(null);
   // Чей профиль открыт поверх профиля чата — в сторе: закрытие панели и
   // смена чата сбрасывают его сами (setPanel, openChat).
   const person = useChatStore((s) => s.personId);
@@ -100,7 +99,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
   }, [query, thread]);
   const searchState = search ? { ...search, matches, index: Math.min(search.index, Math.max(0, matches.length - 1)) } : null;
   const activeMatch = searchState?.matches[searchState.index];
-  useEffect(() => { if (activeMatch) setJumpTo((j) => ({ id: activeMatch, n: (j?.n || 0) + 1 })); }, [activeMatch]);
+  useEffect(() => { if (activeMatch) setJumpTo((j) => ({ chatId, id: activeMatch, n: (j?.n || 0) + 1 })); }, [chatId, activeMatch]);
 
   const pinned = useMemo(() => {
     if (!thread) return [] as Msg[];
@@ -109,29 +108,19 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
       .reverse();
   }, [thread]);
 
-  const jump = useCallback((id: string) => setJumpTo((j) => ({ id, n: (j?.n || 0) + 1 })), []);
-  // Из профиля — и к давним сообщениям: сначала догружаем историю до них.
-  const jumpDeep = useCallback((id: string) => {
-    // Давнее сообщение грузится дольше секунды — говорим, что ищем (а не молчим), и честно сообщаем, если его нет.
-    const slow = window.setTimeout(() => showToast('Ищу сообщение в истории…', 'info'), 700);
-    void ensureLoaded(chatId, id).then((ok) => {
-      window.clearTimeout(slow);
-      if (ok) requestAnimationFrame(() => jump(id));
-      else showToast('Сообщение не нашлось — возможно, его удалили', 'error');
-    });
-  }, [chatId, jump]);
+  const jump = useCallback((id: string, createdAt?: string) => setJumpTo((j) => ({ chatId, id, createdAt, n: (j?.n || 0) + 1 })), [chatId]);
 
   // Поиск по Шару: «открыть сообщение» — чат открывается и прокручивается к нему (просьба может прийти до или после открытия).
   useEffect(() => {
     const pending = takeJump(chatId);
-    if (pending) jumpDeep(pending);
-    const onJump = (e: Event) => {
-      const d = (e as CustomEvent<{ chatId: string; messageId: string }>).detail;
-      if (d && d.chatId === chatId && takeJump(chatId)) jumpDeep(d.messageId);
+    if (pending) jump(pending.messageId, pending.createdAt);
+    const onJump = () => {
+      const request = takeJump(chatId);
+      if (request) jump(request.messageId, request.createdAt);
     };
     window.addEventListener('nx:jump-message', onJump);
     return () => window.removeEventListener('nx:jump-message', onJump);
-  }, [chatId, jumpDeep]);
+  }, [chatId, jump]);
 
   return (
     <section ref={sectionRef} className="cxn-main cxv" aria-label={title} data-panel={panel || undefined}>
@@ -147,7 +136,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
               onJump={jump}
             />
           </div>
-          <Timeline key={chatId} chatId={chatId} compact={compact} chat={chat} query={searchState?.query || ''} jumpTo={jumpTo} onAvatar={openPerson} />
+          <Timeline key={chatId} chatId={chatId} compact={compact} chat={chat} query={searchState?.query || ''} jumpTo={jumpTo?.chatId === chatId ? jumpTo : null} onAvatar={openPerson} />
           <div ref={composerRef} className="cxn-composer-wrap">
             <Composer key={chatId} chatId={chatId} readOnly={Boolean(chat && isNotifications(chat))} />
           </div>
@@ -176,11 +165,12 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
       {panel === 'profile' && person && <PersonProfile userId={person} onBack={() => openPerson(null)} />}
       {panel === 'profile' && !person && (
         <ProfilePanel
+          key={chatId}
           onPerson={openPerson}
           chatId={chatId}
           // На телефоне профиль закрывает переписку — уходим к ней, иначе поиска и сообщения не видно.
           onSearch={() => { if (narrow) setPanel(null); setSearch({ query: '', index: 0, matches: [] }); }}
-          onJump={(id) => { if (narrow) setPanel(null); jumpDeep(id); }}
+          onJump={(id, createdAt) => { if (narrow) setPanel(null); jump(id, createdAt); }}
         />
       )}
     </section>

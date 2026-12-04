@@ -8,7 +8,9 @@ from fastapi.responses import Response
 
 from app.core.db import db
 from app.core.security import Identity, current_identity
+from app.core.storage import is_upload_name, s3_storage
 from app.modules.chats.access import require_member
+from app.modules.files.thumbs import is_thumbnailable
 
 router = APIRouter()
 
@@ -25,11 +27,22 @@ def _externalize_inline(url: str, message_id: str) -> str:
 
 def _externalize_message(msg: dict) -> dict:
     atts = msg.get('attachments')
-    if not isinstance(atts, list) or not any(isinstance(a, dict) and str(a.get('url', '')).startswith('data:') for a in atts):
+    if not isinstance(atts, list) or not atts:
         return msg
     mid = str(msg.get('id') or '')
+    uploads = s3_storage.public_url('uploads/') if s3_storage.enabled else ''
+
+    def attachment_url(attachment: dict):
+        url = attachment.get('url')
+        # Прямые адреса бакета обходили уменьшенные копии.
+        if uploads and isinstance(url, str) and url.startswith(uploads):
+            name = url[len(uploads):]
+            if is_upload_name(name) and is_thumbnailable(name):
+                return f'/api/uploads/{name}'
+        return _externalize_inline(url, mid)
+
     return {**msg, 'attachments': [
-        {**a, 'url': _externalize_inline(a.get('url'), mid)} if isinstance(a, dict) else a for a in atts
+        {**a, 'url': attachment_url(a)} if isinstance(a, dict) else a for a in atts
     ]}
 
 

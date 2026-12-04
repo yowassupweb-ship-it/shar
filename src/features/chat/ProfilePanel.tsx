@@ -55,7 +55,7 @@ function MediaThumb({ src, onOpen }: { src: string; onOpen: () => void }) {
 }
 
 export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
-  chatId: string; onSearch: () => void; onJump: (messageId: string) => void; onPerson: (userId: string) => void;
+  chatId: string; onSearch: () => void; onJump: (messageId: string, createdAt?: string) => void; onPerson: (userId: string) => void;
 }) {
   const chat = useChatStore((s) => s.chats[chatId]);
   const me = useChatStore((s) => s.me);
@@ -230,7 +230,9 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
     { id: 'links', label: 'Ссылки', count: links.length },
   ];
 
-  const jump = (id: string) => { onJump(id); if (window.matchMedia('(max-width: 640px)').matches) setPanel(null); };
+  const jump = (id: string, createdAt?: string) => {
+    onJump(id, createdAt ?? media?.find((item) => item.messageId === id)?.createdAt);
+  };
 
   return (
     <aside className="cxp" aria-label="Профиль">
@@ -327,9 +329,9 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
                           });
                         }} />
                       ) : (
-                        <button type="button" className="cxf-thumb" data-state="ok" onClick={() => jump(m.messageId)} aria-label="Видео — перейти к сообщению"><Video size={22} /></button>
+                        <button type="button" className="cxf-thumb" data-state="ok" onClick={() => jump(m.messageId, m.createdAt)} aria-label="Видео — перейти к сообщению"><Video size={22} /></button>
                       )}
-                      <button type="button" className="cxf-jump" onClick={() => jump(m.messageId)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={13} /></button>
+                      <button type="button" className="cxf-jump" onClick={() => jump(m.messageId, m.createdAt)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={13} /></button>
                     </div>
                   ))}
                   {moreMark}
@@ -351,7 +353,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
               {shownFiles.slice(0, part.count).map((f, i) => (
                 <div key={`${f.messageId}-${i}`} className="cxf-file">
                   <FileCard att={{ url: f.url, name: f.filename, size: f.size }} />
-                  <button type="button" className="nx-icon-btn" onClick={() => jump(f.messageId)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={16} /></button>
+                  <button type="button" className="nx-icon-btn" onClick={() => jump(f.messageId, f.createdAt)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={16} /></button>
                 </div>
               ))}
               {moreMark}
@@ -367,7 +369,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
                   <div key={`${l.messageId}-${i}`} className="cxf-link">
                     <div className="cxf-link-row">
                       <a href={l.url} target="_blank" rel="noopener noreferrer"><LinkIcon size={16} /><span>{l.url}</span></a>
-                      <button type="button" className="nx-icon-btn" onClick={() => jump(l.messageId)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={16} /></button>
+                      <button type="button" className="nx-icon-btn" onClick={() => jump(l.messageId, l.createdAt)} aria-label="Показать в переписке" title="Показать в переписке"><MessageSquareText size={16} /></button>
                     </div>
                     <span className="cxf-link-date">{new Date(l.createdAt).toLocaleDateString('ru-RU')}</span>
                     <LinkPreview url={l.url} />

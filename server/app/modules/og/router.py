@@ -149,11 +149,11 @@ _CACHE_TTL = 3600.0
 
 
 async def _preview(url: str, me: Identity) -> dict:
-    if not limiter.allow(f"preview:{me.user_id}", 60, 60):
-        raise HTTPException(status_code=429, detail="Слишком часто")
     hit = _cache.get(url)
     if hit and hit[0] > time.monotonic():
         return hit[1]
+    if not limiter.allow(f"preview:{me.user_id}", 60, 60):
+        raise HTTPException(status_code=429, detail="Слишком часто")
     og = await run_in_threadpool(_fetch_og, url)
     host = urlparse(url).hostname or ""
     result = {"title": og["title"] or host, "description": og["description"], "image": og["image"],

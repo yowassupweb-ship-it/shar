@@ -5,6 +5,7 @@ import type { ViewerItem } from '@/shared/ui/ImageViewer';
 import { SearchField } from '@/shared/ui/SearchField';
 import { Avatar } from '@/shared/ui/Avatar';
 import { thumbUrl } from '@/shared/ui/media';
+import { requestJump } from '@/features/chat';
 import { CHAT_SOURCE, fileUrl, fmtBytes, fmtDate, kindOf, type ChatAttachment, type ChatFolder, type FilesSource } from './api';
 import { FileGlyph } from './FileGlyph';
 import { downloadOnClick } from '@/shared/platform/download';
@@ -143,8 +144,8 @@ export function ChatFiles({ lead, chat, onBack, onSwitch, days = false, source =
     });
   };
 
-  // Пока открываем сам чат; прокрутку к сообщению добавим, когда чат научится ?msg=.
   const jump = (a?: ChatAttachment) => {
+    if (a?.messageId) requestJump(a.chatId || chat.chatId, a.messageId, a.createdAt);
     source.openChat(a?.chatId || chat.chatId);
   };
 

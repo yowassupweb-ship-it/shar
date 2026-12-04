@@ -1,6 +1,6 @@
 import { ScrollTable } from '@/shared/ui/ScrollTable';
 import { openEventById } from '@/features/calendar';
-import { Fragment, memo, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -169,6 +169,23 @@ export function firstUrl(text?: string): string | null {
 // ── Фото: одно или альбом, по настоящим пропорциям ──────────────────────────
 
 type PhotoState = 'loading' | 'ok' | 'error';
+const visiblePhotos = new Map<Element, () => void>();
+let photoObserver: IntersectionObserver | undefined;
+
+function whenPhotoVisible(img: HTMLImageElement, show: () => void) {
+  photoObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const callback = visiblePhotos.get(entry.target);
+      visiblePhotos.delete(entry.target);
+      photoObserver?.unobserve(entry.target);
+      callback?.();
+    }
+  });
+  visiblePhotos.set(img, show);
+  photoObserver.observe(img);
+  return () => { photoObserver?.unobserve(img); visiblePhotos.delete(img); };
+}
 
 /** Фото в ленте: превью под реальную ширину, не оригинал. Превью недоступно —
  *  оригинал; не открылся и он — заглушка с повтором, а не битая картинка.
@@ -176,8 +193,8 @@ type PhotoState = 'loading' | 'ok' | 'error';
  *  Переход на оригинал запоминается отдельно от загрузки: раньше после
  *  удачной загрузки оригинала лента снова брала превью, то снова падало — и
  *  фото, которое только что показалось, превращалось в «Не загрузилось». */
-function Photo({ att, style, width, onOpen, onRatio, className }: {
-  att: Att; style?: React.CSSProperties; width: number; onOpen: () => void; onRatio: () => void; className?: string;
+function Photo({ att, style, width, onOpen, className }: {
+  att: Att; style?: React.CSSProperties; width: number; onOpen: () => void; className?: string;
 }) {
   const server = thumbUrl(att.url, width);
   const preview = att._previewUrl && att._previewUrl !== server ? att._previewUrl : undefined;
@@ -185,8 +202,7 @@ function Photo({ att, style, width, onOpen, onRatio, className }: {
   const [state, setState] = useState<PhotoState>('loading');
   const [original, setOriginal] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // Настоящие пропорции загруженной картинки: ими, а не прикидкой по метаданным, задаётся рамка.
-  const [natural, setNatural] = useState<number | null>(null);
+  const image = useRef<HTMLImageElement>(null);
 
   // Только что отправленное фото: пока серверная копия не скачана и не
   // декодирована, показываем локальное превью — подмена происходит, когда
@@ -205,6 +221,21 @@ function Photo({ att, style, width, onOpen, onRatio, className }: {
 
   const thumb = preview && !serverReady ? preview : server;
   const src = original ? att.url : thumb;
+  const canTryOriginal = !original && thumb !== att.url && (!preview || serverReady);
+  useEffect(() => {
+    const img = image.current;
+    if (!img || state !== 'loading') return undefined;
+    let timer = 0;
+    const stop = whenPhotoVisible(img, () => {
+      if (img.complete) return;
+      timer = window.setTimeout(() => {
+        if (img.complete) return;
+        if (canTryOriginal) setOriginal(true);
+        else setState('error');
+      }, canTryOriginal ? 4500 : 12000);
+    });
+    return () => { stop(); window.clearTimeout(timer); };
+  }, [src, state, attempt, canTryOriginal]);
   if (state === 'error') {
     return (
       <button
@@ -223,32 +254,30 @@ function Photo({ att, style, width, onOpen, onRatio, className }: {
       // Ключ — только номер попытки: при смене адреса (превью → сервер,
       // превью ленты → оригинал) элемент не пересоздаётся и не мигает пустым.
       key={attempt}
-      src={attempt ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src}
+      ref={image}
+      src={attempt && !/^(?:blob:|data:)/.test(src) ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src}
       alt={att.name || 'Фото'}
       className={`cxm-photo ${className || ''}`}
       data-loaded={state === 'ok' ? 'true' : undefined}
       loading="lazy"
       decoding="async"
       draggable={false}
-      style={natural && className?.includes('cxm-photo-single') ? { ...style, height: 'auto', aspectRatio: String(natural) } : style}
+      style={style}
       onLoad={(e) => {
         const img = e.currentTarget;
         if (img.naturalWidth && img.naturalHeight) {
-          // Место под фото считалось по запомненным пропорциям или по width/height
-          // вложения. У снимков с телефона те — до поворота по EXIF: портрет
-          // вставал в альбомную рамку и обрезался. Верим загруженной картинке и
-          // перекладываем, если она не совпала с рамкой.
-          const planned = knownRatio(att.url) ?? (att.width && att.height ? att.width / att.height : undefined);
-          const r = img.naturalWidth / img.naturalHeight;
-          rememberRatio(att.url, r);
-          setNatural(r);
-          if (!planned || Math.abs(planned - r) / r > 0.02) onRatio();
+          // Пропорции пригодятся при следующем открытии. Текущая рамка остаётся на месте.
+          rememberRatio(att.url, img.naturalWidth / img.naturalHeight);
         }
+        // Размытая подложка переиспользует уже загруженную картинку.
+        img.closest<HTMLElement>('.cxm-media-top[data-single]')?.style.setProperty(
+          '--media-bg', `url("${img.currentSrc.replace(/"/g, '%22')}")`,
+        );
         setState('ok');
       }}
       onError={() => {
         if (preview && !serverReady) return; // превью живо, серверную копию ждём отдельно
-        if (!original && thumb !== att.url) { setOriginal(true); return; }
+        if (canTryOriginal) { setOriginal(true); return; }
         // Сеть моргнула — одна тихая повторная попытка, прежде чем звать человека.
         if (attempt === 0) { setAttempt(1); return; }
         setState('error');
@@ -264,12 +293,11 @@ const ratioOf = (a: Att, fallback: number) => knownRatio(a.url)
 export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
   images: Att[]; videos: Att[]; maxWidth: number; maxHeight: number; onOpen: (url: string, all: string[]) => void;
 }) {
-  const [, bump] = useState(0);
-  const onRatio = () => bump((n) => n + 1);
+  const ratios = useMemo(() => images.map((image) => ratioOf(image, images.length === 1 ? 4 / 3 : 1.4)), [images]);
   const all = images.map((i) => i.url);
   let photos: ReactNode = null;
   if (images.length === 1) {
-    const r = ratioOf(images[0], 4 / 3);
+    const r = ratios[0];
     let w = maxWidth;
     let h = w / r;
     if (h > maxHeight) { h = maxHeight; w = h * r; }
@@ -281,11 +309,10 @@ export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
         style={{ width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), aspectRatio: String(r) }}
         width={Math.max(1, Math.round(w))}
         onOpen={() => onOpen(images[0].url, all)}
-        onRatio={onRatio}
       />
     );
   } else if (images.length > 1) {
-    const layout = computeAlbumLayout(images.map((i) => ratioOf(i, 1.4)), maxWidth, 2, maxHeight);
+    const layout = computeAlbumLayout(ratios, maxWidth, 2, maxHeight);
     photos = (
       <div className="cxm-album" style={{ width: layout.width, height: layout.height }}>
         {images.slice(0, 4).map((img, i) => {
@@ -293,7 +320,7 @@ export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
           if (!b) return null;
           return (
             <div key={img.url + i} className="cxm-album-cell" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
-              <Photo att={img} className="cxm-photo-fill" width={Math.round(b.w)} onOpen={() => onOpen(img.url, all)} onRatio={onRatio} />
+              <Photo att={img} className="cxm-photo-fill" width={Math.round(b.w)} onOpen={() => onOpen(img.url, all)} />
               {i === 3 && images.length > 4 && <span className="cxm-album-more">+{images.length - 4}</span>}
             </div>
           );

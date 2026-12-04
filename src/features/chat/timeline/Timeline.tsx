@@ -1,6 +1,6 @@
 import { openReminderFromText } from '@/features/calendar';
 import { plainFromMarkdown } from '@/features/chat/store';
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
   BellPlus,
@@ -11,14 +11,16 @@ import { CoreMini } from '@/shared/ui/CoreIcon';
 import type { Message, User } from '@/shared/types/chat';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { Avatar } from '@/shared/ui/Avatar';
+import { showToast } from '@/shared/ui/Toast';
 import { attachmentUrl, formatDay, formatTime, dayKey } from '@/shared/ui/format';
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
 import { askConfirm, Menu, MenuItem, Sheet } from '@/shared/ui/overlay';
 import { isEdgeSwipeStart } from '@/shared/platform/viewport';
 import {
-  discardSend, isNotifications, loadLatest, loadOlder, markActiveRead, retrySend, setCompose, setSelection, toggleSelected,
+  attachHistory, discardSend, isNotifications, loadHistorySide, loadLatest, loadOlder, locateMessage, markActiveRead, retrySend, setCompose, setSelection, toggleSelected,
   useChatStore, type ChatRow, type Msg, type Thread,
 } from '../store';
+import { HttpError } from '../api';
 import {
   copyImage, copySelectionOr, deleteMessage, editPoll, forwardToAgentFrom, markVoiceListened, togglePin, toggleReaction, votePoll,
 } from '../messageActions';
@@ -114,6 +116,27 @@ function firstVisibleRow(scroller: HTMLElement): { id: string; offset: number } 
   return { id: row.dataset.msgId || '', offset: row.getBoundingClientRect().top - top };
 }
 
+type ScrollPosition = NonNullable<ReturnType<typeof firstVisibleRow>>;
+type StableRowsProps = {
+  first?: string; last?: string; start: boolean; children: ReactNode;
+  scroller: () => HTMLDivElement | null; capture: () => boolean;
+  restore: (position: ScrollPosition) => void;
+};
+
+/** Снимок перед коммитом React: за время подготовки нового окна пользователь мог прокрутить ленту дальше. */
+class StableRows extends Component<StableRowsProps, object, ScrollPosition | null> {
+  getSnapshotBeforeUpdate(previous: StableRowsProps): ScrollPosition | null {
+    const { first, last, start, scroller, capture } = this.props;
+    if ((first === previous.first && last === previous.last && start === previous.start) || !capture()) return null;
+    const el = scroller();
+    return el ? firstVisibleRow(el) : null;
+  }
+  componentDidUpdate(_previous: StableRowsProps, _state: object, position: ScrollPosition | null) {
+    if (position) this.props.restore(position);
+  }
+  render() { return this.props.children; }
+}
+
 /** Отметить плашку даты, прилипшую к верху ленты (data-stuck): её прячет CSS, пока ленту не крутят.
  *  Прилипшая — та, что сдвинута со своего места в начале дня. */
 function markStuckDay(scroller: HTMLElement) {
@@ -149,9 +172,13 @@ function readMap(chat: ChatRow | undefined, thread: Thread, myId: string): Recor
 }
 
 export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest, onAvatar, compact = false }: {
-  chatId: string; compact?: boolean; chat?: ChatRow; query?: string; jumpTo?: { id: string; n: number } | null; onAvatar?: (userId: string) => void;
+  chatId: string; compact?: boolean; chat?: ChatRow; query?: string; jumpTo?: { id: string; n: number; createdAt?: string } | null; onAvatar?: (userId: string) => void;
 }) {
-  const thread = useChatStore((s) => s.threads[chatId]) || EMPTY;
+  const recent = useChatStore((s) => s.threads[chatId]) || EMPTY;
+  const [historyView, setHistoryView] = useState(false);
+  const history = historyView ? recent.history : undefined;
+  const thread = useMemo(() => history ? { ...recent, ids: history.ids, hasMore: history.hasOlder,
+    phase: 'ready' as const, olderLoading: history.loading?.direction === 'before' } : recent, [recent, history]);
   const me = useChatStore((s) => s.me);
   const users = useChatStore((s) => s.users);
   const agentOn = useAgentBridge((s) => s.available);
@@ -163,10 +190,8 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const listRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const opened = useRef(false);
-  const prevFirst = useRef<string | undefined>(undefined);
   const prevLast = useRef<string | undefined>(undefined);
-  /** Сообщение вверху экрана и его отступ — чтобы после подгрузки истории оно осталось на месте. */
-  const topAnchor = useRef<{ id: string; offset: number } | null>(null);
+  const lastScroll = useRef(0);
   /** Ключи, уже показанные на экране; для новых — момент, до которого идёт анимация появления. */
   const seen = useRef<Set<string> | null>(null);
   const freshUntil = useRef(new Map<string, number>());
@@ -217,16 +242,18 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const shownIds = useMemo(() => (range.a === 0 && range.atEnd ? thread.ids : thread.ids.slice(range.a, range.b + 1)), [thread.ids, range]);
   const rangeRef = useRef(range);
   rangeRef.current = range;
-  // Сдвиг окна уже заказан (переход ещё не отрисован) — второй не заказываем. Положение на экране при сдвиге
-  // держит якорение прокрутки браузера: вставка и удаление строк выше видимой не сдвигают то, что видно.
+  // Сдвиг окна уже заказан (переход ещё не отрисован) — второй не заказываем.
   const shifting = useRef(false);
-  useEffect(() => { shifting.current = false; }, [win]);
-  const pendingJump = useRef<string | null>(null);
+  useLayoutEffect(() => { shifting.current = false; }, [win]);
+  const pendingJump = useRef<{ id: string; offset?: number } | null>(null);
+  const centeredJump = useRef<{ id: string; offset?: number } | null>(null);
+  const jumpController = useRef<AbortController | null>(null);
+  const flash = useRef<{ row: HTMLElement; id: number } | null>(null);
   /** После перерисовки окна — к низу (кнопка «вниз», своё новое сообщение при окне в истории). */
   const bottomAfter = useRef(false);
 
-  const firstId = shownIds[0];
-  const lastId = thread.ids[thread.ids.length - 1];
+  const lastId = recent.ids.at(-1);
+  const latestEnd = !history && range.atEnd;
 
   // Ширина колонки: размеры фото считаются от неё, а не от окна. Меряем до
   // первого кадра (layout-эффект): иначе первый кадр шёл с шириной по
@@ -255,16 +282,69 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     return () => { mq.removeEventListener('change', onMq); ro.disconnect(); window.clearTimeout(timer); };
   }, []);
 
-  const toBottom = useCallback((smooth = false) => {
+  const toBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+    lastScroll.current = el.scrollTop;
   }, []);
+
+  const placeRow = useCallback(({ id, offset }: { id: string; offset?: number }) => {
+    const el = scrollRef.current;
+    const row = el?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(id)}"]`);
+    if (!el || !row) return null;
+    const css = offset === undefined ? getComputedStyle(el) : null;
+    const above = css ? parseFloat(css.getPropertyValue('--header-h')) || 0 : 0;
+    const below = css ? parseFloat(css.getPropertyValue('--composer-h')) || 0 : 0;
+    const inset = offset ?? Math.max(above, (el.clientHeight + above - below - row.offsetHeight) / 2);
+    const top = topIn(el, row) - inset;
+    if (Math.abs(el.scrollTop - top) > 1) el.scrollTo({ top, behavior: 'instant' });
+    lastScroll.current = el.scrollTop;
+    return row;
+  }, []);
+
+  const toLatest = useCallback(() => {
+    jumpController.current?.abort();
+    pendingJump.current = null;
+    centeredJump.current = null;
+    const ids = useChatStore.getState().threads[chatId]?.ids || [];
+    bottomAfter.current = true;
+    setHistoryView(false);
+    setWin(span(ids, ids.length - WINDOW, ids.length - 1));
+  }, [chatId]);
 
   // ── Позиция прокрутки — до отрисовки кадра, чтобы не было прыжка ─────────
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (!opened.current && thread.ids.length) {
+    if (pendingJump.current) {
+      const request = pendingJump.current;
+      const row = placeRow(request);
+      if (!row) return;
+      pendingJump.current = null;
+      centeredJump.current = request;
+      opened.current = true;
+      seen.current ??= new Set(recent.ids.map((id) => recent.byId[id]._key));
+      if (flash.current) {
+        window.clearTimeout(flash.current.id);
+        delete flash.current.row.dataset.flash;
+      }
+      if (request.offset === undefined) {
+        row.dataset.flash = 'true';
+        flash.current = { row, id: window.setTimeout(() => { delete row.dataset.flash; flash.current = null; }, 1400) };
+      }
+      atBottom.current = latestEnd && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+      setJump(!atBottom.current);
+      const position = firstVisibleRow(el);
+      if (position) savePosition(chatId, atBottom.current ? null : position);
+    } else if (bottomAfter.current) {
+      bottomAfter.current = false;
+      atBottom.current = true;
+      setJump(false);
+      setMissed(0);
+      toBottom();
+      savePosition(chatId, null);
+    } else if (!opened.current && thread.ids.length) {
       opened.current = true;
       let restored = false;
       try {
@@ -272,6 +352,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         const anchor = saved && el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(saved.id)}"]`);
         if (saved && anchor) {
           el.scrollTop = topIn(el, anchor) - saved.offset;
+          lastScroll.current = el.scrollTop;
           restored = true;
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
           setJump(!atBottom.current);
@@ -279,41 +360,32 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       } catch { /* нет сохранённого места — открываемся внизу */ }
       if (!restored) toBottom();
       seen.current = new Set(thread.ids.map((id) => thread.byId[id]._key));
-    } else if (firstId !== prevFirst.current && topAnchor.current) {
-      // Дорисовали или убрали сверху (история, сдвиг окна) — верхнее видимое сообщение остаётся на месте.
-      const a = topAnchor.current;
-      const row = el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(a.id)}"]`);
-      if (row) el.scrollTop = topIn(el, row) - a.offset;
-      topAnchor.current = null;
-      // Пришла страница истории — лишнее снизу (за экраном) убираем.
-      if (shownIds.length > MAX + STEP / 2) setWin((w) => ({ start: w.start, end: shownIds[MAX - 1] }));
-    } else if (bottomAfter.current) {
-      bottomAfter.current = false;
-      toBottom();
-    } else if (lastId && lastId !== prevLast.current) {
-      const last = thread.byId[lastId];
+    } else if (lastId && lastId !== prevLast.current && prevLast.current) {
+      const last = recent.byId[lastId];
       const mineNew = last && String(last.authorId) === myId;
-      if (!range.atEnd) {
+      if (!latestEnd || centeredJump.current) {
         // Окно в истории: своё сообщение — переносимся к низу, чужое — только счётчик на кнопке «вниз».
-        if (mineNew) { bottomAfter.current = true; setWin(span(thread.ids, thread.ids.length - WINDOW, thread.ids.length - 1)); }
-        else if (prevLast.current) setMissed((n) => n + 1);
+        if (mineNew) toLatest();
+        else setMissed((n) => n + 1);
       } else if (atBottom.current || mineNew) toBottom();
-      else if (prevLast.current) setMissed((n) => n + 1);
+      else setMissed((n) => n + 1);
     }
-    prevFirst.current = firstId;
     prevLast.current = lastId;
-  }, [firstId, lastId, thread.ids, thread.byId, myId, chatId, toBottom, shownIds, range.atEnd]);
+  }, [lastId, thread, recent, myId, chatId, toBottom, toLatest, placeRow, shownIds, latestEnd]);
 
   // Фото догружаются и меняют высоту — если были внизу, остаёмся внизу.
   useEffect(() => {
     const list = listRef.current;
     if (!list) return undefined;
-    const ro = new ResizeObserver(() => { if (atBottom.current) toBottom(); });
+    const ro = new ResizeObserver(() => {
+      if (centeredJump.current) placeRow(centeredJump.current);
+      else if (atBottom.current) toBottom();
+    });
     // border-box: место под композер — это нижний отступ ленты, его рост
     // тоже должен докручивать ленту вниз.
     ro.observe(list, { box: 'border-box' });
     return () => ro.disconnect();
-  }, [toBottom]);
+  }, [toBottom, placeRow]);
 
   // Клавиатура (и поворот, и панель эмодзи) меняют высоту самого окна ленты, а
   // не её содержимого — наблюдатель выше этого не видит. Лента становилась ниже
@@ -329,14 +401,13 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       const delta = prev - h;
       prev = h;
       if (!delta) return;
-      if (atBottom.current) toBottom();
-      else el.scrollTop += delta;
+      if (centeredJump.current) placeRow(centeredJump.current);
+      else if (atBottom.current) toBottom();
+      else { el.scrollTop += delta; lastScroll.current = el.scrollTop; }
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [toBottom]);
-
-
+  }, [toBottom, placeRow]);
 
   // Уйти «с низа» может только сам человек. Сдвиги прокрутки от догрузки фото,
   // истории и якорения браузера не должны снимать прилипание к последнему
@@ -346,18 +417,23 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
-    const mark = () => { userScrollAt.current = Date.now(); };
+    const mark = () => {
+      userScrollAt.current = Date.now();
+      centeredJump.current = null;
+      jumpController.current?.abort();
+    };
+    const onPointer = (e: PointerEvent) => { if (e.target === el) mark(); };
     const onKey = (e: KeyboardEvent) => {
       if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(e.key)) mark();
     };
     el.addEventListener('wheel', mark, { passive: true });
     el.addEventListener('touchmove', mark, { passive: true });
-    el.addEventListener('pointerdown', mark);
+    el.addEventListener('pointerdown', onPointer);
     el.addEventListener('keydown', onKey);
     return () => {
       el.removeEventListener('wheel', mark);
       el.removeEventListener('touchmove', mark);
-      el.removeEventListener('pointerdown', mark);
+      el.removeEventListener('pointerdown', onPointer);
       el.removeEventListener('keydown', onKey);
     };
   }, []);
@@ -374,6 +450,13 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     if (first) savePosition(chatId, first);
   }, [chatId]);
 
+  useEffect(() => () => {
+    window.clearTimeout(saveTimer.current);
+    window.clearTimeout(scrollingTimer.current);
+    if (flash.current) window.clearTimeout(flash.current.id);
+    jumpController.current?.abort();
+  }, []);
+
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -385,77 +468,85 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(rememberPosition, 150);
     const r = rangeRef.current;
-    const bottom = r.atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    const delta = el.scrollTop - lastScroll.current;
+    lastScroll.current = el.scrollTop;
+    if (Math.abs(delta) < 1 || pendingJump.current || bottomAfter.current || centeredJump.current) return;
+    const bottom = !history && r.atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
     const byUser = Date.now() - userScrollAt.current < 600;
     if (bottom !== atBottom.current && (bottom || byUser)) {
       atBottom.current = bottom;
       setJump(!bottom);
       if (bottom) { setMissed(0); markActiveRead(); }
     }
-    const t = useChatStore.getState().threads[chatId];
-    const loading = Boolean(t?.olderLoading);
-    // У края окна сначала дорисовываем уже загруженное из памяти — мгновенно, без сети; с другого края
-    // столько же убираем. Верхнее видимое сообщение держим на месте (topAnchor).
+    const ids = thread.ids;
+    // У края окна сначала дорисовываем уже загруженное из памяти. Снимок видимой строки делается перед коммитом.
     // Дорисовка — переходом React: рендер режется на куски и не держит прокрутку одной длинной задачей.
-    if (t && el.scrollTop < EDGE && r.a > 0 && !shifting.current) {
+    if (delta < 0 && el.scrollTop < EDGE && r.a > 0 && !shifting.current) {
       shifting.current = true;
       const from = r.a - STEP;
-      startTransition(() => setWin(span(t.ids, from, Math.min(r.b, Math.max(from, 0) + MAX - 1))));
+      startTransition(() => setWin(span(ids, from, Math.min(r.b, Math.max(from, 0) + MAX - 1))));
       return;
     }
-    if (t && !r.atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < EDGE && !shifting.current) {
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < EDGE;
+    if (delta > 0 && !r.atEnd && nearEnd && !shifting.current) {
       shifting.current = true;
       const to = r.b + STEP;
-      startTransition(() => setWin(span(t.ids, Math.max(r.a, to - MAX + 1), to)));
+      startTransition(() => setWin(span(ids, Math.max(r.a, to - MAX + 1), to)));
       return;
     }
-    if ((el.scrollTop < LOAD_OLDER_AT && t?.hasMore && t.phase === 'ready') || loading) {
-      // Пока грузится история, держим актуальным верхнее видимое сообщение.
-      const first = firstVisibleRow(el);
-      if (first) topAnchor.current = first;
-      if (!loading) void loadOlder(chatId);
+    if (delta < 0 && r.a === 0 && el.scrollTop < LOAD_OLDER_AT && thread.hasMore && thread.phase === 'ready') {
+      if (history) void loadHistorySide(chatId, 'before');
+      else void loadOlder(chatId);
     }
-  }, [chatId, rememberPosition]);
+    if (delta > 0 && history?.hasNewer && r.atEnd && nearEnd) void loadHistorySide(chatId, 'after');
+    if (delta > 0 && history && !history.hasNewer && r.atEnd && !history.loading && el.scrollHeight - el.scrollTop - el.clientHeight < 2) toLatest();
+  }, [chatId, rememberPosition, history, thread, toLatest]);
 
-  const jumpTo = useCallback((messageId: string) => {
-    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(messageId)}"]`);
-    if (!el) {
-      // Сообщение загружено, но за окном отрисовки — расширяем окно и прыгаем после кадра.
-      const ids = useChatStore.getState().threads[chatId]?.ids || [];
+  const jumpTo = useCallback((messageId: string, offset?: number, createdAt?: string) => {
+    jumpController.current?.abort();
+    const controller = new AbortController();
+    jumpController.current = controller;
+    centeredJump.current = null;
+    const slow = offset === undefined ? window.setTimeout(() => {
+      if (!controller.signal.aborted) showToast('Ищу сообщение в истории…', 'info');
+    }, 750) : 0;
+    void locateMessage(chatId, messageId, controller.signal, createdAt).then(({ view, ids, page }) => {
+      if (controller.signal.aborted) return;
       const at = ids.indexOf(messageId);
-      if (at >= 0) { pendingJump.current = messageId; setWin(span(ids, at - 30, at + 30)); }
-      return;
-    }
-    // Далеко (элемента не было в окне отрисовки) — мгновенно: плавная прокрутка через тысячи пикселей спорит со сдвигом окна
-    // ленты и подгрузкой и обрывается на полпути. Близко — плавно, как раньше.
-    const scroller = scrollRef.current;
-    const near = scroller ? Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < scroller.clientHeight * 3 : false;
-    const center = (behavior: ScrollBehavior) => el.scrollIntoView({ block: 'center', behavior });
-    center(near ? 'smooth' : 'auto');
-    el.dataset.flash = 'true';
-    window.setTimeout(() => { delete el.dataset.flash; }, 1400);
-    // Пока лента «оседает» (картинки выше достраивают высоту, окно дорисовывается), сообщение уходит из центра:
-    // подправляем, пока человек сам не начал листать.
-    const startedAt = Date.now();
-    for (const delay of [160, 450, 1000]) {
-      window.setTimeout(() => {
-        if (!el.isConnected || userScrollAt.current > startedAt) return;
-        const box = scroller?.getBoundingClientRect();
-        const rect = el.getBoundingClientRect();
-        if (box && Math.abs(rect.top + rect.height / 2 - (box.top + box.height / 2)) > 24) center('auto');
-      }, delay);
-    }
+      if (at < 0) return;
+      pendingJump.current = { id: messageId, offset };
+      bottomAfter.current = false;
+      atBottom.current = false;
+      setHistoryView(view === 'history');
+      setWin(span(ids, at - WINDOW, at + WINDOW));
+      if (page) attachHistory(chatId, ids, page);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted || offset !== undefined) return;
+      const missing = error instanceof HttpError && error.status === 404;
+      showToast(missing ? 'Сообщение не найдено' : 'Не удалось открыть сообщение. Проверьте связь и попробуйте ещё раз.', 'error');
+    }).finally(() => window.clearTimeout(slow));
   }, [chatId]);
 
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || pendingJump.current || shownIds.length <= MAX + STEP) return;
+    const first = firstVisibleRow(el);
+    const at = first ? thread.ids.indexOf(first.id) : -1;
+    if (at < 0) return;
+    const from = Math.max(0, at - Math.floor(MAX / 2));
+    setWin(span(thread.ids, from, from + MAX - 1));
+  }, [shownIds, thread.ids]);
+
+  const attemptedRestore = useRef(false);
   useEffect(() => {
-    const id = pendingJump.current;
-    if (!id || !scrollRef.current?.querySelector(`[data-msg-id="${CSS.escape(id)}"]`)) return;
-    pendingJump.current = null;
-    jumpTo(id);
-  }, [shownIds, jumpTo]);
+    if (attemptedRestore.current || !recent.ids.length) return;
+    attemptedRestore.current = true;
+    const saved = readPosition(chatId);
+    if (!jumpRequest && saved && !recent.ids.includes(saved.id)) jumpTo(saved.id, saved.offset);
+  }, [chatId, jumpRequest, jumpTo, recent.ids]);
 
   // Переход по запросу снаружи: поиск, закреплённое сообщение.
-  useEffect(() => { if (jumpRequest) jumpTo(jumpRequest.id); }, [jumpRequest, jumpTo]);
+  useEffect(() => { if (jumpRequest) jumpTo(jumpRequest.id, undefined, jumpRequest.createdAt); }, [jumpRequest, jumpTo]);
 
   // ── Действия, стабильные для memo строк ─────────────────────────────────
   const ctxRef = useRef<RowCtx | null>(null);
@@ -477,7 +568,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       // Листаем все фото загруженной ленты, начиная с нажатого.
       const t = useChatStore.getState().threads[chatId];
       const items: ViewerItem[] = [];
-      for (const id of t?.ids || []) {
+      for (const id of (historyView ? t?.history?.ids : t?.ids) || []) {
         const m = t!.byId[id];
         for (const a of (m.attachments || []) as { url?: string; type?: string; name?: string; mimeType?: string }[]) {
           const u = attachmentUrl(a?.url);
@@ -498,7 +589,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     onJump: jumpTo,
     onAvatar,
     selected: selectedSet,
-  }), [chatId, myId, users, usersMap, isGroup, notificationsChat, mobile, width, query, jumpTo, onAvatar, selectedSet]);
+  }), [chatId, myId, users, usersMap, isGroup, notificationsChat, mobile, width, query, jumpTo, onAvatar, selectedSet, historyView]);
   ctxRef.current = ctx;
 
   // ── Жесты (делегирование на контейнер) ──────────────────────────────────
@@ -661,14 +752,15 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     const isOwn = (m: Msg) => String(m.authorId) === myId && !notificationsChat && !m.isSystemMessage && !m.isDeleted;
     let lastOwn: Msg | undefined;
     let lastReadOwn: Msg | undefined;
+    const readUntil = Math.max(-Infinity, ...Object.values(reads).map((read) => read.ts));
     // Отметки «доставлено / прочитано» — по всей загруженной ленте, а рисуются, только если попали в окно.
     for (let i = thread.ids.length - 1; i >= 0; i--) {
       const m = thread.byId[thread.ids[i]];
       if (!m) continue;
       if (!isOwn(m)) continue;
       if (!lastOwn) lastOwn = m;
-      const t = new Date(m.createdAt).getTime();
-      if (!m._status && Object.values(reads).some((r) => r.ts >= t)) { lastReadOwn = m; break; }
+      if (readUntil === -Infinity) break;
+      if (!m._status && readUntil >= new Date(m.createdAt).getTime()) { lastReadOwn = m; break; }
     }
     // Сообщения одного дня — в своей группе: плашка даты прилипает к верху
     // только в пределах своего дня и вытесняется следующей, а не ложится
@@ -686,7 +778,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     msgs.forEach((m, i) => {
       const prev = i ? msgs[i - 1] : before;
       const next = i < msgs.length - 1 ? msgs[i + 1] : after;
-      if (!prev || dayKey(prev.createdAt) !== dayKey(m.createdAt)) {
+      if (i === 0 || !prev || dayKey(prev.createdAt) !== dayKey(m.createdAt)) {
         closeDay();
         dayStart = String(dayKey(m.createdAt));
         out.push(<div key={`d${dayKey(m.createdAt)}`} className="cxm-day"><span>{formatDay(m.createdAt)}</span></div>);
@@ -698,7 +790,9 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       // и держится, пока не доиграет, даже если лента перерисуется раньше.
       if (seenKeys && !seenKeys.has(m._key)) {
         seenKeys.add(m._key);
-        if (!(m._status && String(m.authorId) === myId)) freshUntil.current.set(m._key, Date.now() + 400);
+        if (!history && range.atEnd && prevLast.current === prev?.id && !(m._status && String(m.authorId) === myId)) {
+          freshUntil.current.set(m._key, Date.now() + 400);
+        }
       }
       const fresh = (freshUntil.current.get(m._key) || 0) > Date.now();
       out.push(
@@ -721,7 +815,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     });
     closeDay();
     return days;
-  }, [thread, shownIds, range, myId, notificationsChat, reads, users, ctx]);
+  }, [thread, shownIds, range, history, myId, notificationsChat, reads, users, ctx]);
 
   let content: ReactNode;
   if (!thread.ids.length && (thread.phase === 'loading' || thread.phase === 'idle')) {
@@ -740,9 +834,14 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   } else {
     content = (
       <>
-        {thread.olderLoading && <div className="cxm-older" aria-busy="true"><Spinner size={16} label="Загружаю историю" /></div>}
         {!thread.hasMore && range.a === 0 && thread.phase === 'ready' && <div className="cxm-start">Начало переписки</div>}
         {rows}
+        {history?.hasNewer && range.atEnd && (
+          <div className="cxm-older"><button type="button" className="nx-ghost" disabled={Boolean(history.loading)}
+            onClick={() => void loadHistorySide(chatId, 'after')}>
+            {history.loading?.direction === 'after' ? 'Загружаю сообщения…' : 'Загрузить следующие сообщения'}
+          </button></div>
+        )}
       </>
     );
   }
@@ -856,20 +955,18 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         aria-label="Сообщения"
       >
         <div ref={listRef} className="cxn-timeline cxm-list" data-group={isGroup ? 'true' : undefined} data-selecting={selection ? 'true' : undefined}>
-          {content}
+          <StableRows first={shownIds[0]} last={shownIds.at(-1)} start={!thread.hasMore && range.a === 0}
+            scroller={() => scrollRef.current} capture={() => opened.current && !atBottom.current && !pendingJump.current && !bottomAfter.current}
+            restore={placeRow}>{content}</StableRows>
         </div>
       </div>
+      {thread.olderLoading && <div className="cxm-history-loading" aria-busy="true"><Spinner size={16} label="Загружаю историю" /></div>}
       {jump && (
         <button
           type="button"
           className="nx-icon-btn cxn-jump"
           onClick={() => {
-            setMissed(0);
-            if (rangeRef.current.atEnd) { toBottom(true); return; }
-            // Окно в истории — рисуем последние сообщения и встаём вниз без долгой анимации через всю ленту.
-            bottomAfter.current = true;
-            const ids = useChatStore.getState().threads[chatId]?.ids || [];
-            setWin(span(ids, ids.length - WINDOW, ids.length - 1));
+            toLatest();
           }}
           aria-label={missed ? `К новым сообщениям: ${missed}` : 'К последним сообщениям'}
         >

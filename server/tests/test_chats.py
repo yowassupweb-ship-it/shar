@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+
 import pytest
 
 
@@ -61,6 +63,56 @@ def test_message_must_belong_to_chat(users, anna, boris, clara, private_chat):
     other = clara.post("/api/chats", json={"participantIds": [users.ids["boris"]], "isGroup": False}).json()["id"]
     mid = send(anna, private_chat, "моё").json()["id"]
     assert clara.patch(f"/api/chats/{other}/messages/{mid}", json={"content": "x"}).status_code == 404
+
+
+def test_message_window_and_pagination_at_equal_timestamps(users, anna, boris, clara):
+    from app.core.db import db
+
+    chat_id = anna.post("/api/chats", json={
+        "participantIds": [users.ids["boris"]], "title": "История", "isGroup": True,
+    }).json()["id"]
+    ids = sorted(send(anna, chat_id, str(i)).json()["id"] for i in range(7))
+    db.conn.execute_query("UPDATE messages SET created_at = %s WHERE id = ANY(%s)", ("2100-01-01T10:00:00+00:00", ids))
+    path = f"/api/chats/{chat_id}/message-window"
+    assert clara.get(path, params={"messageId": ids[3]}).status_code == 403
+    found = boris.get(path, params={"messageId": ids[3], "limit": 2}).json()
+    assert [m["id"] for m in found["messages"]] == ids[1:6]
+    assert found["hasOlder"] and found["hasNewer"]
+    after = boris.get(path, params={"messageId": ids[5], "direction": "after"}).json()
+    assert [m["id"] for m in after["messages"]] == ids[6:]
+    assert after["hasNewer"] is False
+    before = boris.get(f"/api/chats/{chat_id}/messages", params={"beforeId": ids[3], "limit": 2}).json()
+    assert [m["id"] for m in before["messages"]] == ids[1:3]
+    assert before["hasMore"] is True
+    assert anna.delete(f"/api/chats/{chat_id}/messages/{ids[3]}").status_code == 200
+    assert boris.get(path, params={"messageId": ids[3]}).status_code == 404
+    assert boris.get(path, params={"messageId": ids[3], "direction": "before"}).status_code == 200
+
+
+def test_jump_from_attachment_list_and_photo_previews(anna, boris, private_chat, monkeypatch, tmp_path):
+    from PIL import Image
+    from app.modules.files import uploads
+
+    monkeypatch.setattr(uploads.s3_storage, "enabled", False)
+    monkeypatch.setattr(uploads, "UPLOAD_DIR", tmp_path)
+    image = BytesIO()
+    Image.new("RGB", (1400, 1000), color="#e85230").save(image, format="JPEG")
+    uploaded = anna.post("/api/upload", files={"file": ("travel.jpg", image.getvalue(), "image/jpeg")})
+    assert uploaded.status_code == 200
+    url = uploaded.json()["url"]
+    msg = send(anna, private_chat, "", attachments=[{"url": url, "type": "image", "name": "travel.jpg"}]).json()
+    rows = boris.get("/api/cloud/attachments", params={"chatId": private_chat}).json()
+    attachment = next(row for row in rows if row["url"] == url)
+    assert attachment["messageId"] == msg["id"]
+    found = boris.get(f"/api/chats/{private_chat}/message-window", params={"messageId": attachment["messageId"]})
+    assert found.status_code == 200
+    assert any(row["id"] == msg["id"] for row in found.json()["messages"])
+    name = url.rsplit('/', 1)[-1]
+    for width in (320, 640):
+        assert (tmp_path / "thumbs" / str(width) / f"{name}.webp").is_file()
+        thumb = boris.get(f"/api/thumbs/{width}/{name}")
+        assert thumb.headers["content-type"] == "image/webp"
+        assert Image.open(BytesIO(thumb.content)).width == width
 
 
 def test_reaction_is_only_mine(users, anna, boris, private_chat):

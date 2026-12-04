@@ -33,6 +33,15 @@ export interface Thread {
   hasMore: boolean;
   phase: Phase;
   olderLoading: boolean;
+  history?: HistoryWindow;
+}
+
+interface HistoryWindow {
+  timestampOnly?: boolean;
+  ids: string[];
+  hasOlder: boolean;
+  hasNewer: boolean;
+  loading?: { direction: 'before' | 'after' };
 }
 
 export type ChatRow = Chat & {
@@ -151,9 +160,12 @@ const ts = (iso?: string) => {
   return new Date(NAIVE_ISO.test(s) ? `${s.replace(' ', 'T')}+03:00` : s).getTime() || 0;
 };
 
-function cmp(a: Msg, b: Msg): number {
+function cmp(a: Pick<Message, 'id' | 'createdAt'>, b: Pick<Message, 'id' | 'createdAt'>): number {
   const d = ts(a.createdAt) - ts(b.createdAt);
   if (d !== 0) return d;
+  const micros = (date: string) => Number((/\.\d{3}(\d+)/.exec(date)?.[1] || '').padEnd(3, '0'));
+  const subMs = micros(a.createdAt) - micros(b.createdAt);
+  if (subMs) return subMs;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
@@ -165,7 +177,7 @@ const nonceOf = (m: Message): string | undefined => {
 };
 
 /** Вливает сообщения в ленту. Черновик с тем же нонсом заменяется настоящим. */
-function upsert(thread: Thread, incoming: Message[]): Thread {
+function upsert(thread: Thread, incoming: Message[], into: 'known' | 'latest' | 'history' = 'known'): Thread {
   if (incoming.length === 0) return thread;
   const byId = { ...thread.byId };
   let ids = thread.ids;
@@ -199,15 +211,20 @@ function upsert(thread: Thread, incoming: Message[]): Thread {
       _status: undefined,
     };
     byId[id] = next;
-    if (!prev) {
+    const addToLatest = !prev ? into !== 'history' || Boolean(draft) : (into === 'latest' || Boolean(draft)) && !ids.includes(id);
+    if (addToLatest) {
       const lastId = ids[ids.length - 1];
-      if (!reorder && (!lastId || cmp(byId[lastId], next) <= 0)) ids = [...ids, id];
-      else { ids = [...ids, id]; reorder = true; }
-    } else if (prev.createdAt !== next.createdAt) {
+      if (lastId && cmp(byId[lastId], next) > 0) reorder = true;
+      if (ids === thread.ids) ids = [...ids];
+      ids.push(id);
+    } else if (prev && prev.createdAt !== next.createdAt) {
       reorder = true;
     }
   }
-  if (reorder) ids = [...ids].sort((a, b) => cmp(byId[a], byId[b]));
+  if (reorder) {
+    if (ids === thread.ids) ids = [...ids];
+    ids.sort((a, b) => cmp(byId[a], byId[b]));
+  }
   return { ...thread, ids, byId };
 }
 
@@ -218,11 +235,13 @@ function insertDraft(thread: Thread, draft: Msg): Thread {
   return { ...thread, ids, byId };
 }
 
-function removeMsg(thread: Thread, id: string): Thread {
+export function removeMsg(thread: Thread, id: string): Thread {
   if (!thread.byId[id]) return thread;
   const byId = { ...thread.byId };
   delete byId[id];
-  return { ...thread, byId, ids: thread.ids.filter((x) => x !== id) };
+  const history = thread.history;
+  return { ...thread, byId, ids: thread.ids.filter((x) => x !== id),
+    ...(history?.ids.includes(id) ? { history: { ...history, ids: history.ids.filter((x) => x !== id) } } : {}) };
 }
 
 function patchThread(chatId: string, fn: (t: Thread) => Thread) {
@@ -770,12 +789,7 @@ function schedulePrefetch() {
     const worker = async () => {
       for (let id = queue.shift(); id; id = queue.shift()) {
         if (get().threads[id]) continue;
-        try {
-          const { messages, hasMore } = await api.messages(id, { limit: 50 });
-          if (get().threads[id]) continue; // пока ждали, чат открыли — там своя загрузка
-          set((st) => ({ threads: { ...st.threads, [id]: { ...upsert(emptyThread(), messages), hasMore, phase: 'ready' } } }));
-          schedulePersistThread(id);
-        } catch { /* не страшно: откроют — загрузится обычным путём */ }
+        await loadLatest(id);
       }
     };
     void Promise.all([worker(), worker()]);
@@ -794,13 +808,13 @@ export function loadLatest(chatId: string): Promise<void> {
     .then(({ messages, hasMore }) => {
       patchThread(chatId, (t) => {
         const fresh = new Set(messages.map((m) => String(m.id)));
-        const floor = messages.length ? ts(messages[0].createdAt) : Infinity;
+        const floor = messages[0];
         let next = t;
         for (const id of t.ids) {
           const m = t.byId[id];
-          if (!m._status && !fresh.has(id) && ts(m.createdAt) >= floor) next = removeMsg(next, id);
+          if (!m._status && !fresh.has(id) && floor && cmp(m, floor) >= 0) next = removeMsg(next, id);
         }
-        next = upsert(next, messages);
+        next = upsert(next, messages, 'latest');
         return { ...next, phase: 'ready', hasMore: next.ids.length > messages.length ? t.hasMore : hasMore };
       });
       if (get().activeChatId === chatId) markActiveRead();
@@ -814,54 +828,88 @@ export function loadLatest(chatId: string): Promise<void> {
 export async function loadOlder(chatId: string) {
   const t = get().threads[chatId];
   if (!t || t.olderLoading || !t.hasMore) return;
-  const first = t.ids.map((id) => t.byId[id]).find((m) => !m._status);
+  const first = t.ids.find((id) => !t.byId[id]._status);
   if (!first) return;
   patchThread(chatId, (x) => ({ ...x, olderLoading: true }));
   try {
-    const { messages, hasMore } = await api.messages(chatId, { limit: 50, before: first.createdAt });
-    patchThread(chatId, (x) => ({ ...upsert(x, messages), hasMore, olderLoading: false }));
+    const { messages, hasMore } = await api.messages(chatId, { limit: 50, beforeId: first, before: t.byId[first].createdAt });
+    patchThread(chatId, (x) => ({ ...upsert(x, messages, 'latest'), hasMore, olderLoading: false }));
   } catch {
     patchThread(chatId, (x) => ({ ...x, olderLoading: false }));
   }
 }
 
-/**
- * Догружает историю, пока в ленте не появится нужное сообщение (переход из профиля или поиска к давнему сообщению).
- * Раньше: по 50 сообщений за запрос, не больше 20 запросов, и если в этот момент уже шла подгрузка от прокрутки
- * (loadOlder молча выходит), переход «проваливался» без единого признака. Теперь: страницы по 100, подгрузку прокрутки
- * дожидаемся, а не бросаем; предел — время (25 с) и 200 страниц, а не «тысяча сообщений». false — сообщения в истории нет.
- */
-export async function ensureLoaded(chatId: string, messageId: string): Promise<boolean> {
-  const deadline = Date.now() + 25_000;
-  for (let page = 0; page < 200 && Date.now() < deadline;) {
-    const t = get().threads[chatId];
-    if (t?.byId[messageId]) return true;
-    if (!t) return false;
-    if (t.olderLoading) { await new Promise((r) => setTimeout(r, 50)); continue; }
-    if (!t.hasMore) return false;
-    const first = t.ids.map((id) => t.byId[id]).find((m) => !m._status);
-    if (!first) return false;
-    page += 1;
-    patchThread(chatId, (x) => ({ ...x, olderLoading: true }));
-    try {
-      const { messages, hasMore } = await api.messages(chatId, { limit: 100, before: first.createdAt });
-      patchThread(chatId, (x) => ({ ...upsert(x, messages), hasMore, olderLoading: false }));
-      if (!messages.length) return Boolean(get().threads[chatId]?.byId[messageId]);
-    } catch {
-      patchThread(chatId, (x) => ({ ...x, olderLoading: false }));
-      return Boolean(get().threads[chatId]?.byId[messageId]);
-    }
+/** История вокруг цели — отдельный непрерывный участок. Между ним и хвостом может быть разрыв. */
+type HistoryPage = Awaited<ReturnType<typeof api.messageWindow>> & { timestampOnly?: boolean };
+export async function locateMessage(chatId: string, messageId: string, signal: AbortSignal, createdAt?: string) {
+  const thread = get().threads[chatId];
+  if (thread?.ids.includes(messageId)) return { view: 'latest' as const, ids: thread.ids };
+  if (thread?.history?.ids.includes(messageId)) return { view: 'history' as const, ids: thread.history.ids };
+  let page: HistoryPage;
+  try {
+    page = await api.messageWindow(chatId, messageId, 'around', signal);
+  } catch (error) {
+    // В dev клиент может быть новее сервера. Для вложения уже есть дата, по ней
+    // можно взять нужную страницу и проверить точный id без перебора истории.
+    const timestamp = createdAt ? Date.parse(createdAt) : NaN;
+    if (!(error instanceof HttpError) || error.status !== 404 || error.message === 'Message not found') throw error;
+    if (!Number.isFinite(timestamp)) throw new HttpError(503, 'History endpoint unavailable');
+    const { messages, hasMore } = await api.messages(chatId, {
+      before: new Date(timestamp + 1).toISOString(), limit: 50, signal,
+    });
+    page = { messages, hasOlder: hasMore, hasNewer: false, timestampOnly: true };
   }
-  return Boolean(get().threads[chatId]?.byId[messageId]);
+  signal.throwIfAborted();
+  const ids = page.messages.map((message) => String(message.id));
+  if (!ids.includes(messageId)) throw new HttpError(404, 'Message not found');
+  return { view: 'history' as const, ids, page };
+}
+
+export function attachHistory(chatId: string, ids: string[], page: HistoryPage) {
+  patchThread(chatId, (t) => ({ ...upsert(t, page.messages, 'history'),
+    history: { ids, hasOlder: page.hasOlder, hasNewer: page.hasNewer, timestampOnly: page.timestampOnly } }));
+}
+
+export async function loadHistorySide(chatId: string, direction: 'before' | 'after') {
+  const history = get().threads[chatId]?.history;
+  if (!history || history.loading || !(direction === 'before' ? history.hasOlder : history.hasNewer)) return;
+  const anchor = direction === 'before' ? history.ids[0] : history.ids.at(-1);
+  if (!anchor) return;
+  const loading = { direction };
+  const pending = { ...history, loading };
+  patchThread(chatId, (t) => ({ ...t, history: pending }));
+  try {
+    const cursor = get().threads[chatId]?.byId[anchor];
+    let page: HistoryPage;
+    if (history.timestampOnly && cursor) {
+      const { messages, hasMore } = await api.messages(chatId, { before: cursor.createdAt, limit: 50 });
+      page = { messages, hasOlder: hasMore, hasNewer: false };
+    } else {
+      page = await api.messageWindow(chatId, anchor, direction);
+    }
+    patchThread(chatId, (t) => {
+      const current = t.history;
+      if (current?.loading !== loading) return t;
+      const ids = page.messages.map((m) => String(m.id));
+      return { ...upsert(t, page.messages, 'history'), history: {
+        timestampOnly: current.timestampOnly,
+        ids: [...new Set(direction === 'before' ? [...ids, ...current.ids] : [...current.ids, ...ids])],
+        hasOlder: direction === 'before' ? page.hasOlder : current.hasOlder,
+        hasNewer: direction === 'after' ? page.hasNewer : current.hasNewer,
+      } };
+    });
+  } catch {
+    patchThread(chatId, (t) => t.history?.loading === loading ? { ...t, history: { ...t.history, loading: undefined } } : t);
+  }
 }
 
 export function openChat(chatId: string | null) {
-  set({ activeChatId: chatId, personId: null });
+  const cached = chatId && !get().threads[chatId] ? hydrateThread(chatId) : null;
+  set((s) => ({
+    activeChatId: chatId, personId: null,
+    threads: chatId && cached ? { ...s.threads, [chatId]: cached } : s.threads,
+  }));
   if (!chatId) return;
-  if (!get().threads[chatId]) {
-    const cached = hydrateThread(chatId);
-    if (cached) set((s) => ({ threads: { ...s.threads, [chatId]: cached } }));
-  }
   void loadLatest(chatId);
   markActiveRead();
 }

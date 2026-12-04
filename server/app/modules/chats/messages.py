@@ -4,7 +4,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/api/chats/{chat_id}/messages")
-def get_chat_messages(chat_id: str, limit: int = 50, before: Optional[str] = None, me: Identity = Depends(current_identity)):
+def get_chat_messages(chat_id: str, limit: int = 50, before: Optional[str] = None, beforeId: Optional[str] = None, me: Identity = Depends(current_identity)):
     """Получить сообщения чата с поддержкой пагинации.
 
     limit — сколько сообщений вернуть (max 100).
@@ -48,12 +48,23 @@ def get_chat_messages(chat_id: str, limit: int = 50, before: Optional[str] = Non
     """
     require_member(chat_id, me)
     page_size = min(max(limit, 1), 100)
-    chat_messages = db.get_messages(chat_id, limit=page_size, before_timestamp=before or None)
-    has_more = len(chat_messages) == page_size
+    chat_messages = db.get_messages(chat_id, limit=page_size + 1, before_timestamp=before or None, before_id=beforeId)
+    has_more = len(chat_messages) > page_size
     return {
-        "messages": [_externalize_message(snake_to_camel(msg)) for msg in chat_messages],
+        "messages": [_externalize_message(snake_to_camel(msg)) for msg in chat_messages[-page_size:]],
         "hasMore": has_more,
     }
+
+
+@router.get("/api/chats/{chat_id}/message-window")
+def get_message_window(chat_id: str, messageId: str, direction: Literal['around', 'before', 'after'] = 'around',
+                       limit: int = 40, me: Identity = Depends(current_identity)):
+    require_member(chat_id, me)
+    window = db.get_message_window(chat_id, messageId, min(max(limit, 1), 50), direction)
+    if window is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    messages, older, newer = window
+    return {"messages": [_externalize_message(snake_to_camel(msg)) for msg in messages], "hasOlder": older, "hasNewer": newer}
 
 
 @router.post("/api/chats/{chat_id}/messages")

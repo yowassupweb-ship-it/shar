@@ -10,20 +10,23 @@ class MessagesRepo:
     """Запросы области «messages». Требует self.conn (PostgresConnection)."""
 
     # ==================== MESSAGES ====================
-    def get_messages(self, chat_id: str, limit: int = 50, before_timestamp: str = None) -> List[Dict[str, Any]]:
+    def get_messages(self, chat_id: str, limit: int = 50, before_timestamp: str = None, before_id: str = None) -> List[Dict[str, Any]]:
         """Get the latest messages from chat, ordered oldest-first.
 
         If before_timestamp is given, returns messages older than that timestamp (for pagination).
         """
+        if before_id:
+            window = self.get_message_window(chat_id, before_id, limit, 'before')
+            return window[0] if window else []
         if before_timestamp:
             query = """
                 SELECT * FROM (
                     SELECT * FROM messages
                     WHERE chat_id = %s AND is_deleted = false AND created_at < %s::timestamptz
-                    ORDER BY created_at DESC
+                    ORDER BY created_at DESC, id DESC
                     LIMIT %s
                 ) sub
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, id ASC
             """
             return self.conn.fetch_all(query, (chat_id, before_timestamp, limit))
         else:
@@ -31,12 +34,36 @@ class MessagesRepo:
                 SELECT * FROM (
                     SELECT * FROM messages
                     WHERE chat_id = %s AND is_deleted = false
-                    ORDER BY created_at DESC
+                    ORDER BY created_at DESC, id DESC
                     LIMIT %s
                 ) sub
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, id ASC
             """
             return self.conn.fetch_all(query, (chat_id, limit))
+
+    def get_message_window(self, chat_id: str, message_id: str, limit: int, direction: str):
+        """Страница вокруг сообщения или строго по одну сторону. id развязывает одинаковое время."""
+        anchor = self.conn.fetch_one("SELECT * FROM messages WHERE chat_id = %s AND id = %s", (chat_id, message_id))
+        if not anchor or (anchor.get('is_deleted') and direction == 'around'):
+            return None
+
+        def side(older: bool, size: int):
+            compare, order = ('<', 'DESC') if older else ('>', 'ASC')
+            return self.conn.fetch_all(f"""
+                SELECT * FROM messages
+                WHERE chat_id = %s AND is_deleted = false AND (created_at, id) {compare} (%s, %s)
+                ORDER BY created_at {order}, id {order} LIMIT %s
+            """, (chat_id, anchor['created_at'], anchor['id'], size + 1)) or []
+
+        if direction == 'before':
+            rows = side(True, limit)
+            return list(reversed(rows[:limit])), len(rows) > limit, True
+        if direction == 'after':
+            rows = side(False, limit)
+            return rows[:limit], True, len(rows) > limit
+        older = side(True, limit)
+        newer = side(False, limit)
+        return [*reversed(older[:limit]), anchor, *newer[:limit]], len(older) > limit, len(newer) > limit
 
     def get_chat_messages(self, chat_id: str) -> List[Dict[str, Any]]:
         """Get messages from chat (alias for get_messages)"""
