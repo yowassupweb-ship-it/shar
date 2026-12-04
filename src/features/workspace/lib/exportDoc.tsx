@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import remarkUnderline from './remarkUnderline';
 import remarkBreaks from 'remark-breaks';
 import { base64ToBytes, bookFromBase64, cellText } from './workbook';
+import type { DocSnapshot } from './docSnapshot';
+import { univerToHtml } from './univerHtml';
 
 // Бумага для печати: белый лист и тёмный текст независимо от темы интерфейса. Значения — цвета бумаги, не интерфейса.
 const PAPER_CSS = `
@@ -24,6 +26,44 @@ const escape = (text: string) => text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '
 export function markdownHtml(title: string, markdown: string): string {
   const body = renderToStaticMarkup(<article><Markdown remarkPlugins={[remarkGfm, remarkBreaks, remarkUnderline]}>{markdown}</Markdown></article>);
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escape(title)}</title><style>${PAPER_CSS}</style></head><body><h1>${escape(title)}</h1>${body}</body></html>`;
+}
+
+/** Печать и HTML используют текст, таблицы и рисунки того же снимка, что Word и оба редактора. */
+export function documentHtml(title: string, snapshot: DocSnapshot): string {
+  const layout = snapshot.documentStyle || {};
+  const size = layout.pageSize as { width?: number; height?: number } | undefined;
+  const dimension = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const page = [layout.marginTop, layout.marginRight, layout.marginBottom, layout.marginLeft].map((value) => `${dimension(value, 72)}px`).join(' ');
+  const content = univerToHtml(snapshot as Parameters<typeof univerToHtml>[0], {
+    editor: true,
+    image: (source) => {
+      try {
+        const url = new URL(source, location.href);
+        return ['http:', 'https:'].includes(url.protocol) || /^data:image\//i.test(source) ? url.href : null;
+      } catch { return null; }
+    },
+  });
+  const dom = new DOMParser().parseFromString(content, 'text/html');
+  for (const paragraph of dom.querySelectorAll<HTMLElement>('[data-ps]')) {
+    const ps = JSON.parse(paragraph.dataset.ps || '{}') as Record<string, unknown>;
+    const read = (key: string) => (ps[key] as { v?: number } | undefined)?.v;
+    if (Number.isFinite(ps.lineSpacing)) paragraph.style.lineHeight = `${ps.lineSpacing}${ps.spacingRule === 1 || ps.spacingRule === 2 ? 'pt' : ''}`;
+    for (const [field, css] of [['spaceAbove', 'margin-top'], ['spaceBelow', 'margin-bottom'], ['indentStart', 'padding-left'], ['indentEnd', 'padding-right'], ['indentFirstLine', 'text-indent']]) {
+      const value = read(field);
+      if (Number.isFinite(value)) paragraph.style.setProperty(css, `${value}pt`);
+    }
+    if (ps.pageBreakBefore) paragraph.style.breakBefore = 'page';
+    if (ps.keepNext) paragraph.style.breakAfter = 'avoid';
+    if (ps.namedStyleType) paragraph.dataset.named = String(ps.namedStyleType);
+    paragraph.removeAttribute('data-ps');
+  }
+  const font = (layout.textStyle as { ff?: string; fs?: number } | undefined);
+  const css = `@page{size:${dimension(size?.width, 794)}px ${dimension(size?.height, 1124)}px;margin:${page}}
+body{font-family:${JSON.stringify((font?.ff || 'Inter').replace(/[<>{};"\\]/g, ''))},sans-serif;font-size:${dimension(font?.fs, 11)}pt;line-height:1.15}
+p,h1,h2,h3,h4,h5,h6{white-space:pre-wrap;margin:0}table{width:auto}hr[data-page-break]{break-after:page;visibility:hidden}
+[data-named="2"]{font-size:26pt;font-weight:400}[data-named="3"]{font-size:15pt;font-weight:400}
+img{height:auto} [data-word-field]{white-space:nowrap}`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escape(title)}</title><style>${PAPER_CSS}${css}</style></head><body>${dom.body.innerHTML}</body></html>`;
 }
 
 /** Таблица на бумаге: все листы подряд, у каждого — заголовок с именем (если листов несколько). Широкая — альбомом. */

@@ -69,7 +69,7 @@ export function computePages(view: EditorView, g: PageGeometry): PagesState {
     let bottom = top + height;
     let page = Math.floor(top / stride);
     // После разрыва страницы (hr) — следующий блок с нового листа.
-    if (breakAfter) {
+    if (breakAfter || el.hasAttribute('data-break-before') || el.matches('li:has(> [data-break-before])')) {
       breakAfter = false;
       if (top - page * stride > 1) {
         const push = (page + 1) * stride - top;

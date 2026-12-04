@@ -404,9 +404,15 @@ export function useItemSession(source: Source, options: SessionOptions = {}) {
     if (typeof fresh === 'string') liveContent.current = fresh;
   }, []);
 
+  const saveBeforeEditorChange = useCallback(async () => {
+    if (liveRef.current) return liveRef.current.saveBeforeSwitch();
+    await save();
+    return pendingContent.current === null && pendingTitle.current === null;
+  }, [save]);
+
   return {
     item, status, error, state, conflict, loadKey, getContent, refreshContent, live,
-    setContent, replaceContent, setTitle, save, resolveConflict, patchFields,
+    setContent, replaceContent, setTitle, save, saveBeforeEditorChange, resolveConflict, patchFields,
     reload: () => load(true),
   };
 }

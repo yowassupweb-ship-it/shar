@@ -16,8 +16,8 @@ import { workspaceApi } from './api';
 import { KINDS } from './kinds';
 import { NoteEditor } from './editors/NoteEditor';
 import type { CommentsBridge, EditorProps } from './editors/types';
-import { downloadBase64, downloadBlob, downloadText, markdownHtml, printHtml, safeFileName, workbookHtml, XLSX_MIME } from './lib/exportDoc';
-import { markdownToSnapshot, parseSnapshot, snapshotToMarkdown } from './lib/docSnapshot';
+import { documentHtml, downloadBase64, downloadBlob, downloadText, markdownHtml, printHtml, safeFileName, workbookHtml, XLSX_MIME } from './lib/exportDoc';
+import { appendSnapshot, markdownToSnapshot, parseSnapshot, snapshotToMarkdown } from './lib/docSnapshot';
 import { tabsAsSections } from './lib/noteTabs';
 import { IMPORT_RULES, importFile } from './lib/importFile';
 import { canSticky, forgetSticky, openSticky, stickyLabel } from './lib/sticky';
@@ -102,6 +102,18 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
 }) {
   const [fastDocs, setFastDocs] = useFastDocs();
   const session = useItemSession(source, { pmDocs: fastDocs });
+  const switchingEditor = useRef(false);
+  async function switchEditor() {
+    if (switchingEditor.current) return;
+    switchingEditor.current = true;
+    try {
+      if (!await session.saveBeforeEditorChange()) {
+        showToast('Не удалось сохранить правки. Дождитесь сохранения и переключите редактор ещё раз.', 'error');
+        return;
+      }
+      setFastDocs(!fastDocs);
+    } finally { switchingEditor.current = false; }
+  }
   const { item, status, state, error, conflict, loadKey } = session;
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [downloadMenu, setDownloadMenu] = useState<MenuAnchor | null>(null);
@@ -266,6 +278,10 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
 
   /** Печать (и «Сохранить как PDF» в окне печати): документ и заметка — с картинками, таблица — все листы. */
   const canPrint = item.kind === 'document' || item.kind === 'note' || item.kind === 'table';
+  const printableHtml = (title: string) => {
+    const snapshot = item.kind === 'document' ? parseSnapshot(session.getContent()) : null;
+    return snapshot ? documentHtml(title, snapshot) : markdownHtml(title, markdown(true));
+  };
   async function print() {
     const title = item!.title || info.untitled;
     await session.refreshContent();
@@ -273,15 +289,23 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
       try { printHtml(await workbookHtml(title, session.getContent())); } catch { showToast('Не удалось подготовить таблицу к печати', 'error'); }
       return;
     }
-    printHtml(markdownHtml(title, markdown(true)));
+    printHtml(printableHtml(title));
   }
   printRef.current = canPrint ? () => void print() : null;
 
   async function downloadDocx() {
     try {
       await session.refreshContent();
-      const { markdownToDocx } = await import('./lib/exportDocx');
-      downloadBlob(`${name}.docx`, await markdownToDocx(item!.title || info.untitled, markdown()));
+      const title = item!.title || info.untitled;
+      if (item!.kind === 'document') {
+        const snapshot = parseSnapshot(session.getContent());
+        if (!snapshot) throw new Error('В документе нет снимка');
+        const { snapshotToDocx } = await import('./lib/exportSnapshotDocx');
+        downloadBlob(`${name}.docx`, await snapshotToDocx(title, snapshot));
+      } else {
+        const { markdownToDocx } = await import('./lib/exportDocx');
+        downloadBlob(`${name}.docx`, await markdownToDocx(title, markdown()));
+      }
     } catch { showToast('Не удалось собрать файл Word', 'error'); }
   }
 
@@ -325,14 +349,16 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
       const imported = await importFile(file, undefined, item.kind);
       await session.refreshContent();
       // У заметки — исходная строка: markdown() превращает её вкладки в разделы, а дописать нужно в последнюю вкладку.
-      const current = item.kind === 'table' || item.kind === 'note' ? session.getContent() : markdown();
-      const empty = item.kind !== 'table' && !current.trim();
+      const current = session.getContent();
+      const currentDoc = item.kind === 'document' ? parseSnapshot(current) : null;
+      const empty = item.kind === 'document' ? !currentDoc || /^\s*$/.test(currentDoc.body.dataStream) : item.kind === 'note' && !current.trim();
       if (importMode.current === 'append' && item.kind !== 'table' && !empty) {
-        const added = item.kind === 'note' ? imported.content : snapshotToMarkdown(parseSnapshot(imported.content) ?? { } as never);
-        const joined = `${current.trimEnd()}
-
-${added}`;
-        session.replaceContent(item.kind === 'note' ? joined : JSON.stringify(markdownToSnapshot(item.title || '', joined)));
+        if (item.kind === 'note') session.replaceContent(`${current.trimEnd()}\n\n${imported.content}`);
+        else {
+          const added = parseSnapshot(imported.content);
+          if (!currentDoc || !added) throw new Error('Не удалось объединить документы');
+          session.replaceContent(JSON.stringify(appendSnapshot(currentDoc, added)));
+        }
       } else {
         if (!empty && !(await askConfirm({ title: 'Заменить содержимое?', text: `Текущее содержимое будет заменено файлом «${file.name}».`, confirm: 'Заменить', tone: 'danger' }))) return;
         session.replaceContent(imported.content, item.title.trim() ? undefined : imported.title);
@@ -553,7 +579,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
       // Свои редакторы документов и таблиц (бета) — галочкой: включены — материалы открываются в них, выключены — в Univer.
       ...(fastDocs ? [] : ['sep' as const]),
       {
-        label: 'Beta-редактор', onSelect: () => setFastDocs(!fastDocs),
+        label: 'Beta-редактор', onSelect: () => void switchEditor(),
         icon: fastDocs ? <span className="nws-check" data-on="" aria-hidden="true"><Check size={12} /></span> : <span className="nws-check" aria-hidden="true" />,
       },
     ] });
@@ -695,7 +721,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
               <MenuItem icon={<Printer size={15} />} onSelect={() => { setDownloadMenu(null); void print(); }}>PDF (через печать)</MenuItem>
               <MenuItem icon={<Download size={15} />} onSelect={() => { setDownloadMenu(null); downloadText(`${name}.md`, 'text/markdown', markdown()); }}>Markdown (.md)</MenuItem>
               <MenuItem icon={<Download size={15} />} onSelect={() => { setDownloadMenu(null); downloadText(`${name}.txt`, 'text/plain', plainText()); }}>Текст (.txt)</MenuItem>
-              <MenuItem icon={<Download size={15} />} onSelect={() => { setDownloadMenu(null); downloadText(`${name}.html`, 'text/html', markdownHtml(item.title || info.untitled, markdown(true))); }}>Веб-страница (.html)</MenuItem>
+              <MenuItem icon={<Download size={15} />} onSelect={() => { setDownloadMenu(null); void session.refreshContent().then(() => downloadText(`${name}.html`, 'text/html', printableHtml(item.title || info.untitled))); }}>Веб-страница (.html)</MenuItem>
             </>
           )}
           {item.kind === 'table' && (
@@ -720,7 +746,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
           <MenuItem icon={<Link2 size={15} />} onSelect={() => { setMenu(null); void copyLink(); }}>Скопировать ссылку на материал</MenuItem>
           <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); void duplicate(); }}>Сделать копию</MenuItem>
           {(item.kind === 'document' || item.kind === 'table') && (
-            <MenuItem icon={fastDocs ? <History size={15} /> : <Zap size={15} />} onSelect={() => { setMenu(null); setFastDocs(!fastDocs); }}>
+            <MenuItem icon={fastDocs ? <History size={15} /> : <Zap size={15} />} onSelect={() => { setMenu(null); void switchEditor(); }}>
               {fastDocs ? 'Вернуться в редактор Univer' : 'Новый редактор (бета)'}
             </MenuItem>
           )}

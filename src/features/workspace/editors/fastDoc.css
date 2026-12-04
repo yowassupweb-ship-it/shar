@@ -133,12 +133,15 @@ span.fdoc-pgap { width: 100%; }
 .fdoc-ps-cm { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
 .fdoc-ps-cm input { width: 76px; height: 30px; padding: 0 8px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--element-bg, var(--bg-color)); color: var(--text-main); font: inherit; text-align: right; }
 
-.fdoc-content { outline: none; font-family: Arial, Inter, system-ui, sans-serif; font-size: 11pt; line-height: 1.15; white-space: pre-wrap; overflow-wrap: break-word; caret-color: var(--page-text); }
-.fdoc-content p, .fdoc-content h1, .fdoc-content h2, .fdoc-content h3, .fdoc-content h4, .fdoc-content h5 { margin: 0; }
-.fdoc-content h1 { font-size: 20pt; font-weight: 700; }
-.fdoc-content h2 { font-size: 16pt; font-weight: 700; }
-.fdoc-content h3 { font-size: 14pt; font-weight: 700; }
-.fdoc-content h4, .fdoc-content h5 { font-size: 12pt; font-weight: 700; }
+.fdoc-content { outline: none; font-family: var(--fdoc-font, Inter), var(--font-sans); font-size: var(--fdoc-size, 11pt); line-height: var(--fdoc-line-spacing, 1.15); white-space: pre-wrap; overflow-wrap: break-word; caret-color: var(--page-text); }
+.fdoc-content p { margin: 0; }
+.fdoc-content :is(h1, h2, h3, h4, h5, h6) { font-weight: 400; margin: 12pt 0 4pt; }
+.fdoc-content h1 { font-size: 20pt; margin-top: 20pt; margin-bottom: 6pt; }
+.fdoc-content h2 { font-size: 16pt; margin-top: 18pt; margin-bottom: 6pt; }
+.fdoc-content h3 { font-size: 14pt; }
+.fdoc-content h4 { font-size: 12pt; }
+.fdoc-content h5, .fdoc-content h6 { font-size: 11pt; }
+.fdoc-content h6 { font-style: italic; }
 .fdoc-content ul, .fdoc-content ol { margin: 0; padding-left: 26px; }
 .fdoc-content ul { list-style: disc outside; }
 .fdoc-content ol { list-style: decimal outside; }
@@ -146,6 +149,10 @@ span.fdoc-pgap { width: 100%; }
 .fdoc-content ul ul ul { list-style-type: square; }
 .fdoc-content ol ol { list-style-type: lower-alpha; }
 .fdoc-content ol ol ol { list-style-type: lower-roman; }
+.fdoc-content ol[type="A"] { list-style-type: upper-alpha; }
+.fdoc-content ol[type="a"] { list-style-type: lower-alpha; }
+.fdoc-content ol[type="I"] { list-style-type: upper-roman; }
+.fdoc-content ol[type="i"] { list-style-type: lower-roman; }
 .fdoc-content li { display: list-item; }
 .fdoc-content li::marker { color: var(--page-text); }
 .fdoc-content ul[data-type="taskList"] { padding-left: 4px; list-style: none; }
@@ -276,9 +283,8 @@ span.fdoc-pgap { width: 100%; }
 .fdoc-sw-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 /* Название и подзаголовок — именованные стили Univer (data-named), как в Google Документах. */
-.fdoc-content h1[data-named="2"] { font-size: 26pt; font-weight: 400; }
-.fdoc-content h2[data-named="3"] { font-size: 15pt; font-weight: 400; color: color-mix(in srgb, var(--page-text) 60%, transparent); }
-.fdoc-content h4 { font-size: 12pt; }
+.fdoc-content h1[data-named="2"] { font-size: 26pt; margin: 0 0 6pt; }
+.fdoc-content h2[data-named="3"] { font-size: 15pt; margin: 0 0 16pt; color: color-mix(in srgb, var(--page-text) 60%, transparent); }
 .fdoc-content h5 { font-size: 11pt; color: color-mix(in srgb, var(--page-text) 70%, transparent); }
 /* Копирование формата: курсор-валик над текстом. */
 .fdoc-painting { cursor: copy; }

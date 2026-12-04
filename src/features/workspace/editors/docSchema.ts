@@ -1,4 +1,4 @@
-import { Extension, Mark, mergeAttributes, type AnyExtension } from '@tiptap/core';
+import { Extension, Mark, Node, mergeAttributes, type AnyExtension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
@@ -6,6 +6,7 @@ import { TextStyleKit } from '@tiptap/extension-text-style';
 import TextAlign from '@tiptap/extension-text-align';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { docImageView } from './docImageView';
+import { tableCellCss } from '../lib/univerHtml';
 
 /**
  * Возможности нового редактора документов (TipTap/ProseMirror) — ровно то, что есть в документах Шара (опрос всех
@@ -24,7 +25,10 @@ const pt = (value: Pt): number => Number(typeof value === 'object' && value ? va
 function paragraphCss(ps: Record<string, unknown>): string {
   const css: string[] = [];
   const line = Number(ps.lineSpacing);
-  if (line > 0 && line < 5) css.push(`line-height:${line}`);
+  if (line > 0) {
+    if (ps.spacingRule === 2 || ps.spacingRule === 1) css.push(`line-height:${line}pt`);
+    else if (line < 5) css.push(`line-height:${line}`);
+  }
   const above = pt(ps.spaceAbove as Pt);
   const below = pt(ps.spaceBelow as Pt);
   if (above) css.push(`margin-top:${above}pt`);
@@ -55,6 +59,7 @@ const ParagraphStyle = Extension.create({
           // data-named — именованный стиль Univer («Название» 2, «Подзаголовок» 3): по нему CSS рисует их иначе, чем заголовки.
           renderHTML: (attrs) => (attrs.ps ? {
             'data-ps': JSON.stringify(attrs.ps), style: paragraphCss(attrs.ps),
+            ...(attrs.ps.pageBreakBefore ? { 'data-break-before': '' } : {}),
             ...(attrs.ps.namedStyleType ? { 'data-named': String(attrs.ps.namedStyleType) } : {}),
           } : {}),
         },
@@ -188,6 +193,33 @@ const Superscript = Mark.create({
   renderHTML: ({ HTMLAttributes }) => ['sup', mergeAttributes(HTMLAttributes), 0],
 });
 
+const WordField = Node.create({
+  name: 'wordField', group: 'inline', inline: true, atom: true,
+  addAttributes: () => ({ field: { default: null, rendered: false, parseHTML: (element) => {
+    try { return JSON.parse(element.getAttribute('data-word-field') || 'null'); } catch { return null; }
+  } } }),
+  parseHTML: () => [{ tag: 'span[data-word-field]' }],
+  renderHTML: ({ node }) => ['span', { 'data-word-field': JSON.stringify(node.attrs.field) }, String(node.attrs.field?.properties?.cachedResult || '1')],
+  renderText: ({ node }) => String(node.attrs.field?.properties?.cachedResult || '1'),
+});
+
+const WordListFormat = Extension.create({
+  name: 'wordListFormat',
+  addGlobalAttributes: () => [{ types: ['orderedList'], attributes: {
+    glyphFormat: {
+      default: null,
+      parseHTML: (element) => element.getAttribute('data-list-glyph'),
+      renderHTML: (attrs) => attrs.glyphFormat ? { 'data-list-glyph': String(attrs.glyphFormat) } : {},
+    },
+  } }, { types: ['hardBreak'], attributes: {
+    breakType: {
+      default: null,
+      parseHTML: (element) => element.getAttribute('data-break-type'),
+      renderHTML: (attrs) => attrs.breakType === 'column' ? { 'data-break-type': 'column' } : {},
+    },
+  } }],
+});
+
 /** Сочетания клавиш Google Документов, которых нет в TipTap по умолчанию. */
 const GoogleKeys = Extension.create({
   name: 'sharGoogleKeys',
@@ -237,6 +269,10 @@ const SharTableCell = TableCell.extend({
     return {
       ...this.parent?.(),
       ...srcAttr('cell'),
+      cellAppearance: { default: null, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => {
+        const style = tableCellCss(a.src as Record<string, unknown> | undefined);
+        return style ? { style } : {};
+      } },
       // Ширина столбцов (px листа) — из data-colwidth, который пишет lib/univerHtml.ts; ручка у границы меняет её.
       colwidth: {
         default: null,
@@ -268,7 +304,7 @@ const SharTableCell = TableCell.extend({
 export function docExtensions(): AnyExtension[] {
   return [
     StarterKit.configure({
-      heading: { levels: [1, 2, 3, 4, 5] },
+      heading: { levels: [1, 2, 3, 4, 5, 6] },
       code: false,
       codeBlock: false,
       blockquote: false,
@@ -287,6 +323,8 @@ export function docExtensions(): AnyExtension[] {
     TableHeader,
     Subscript,
     Superscript,
+    WordField,
+    WordListFormat,
     ParagraphStyle,
     GoogleKeys,
     InkMark,

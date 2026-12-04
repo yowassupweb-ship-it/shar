@@ -7,7 +7,8 @@
  * возвращается без изменений. Ссылки — как в документах Шара: диапазон прямо по тексту, без служебных символов.
  */
 
-type Json = { type: string; attrs?: Record<string, unknown>; content?: Json[]; text?: string; marks?: Array<{ type: string; attrs?: Record<string, unknown> }> };
+export type DocNode = { type: string; attrs?: Record<string, unknown>; content?: DocNode[]; text?: string; marks?: Array<{ type: string; attrs?: Record<string, unknown> }> };
+type Json = DocNode;
 type Ts = Record<string, unknown>;
 type Snapshot = Record<string, unknown> & {
   body?: Record<string, unknown>;
@@ -58,12 +59,16 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
   let stream = '';
   const textRuns: Array<{ st: number; ed: number; ts: Ts }> = [];
   const paragraphs: Array<Record<string, unknown>> = [];
+  const sectionBreaks: Array<Record<string, unknown>> = [];
   const customRanges: Array<Record<string, unknown>> = [];
   const customBlocks: Array<{ startIndex: number; blockId: string }> = [];
   const tables: Array<{ startIndex: number; endIndex: number; tableId: string }> = [];
   const tableSource: Record<string, Record<string, unknown>> = {};
+  const lists = { ...(base.lists as Record<string, unknown> | undefined) };
   const baseDrawings = base.drawings || {};
-  const drawings: Record<string, Record<string, unknown>> = {};
+  const originalBlocks = new Set((base.body?.customBlocks as Array<{ blockId: string }> | undefined)?.map((block) => block.blockId));
+  const drawings = Object.fromEntries(Object.entries(baseDrawings).filter(([id]) => !originalBlocks.has(id)));
+  const placedDrawings = new Set<string>();
   const unitId = String(base.id || '');
   let listCounter = 0;
   const paragraphIds = new Set<string>();
@@ -92,11 +97,22 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
         pushRun(st, stream.length, ts);
         if (link) pushLink(st, stream.length, link);
       } else if (node.type === 'hardBreak') {
+        if (node.attrs?.breakType === 'column') customRanges.push({ startIndex: stream.length, endIndex: stream.length,
+          rangeId: rid('break'), rangeType: 5, wholeEntity: true, properties: { breakType: 'column' } });
         stream += '\v';
+      } else if (node.type === 'wordField') {
+        const field = node.attrs?.field as { rangeId?: string; properties?: { fieldType?: string; cachedResult?: string } } | undefined;
+        const type = field?.properties?.fieldType;
+        if (type !== 'PAGE' && type !== 'NUMPAGES') continue;
+        const cached = field?.properties?.cachedResult || '1';
+        const startIndex = stream.length;
+        stream += `\x1F${cached}\x1E`;
+        customRanges.push({ ...field, startIndex, endIndex: stream.length - 1, rangeType: 1,
+          rangeId: field?.rangeId || rid('field'), properties: { ...field?.properties, fieldType: type, instruction: type, cachedResult: cached } });
       } else if (node.type === 'image') {
         const a = node.attrs || {};
         let id = typeof a.blockId === 'string' && a.blockId ? a.blockId : '';
-        if (id && baseDrawings[id]) {
+        if (id && baseDrawings[id] && !placedDrawings.has(id)) {
           const old = baseDrawings[id];
           const transform = (old.transform || {}) as Record<string, unknown>;
           const docTransform = (old.docTransform || {}) as Record<string, unknown>;
@@ -107,7 +123,7 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
           const height = Number(a.height) > 0 ? Number(a.height) : Math.round(width * oldHeight / oldWidth);
           drawings[id] = { ...old, transform: { ...transform, width, height }, docTransform: { ...docTransform, size: { ...oldSize, width, height } } };
         } else {
-          id = id || rid('img').slice(0, 10);
+          id = id && !placedDrawings.has(id) ? id : rid('img');
           const width = Number(a.width) || 400;
           const height = Number(a.height) > 0 ? Number(a.height) : Math.round(width * 0.66);
           drawings[id] = {
@@ -117,6 +133,7 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
             layoutType: 0, drawingType: 0, unitId, subUnitId: unitId,
           };
         }
+        placedDrawings.add(id);
         customBlocks.push({ startIndex: stream.length, blockId: id });
         stream += '\b';
       }
@@ -131,26 +148,52 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
     paragraphIds.add(paragraphId);
     delete raw.__id;
     delete raw.__list;
+    const section = raw.__section as Record<string, unknown> | undefined;
+    delete raw.__section;
+    const importedBullet = raw.__bullet;
+    delete raw.__bullet;
     const style: Record<string, unknown> = raw;
     // Заголовок: прежний стиль, если он того же уровня; иначе — стандартный заголовок нужного уровня.
     if (node.type === 'heading') {
       const level = Number(node.attrs?.level) || 1;
-      if (NAMED_LEVEL[Number(style.namedStyleType)] !== level) style.namedStyleType = HEADING_NAMED[Math.min(level, 5) - 1];
+      if (level > 5) {
+        delete style.namedStyleType;
+        style.outlineLevel = level - 1;
+      } else if (NAMED_LEVEL[Number(style.namedStyleType)] !== level) {
+        style.namedStyleType = HEADING_NAMED[level - 1];
+        if (style.outlineLevel !== undefined) style.outlineLevel = level - 1;
+      }
     } else if (NAMED_LEVEL[Number(style.namedStyleType)]) {
-      delete style.namedStyleType;
+      if (!(bullet || importedBullet)) delete style.namedStyleType;
     }
     // Выравнивание: выбрали в редакторе — его; сняли (по левому краю) — сбрасываем прежнее центрирование.
     const align = node.attrs?.textAlign ? String(node.attrs.textAlign) : '';
-    if (align && align !== 'left') style.horizontalAlign = ALIGN_CODE[align];
+    if (align && align !== 'left') {
+      if (ALIGN_NAME[Number(style.horizontalAlign)] !== align) style.horizontalAlign = ALIGN_CODE[align];
+    }
     else if (ALIGN_NAME[Number(style.horizontalAlign)]) style.horizontalAlign = 1;
     const entry: Record<string, unknown> = { startIndex: stream.length, paragraphId, paragraphStyle: style };
-    if (bullet) entry.bullet = bullet;
+    if (bullet || importedBullet) entry.bullet = bullet || importedBullet;
     paragraphs.push(entry);
     stream += '\r';
+    if (section) {
+      const sectionId = section.sectionId;
+      sectionBreaks.push({ ...section, sectionId: sectionId && !sectionBreaks.some((item) => item.sectionId === sectionId) ? sectionId : rid('section'), startIndex: stream.length });
+      stream += '\n';
+    }
   };
 
   const list = (node: Json, level: number, listId: string) => {
     const kind = node.type === 'orderedList' ? 'ORDER_LIST' : node.type === 'taskList' ? 'CHECK_LIST' : 'BULLET_LIST';
+    const type = String(node.attrs?.type || '');
+    const glyphFormat = typeof node.attrs?.glyphFormat === 'string' ? node.attrs.glyphFormat : undefined;
+    if (kind === 'ORDER_LIST' && (type || glyphFormat)) {
+      const glyphs: Record<string, number> = { '1': 2, A: 4, a: 5, I: 6, i: 7 };
+      lists[listId] = { listType: kind, nestingLevel: Array.from({ length: 9 }, (_, i) => ({
+        glyphType: glyphs[type] || 2, glyphFormat: i === level && glyphFormat ? glyphFormat : `%${i + 1}.`,
+        bulletAlignment: 1, startNumber: 1, paragraphProperties: { indentStart: { v: 21 * (i + 1) }, hanging: { v: 21 } },
+      })) };
+    }
     let first = true;
     for (const item of node.content || []) {
       const listType = kind === 'CHECK_LIST' && item.attrs?.checked ? 'CHECK_LIST_CHECKED' : kind;
@@ -158,7 +201,7 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
         if (child.type === 'paragraph' || child.type === 'heading') {
           // Identity belongs to the current list, not the paragraph's imported list.
           paragraph(child, { listId, listType, nestingLevel: level,
-            ...(first && kind === 'ORDER_LIST' ? { startNumber: Number(node.attrs?.start) || 1 } : {}),
+            ...(first && kind === 'ORDER_LIST' ? { startNumber: Number(node.attrs?.start ?? 1) } : {}),
           });
           first = false;
         } else if (child.type === 'bulletList' || child.type === 'orderedList' || child.type === 'taskList') {
@@ -181,25 +224,37 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
     let tableId = typeof src.tableId === 'string' && src.tableId && !tableSource[src.tableId] ? src.tableId : '';
     if (!tableId) tableId = rid('t').slice(0, 8);
     const rows = (node.content || []).filter((r) => r.type === 'tableRow');
+    const oldColumns = ((base.tableSource as typeof tableSource | undefined)?.[tableId]?.tableColumns || src.tableColumns || []) as Array<{ size?: { width?: { v?: number } } }>;
     // Сетка столбцов: по самой «широкой» строке; ширины — из colwidth ячеек первой строки, где они заданы.
     let columns = 0;
     const widths: number[] = [];
-    rows.forEach((row) => {
+    const occupied: number[] = [];
+    rows.forEach((row, rowIndex) => {
       let col = 0;
       for (const cell of row.content || []) {
+        while ((occupied[col] || 0) > rowIndex) col += 1;
         const span = Math.max(1, Number(cell.attrs?.colspan) || 1);
+        const rowSpan = Math.max(1, Number(cell.attrs?.rowspan) || 1);
         const cw = Array.isArray(cell.attrs?.colwidth) ? (cell.attrs!.colwidth as unknown[]) : [];
-        for (let k = 0; k < span; k += 1) if (!widths[col + k] && Number(cw[k]) > 0) widths[col + k] = Number(cw[k]);
+        for (let k = 0; k < span; k += 1) {
+          if (!widths[col + k] && Number(cw[k]) > 0) widths[col + k] = Number(cw[k]);
+          occupied[col + k] = rowIndex + rowSpan;
+        }
         col += span;
       }
-      columns = Math.max(columns, col);
+      columns = Math.max(columns, col, occupied.length);
     });
     const style = (base.documentStyle || {}) as { pageSize?: { width?: number }; marginLeft?: number; marginRight?: number };
     const content = Math.max(200, (style.pageSize?.width || 794) - (style.marginLeft ?? 72) - (style.marginRight ?? 72));
     const known = widths.filter((w) => w > 0);
     const rest = columns - known.length;
     const fallback = rest > 0 ? Math.max(40, (content - known.reduce((a, b) => a + b, 0)) / rest) : 0;
-    const tableColumns = Array.from({ length: Math.max(1, columns) }, (_, i) => ({ size: { type: 1, width: { v: Math.round(widths[i] || fallback || content / Math.max(1, columns)) } } }));
+    const tableColumns = Array.from({ length: Math.max(1, columns) }, (_, i) => {
+      const old = oldColumns[i];
+      const before = old?.size?.width?.v;
+      if (old && before && (!widths[i] || Math.abs(widths[i] - before) < 0.51)) return old;
+      return { size: { type: 1, width: { v: widths[i] || Math.round(fallback || content / Math.max(1, columns)) } } };
+    });
 
     const startIndex = stream.length;
     stream += '\x1A';
@@ -225,8 +280,10 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
         if (colspan > 1) cellSrc.columnSpan = colspan; else delete cellSrc.columnSpan;
         if (rowspan > 1) cellSrc.rowSpan = rowspan; else delete cellSrc.rowSpan;
         const bg = cell.attrs?.background ? String(cell.attrs.background) : '';
-        if (bg) cellSrc.backgroundColor = { rgb: bg }; else delete cellSrc.backgroundColor;
-        delete cellSrc.size;
+        if (bg) {
+          const current = cellSrc.backgroundColor as { rgb?: string } | undefined;
+          if (!current || current.rgb !== bg) cellSrc.backgroundColor = { ...current, rgb: bg };
+        } else delete cellSrc.backgroundColor;
         if (own) lastCell = { ...own, backgroundColor: undefined };
         return JSON.parse(JSON.stringify(cellSrc)) as Record<string, unknown>;
       });
@@ -254,7 +311,7 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
     switch (node.type) {
       case 'paragraph': case 'heading': paragraph(node); break;
       case 'bulletList': case 'orderedList': case 'taskList': listCounter += 1; list(node, 0, `shar-list-${listCounter}`); break;
-      case 'horizontalRule': stream += '\f'; paragraph({ type: 'paragraph' }); break;
+      case 'horizontalRule': stream += '\f'; break;
       case 'table': table(node); break;
       default: if (node.content) node.content.forEach(block);
     }
@@ -262,16 +319,20 @@ export function pmToUniver(doc: Json, base: Snapshot): Snapshot {
 
   (doc.content || []).forEach(block);
   // Документ не кончается таблицей: после неё нужен абзац, куда можно поставить курсор (так и в Univer).
-  if (!paragraphs.length || stream[stream.length - 1] === '') paragraph({ type: 'paragraph' });
+  if (!stream.endsWith('\r')) paragraph({ type: 'paragraph' });
   stream += '\n';
   const oldBreaks = (base.body?.sectionBreaks as Array<Record<string, unknown>> | undefined) || [];
-  const sectionBreaks = [{ ...(oldBreaks[oldBreaks.length - 1] || { sectionId: rid('section') }), startIndex: stream.length - 1 }];
+  sectionBreaks.push({ ...(oldBreaks[oldBreaks.length - 1] || { sectionId: rid('section') }), startIndex: stream.length - 1 });
 
-  const order = Object.keys(drawings);
+  const order = [...new Set([...(base.drawingsOrder || []), ...Object.keys(drawings)])].filter((id) => drawings[id]);
+  const resources = (Array.isArray(base.resources) ? base.resources as Array<{ name: string; data: string }> : []).filter((item) => item.name !== 'DOC_DRAWING_PLUGIN');
+  if (order.length) resources.push({ name: 'DOC_DRAWING_PLUGIN', data: JSON.stringify({ data: drawings, order }) });
   return {
     ...base,
+    ...(resources.length || base.resources ? { resources } : {}),
     drawings,
     drawingsOrder: order,
+    ...(Object.keys(lists).length ? { lists } : {}),
     tableSource,
     body: {
       ...(base.body || {}),

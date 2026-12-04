@@ -23,17 +23,18 @@ import { useToolbarOverflow } from './toolbarOverflow';
 type Chain = ReturnType<Editor['chain']>;
 type Ps = Record<string, unknown> & { lineSpacing?: number; spaceAbove?: { v: number }; spaceBelow?: { v: number }; indentStart?: { v: number }; namedStyleType?: number };
 
-export const FONTS = ['Arial', 'Inter', 'Roboto', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Courier New', 'Calibri', 'Cambria', 'Comic Sans MS'];
+export const FONTS = ['Inter', 'Arial', 'Roboto', 'Times New Roman', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Courier New', 'Calibri', 'Cambria', 'Comic Sans MS'];
 const SIZES = [6, 7, 8, 9, 10, 10.5, 11, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 56, 64, 72, 96];
-const STYLES: Array<{ id: string; label: string; level?: 1 | 2 | 3 | 4 | 5; named?: number }> = [
+const STYLES: Array<{ id: string; label: string; level?: 1 | 2 | 3 | 4 | 5 | 6; named?: number; size?: number }> = [
   { id: 'p', label: 'Обычный текст' },
-  { id: 'title', label: 'Название', level: 1, named: 2 },
-  { id: 'subtitle', label: 'Подзаголовок', level: 2, named: 3 },
-  { id: 'h1', label: 'Заголовок 1', level: 1, named: 4 },
-  { id: 'h2', label: 'Заголовок 2', level: 2, named: 5 },
-  { id: 'h3', label: 'Заголовок 3', level: 3, named: 6 },
-  { id: 'h4', label: 'Заголовок 4', level: 4, named: 7 },
-  { id: 'h5', label: 'Заголовок 5', level: 5, named: 8 },
+  { id: 'title', label: 'Название', level: 1, named: 2, size: 26 },
+  { id: 'subtitle', label: 'Подзаголовок', level: 2, named: 3, size: 15 },
+  { id: 'h1', label: 'Заголовок 1', level: 1, named: 4, size: 20 },
+  { id: 'h2', label: 'Заголовок 2', level: 2, named: 5, size: 16 },
+  { id: 'h3', label: 'Заголовок 3', level: 3, named: 6, size: 14 },
+  { id: 'h4', label: 'Заголовок 4', level: 4, named: 7, size: 12 },
+  { id: 'h5', label: 'Заголовок 5', level: 5, named: 8, size: 11 },
+  { id: 'h6', label: 'Заголовок 6', level: 6, size: 11 },
 ];
 const SPACINGS = [{ v: 1, label: 'Одинарный' }, { v: 1.15, label: '1,15' }, { v: 1.5, label: '1,5' }, { v: 2, label: 'Двойной' }];
 /** Шаг отступа — 1,27 см (36 pt), как в Google Документах. */
@@ -137,8 +138,9 @@ export function Palette({ current, onPick, onReset, resetLabel, ResetIcon }: { c
   );
 }
 
-export function FastDocToolbar({ editor, onPicture, onPick, onLink, zoom }: {
+export function FastDocToolbar({ editor, defaults, onPicture, onPick, onLink, zoom }: {
   editor: Editor;
+  defaults: { font: string; fontSize: number; lineSpacing: number };
   onPicture: () => void;
   onPick: (kind: 'emoji' | 'symbol', at: { x: number; y: number }) => void;
   onLink: () => void;
@@ -162,10 +164,10 @@ export function FastDocToolbar({ editor, onPicture, onPick, onLink, zoom }: {
         bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'), task: e.isActive('taskList'), link: e.isActive('link'),
         align: (['center', 'right', 'justify'] as const).find((a) => e.isActive({ textAlign: a })) ?? 'left',
         style,
-        font: String(ts.fontFamily || '').replace(/^["']|["']$/g, '') || 'Arial',
-        size: Number(String(ts.fontSize || '').replace(/pt$/, '')) || 0,
+        font: String(ts.fontFamily || '').replace(/^["']|["']$/g, '') || defaults.font,
+        size: Number(String(ts.fontSize || '').replace(/pt$/, '')) || STYLES.find((choice) => choice.id === style)?.size || defaults.fontSize,
         color: String(ts.color || ''), bg: String(ts.backgroundColor || ''),
-        spacing: Number(ps.lineSpacing) || 1.15,
+        spacing: Number(ps.lineSpacing) || defaults.lineSpacing,
         canUndo: undoDepth(e.state) > 0, canRedo: redoDepth(e.state) > 0,
       };
     },
@@ -228,7 +230,12 @@ export function FastDocToolbar({ editor, onPicture, onPick, onLink, zoom }: {
     const s = STYLES.find((x) => x.id === id)!;
     if (!s.level) run((c) => c.setParagraph());
     else run((c) => c.setHeading({ level: s.level! }));
-    patchPs(editor, (ps) => { const next = { ...ps }; if (s.named) next.namedStyleType = s.named; else delete next.namedStyleType; return next; });
+    patchPs(editor, (ps) => {
+      const next = { ...ps };
+      if (s.named) next.namedStyleType = s.named; else delete next.namedStyleType;
+      if (s.level && s.named !== 2 && s.named !== 3) next.outlineLevel = s.level - 1; else delete next.outlineLevel;
+      return next;
+    });
     close();
   };
   const indent = (d: 1 | -1) => {

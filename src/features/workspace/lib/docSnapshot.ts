@@ -7,6 +7,9 @@
  */
 
 export const PAGE = { width: 794, height: 1124, margin: 72 };
+export const DOC_FONT = 'Inter';
+export const DOC_FONT_SIZE = 11;
+export const DOC_LINE_SPACING = 1.15;
 const HEADING_SIZE: Record<number, number> = { 1: 28, 2: 22, 3: 18 };
 
 const rid = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 11)}${Date.now().toString(36)}`;
@@ -71,6 +74,8 @@ export function emptySnapshot(title = ''): DocSnapshot {
       sectionBreaks: [{ sectionId: rid('section'), startIndex: 1 }],
     },
     documentStyle: {
+      textStyle: { ff: DOC_FONT, fs: DOC_FONT_SIZE },
+      defaultParagraphStyle: { lineSpacing: DOC_LINE_SPACING },
       pageSize: { width: PAGE.width, height: PAGE.height },
       documentFlavor: 1,
       marginTop: PAGE.margin,
@@ -280,11 +285,16 @@ export function snapshotToMarkdown(snapshot: DocSnapshot, { images = false }: { 
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Снимок собран как положено: размер страницы, разрыв раздела и единственный «\n» — в самом конце потока. */
+/** В готовом снимке каждый служебный «\n» отмечен как граница раздела, включая последнюю. */
 function isWellFormed(value: DocSnapshot): boolean {
   const stream = value.body.dataStream;
   const page = value.documentStyle?.pageSize as { width?: number; height?: number } | undefined;
-  return Boolean(page?.width && page?.height) && Boolean(value.body.sectionBreaks?.length) && stream.indexOf('\n') === stream.length - 1;
+  if (!page?.width || !page.height || !stream.endsWith('\n')) return false;
+  const sections = new Set(value.body.sectionBreaks?.map((section) => section.startIndex));
+  for (let at = stream.indexOf('\n'); at >= 0; at = stream.indexOf('\n', at + 1)) {
+    if (!sections.has(at)) return false;
+  }
+  return true;
 }
 
 /**
@@ -316,6 +326,33 @@ export function parseSnapshot(content: string): DocSnapshot | null {
   } catch {
     return null;
   }
+}
+
+/** Добавление файла сохраняет оба тела и настройки страниц второго документа как новый раздел. */
+export function appendSnapshot(current: DocSnapshot, added: DocSnapshot): DocSnapshot {
+  const offset = current.body.dataStream.length;
+  const body: DocSnapshot['body'] = { ...current.body, dataStream: current.body.dataStream + added.body.dataStream };
+  const keys = ['textRuns', 'paragraphs', 'sectionBreaks', 'customBlocks', 'tables', 'columnGroups', 'blockRanges', 'customRanges', 'customDecorations'] as const;
+  for (const key of keys) {
+    const old = (current.body[key] || []) as Array<Record<string, unknown>>;
+    const next = ((added.body[key] || []) as Array<Record<string, unknown>>).map((entry) => {
+      const shifted = { ...entry };
+      for (const position of ['st', 'ed', 'startIndex', 'endIndex', 'start', 'end']) {
+        const index = shifted[position];
+        if (typeof index === 'number') shifted[position] = index + offset;
+      }
+      if (key === 'sectionBreaks') return { ...added.documentStyle, ...shifted };
+      return shifted;
+    });
+    Object.assign(body, { [key]: [...old, ...next] });
+  }
+  const snapshot: DocSnapshot = { ...current, body };
+  for (const key of ['drawings', 'tableSource', 'headers', 'footers', 'lists', 'notes']) {
+    snapshot[key] = { ...current[key] as object, ...added[key] as object };
+  }
+  snapshot.drawingsOrder = [...new Set([...(Array.isArray(current.drawingsOrder) ? current.drawingsOrder : []), ...(Array.isArray(added.drawingsOrder) ? added.drawingsOrder : [])])];
+  snapshot.resources = resourcesOf(current).filter((resource) => resource.name !== DRAWING_RESOURCE);
+  return ensureDrawingResource(snapshot);
 }
 
 /**

@@ -216,6 +216,18 @@ export class LiveChannel {
     void this.save();
   }
 
+  /** Перед сменой движка журнал операций должен быть записан в общий снимок документа. */
+  async saveBeforeSwitch(): Promise<boolean> {
+    if (!this.hooks.canEdit) return !this.closed;
+    const deadline = Date.now() + 5000;
+    const needsSnapshot = () => this.rev > this.savedRev || this.hasUnsaved();
+    while (!this.closed && needsSnapshot() && Date.now() < deadline) {
+      if (!this.saving && !this.pendingCount()) this.saveNow();
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+    }
+    return !this.closed && !needsSnapshot();
+  }
+
   private beat() {
     this.net.send({ type: 'live', itemId: this.hooks.itemId, state: 'join' });
   }

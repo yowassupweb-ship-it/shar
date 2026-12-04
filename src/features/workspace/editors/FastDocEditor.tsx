@@ -4,7 +4,7 @@ import { Extension, getMarkRange } from '@tiptap/core';
 import { uploadFileWithProgress } from '@/shared/api/uploadFile';
 import { attachmentUrl } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
-import { emptySnapshot, parseSnapshot, type DocSnapshot } from '../lib/docSnapshot';
+import { DOC_FONT, DOC_FONT_SIZE, DOC_LINE_SPACING, emptySnapshot, parseSnapshot, type DocSnapshot } from '../lib/docSnapshot';
 import { univerToHtml } from '../lib/univerHtml';
 import { pmToUniver } from '../lib/pmToUniver';
 import { docExtensions } from './docSchema';
@@ -43,6 +43,7 @@ const SAVE_IDLE_MS = 400;
 type DocStyle = {
   marginTop?: number; marginBottom?: number; marginLeft?: number; marginRight?: number; marginHeader?: number; marginFooter?: number;
   pageSize?: { width?: number; height?: number }; defaultHeaderId?: string; defaultFooterId?: string;
+  textStyle?: { ff?: string; fs?: number }; defaultParagraphStyle?: { lineSpacing?: number };
 };
 
 function htmlOf(snapshot: DocSnapshot): string {
@@ -89,25 +90,34 @@ type PmCursor = { pm: 1; from: number; to: number };
 const isPmCursor = (p: unknown): p is PmCursor => Boolean(p && typeof p === 'object' && (p as PmCursor).pm === 1 && Number.isInteger((p as PmCursor).from) && Number.isInteger((p as PmCursor).to));
 
 export default function FastDocEditor({ content, onContent, readOnly, loadKey, live, cursors = [], onCursor, commentsBridge, onAddComment, commentQuotes = NO_QUOTES, onCommentQuote, agentZones = NO_ZONES }: EditorProps) {
-  const base = useRef<DocSnapshot>(parseSnapshot(content) ?? emptySnapshot());
-  const [broken, setBroken] = useState(() => !parseSnapshot(content) && Boolean(content.trim()));
+  const [initial] = useState(() => parseSnapshot(content));
+  const [initialSnapshot] = useState(() => initial ?? emptySnapshot());
+  const [initialHtml] = useState(() => htmlOf(initialSnapshot));
+  const base = useRef<DocSnapshot>(initialSnapshot);
+  const [broken, setBroken] = useState(() => !initial && Boolean(content.trim()));
   const [docStyle, setDocStyle] = useState<DocStyle>(() => (base.current.documentStyle || {}) as DocStyle);
   const lastSaved = useRef(content);
-  const serialized = useRef<{ doc: Editor['state']['doc']; base: DocSnapshot } | null>(null);
+  const serialized = useRef<{ doc: Editor['state']['doc']; base: DocSnapshot; content: string } | null>(null);
   const timer = useRef(0);
   const onContentRef = useRef(onContent);
   onContentRef.current = onContent;
 
+  const serialize = useCallback((ed: Editor) => {
+    const cached = serialized.current;
+    if (cached?.doc === ed.state.doc && cached.base === base.current) return cached.content;
+    const content = JSON.stringify(pmToUniver(ed.getJSON(), base.current));
+    serialized.current = { doc: ed.state.doc, base: base.current, content };
+    return content;
+  }, []);
+
   const flush = useCallback((ed: Editor | null) => {
     window.clearTimeout(timer.current);
     if (!ed || ed.isDestroyed) return;
-    if (serialized.current?.doc === ed.state.doc && serialized.current.base === base.current) return;
-    const next = JSON.stringify(pmToUniver(ed.getJSON() as never, base.current as never));
-    serialized.current = { doc: ed.state.doc, base: base.current };
+    const next = serialize(ed);
     if (next === lastSaved.current) return;
     lastSaved.current = next;
     onContentRef.current(next);
-  }, []);
+  }, [serialize]);
 
   const insertPictures = useRef<(files: File[]) => void>(() => undefined);
   const openFind = useRef<(withReplace?: boolean) => void>(() => undefined);
@@ -133,7 +143,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
 
   const editor = useEditor({
     extensions,
-    content: htmlOf(base.current),
+    content: initialHtml,
     editable: !readOnly,
     parseOptions: { preserveWhitespace: 'full' },
     // Перерисовка React на каждую букву не нужна: панель читает состояние сама (useEditorState).
@@ -182,6 +192,9 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.code === 'KeyH') { event.preventDefault(); openFind.current(true); return true; }
         return false;
       },
+    },
+    onCreate: ({ editor: ed }) => {
+      serialized.current ??= { doc: ed.state.doc, base: base.current, content: lastSaved.current };
     },
     onUpdate: ({ editor: ed }) => {
       window.clearTimeout(timer.current);
@@ -575,6 +588,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     lastSaved.current = content;
     const { from, to } = editor.state.selection;
     editor.commands.setContent(htmlOf(next), { emitUpdate: false, parseOptions: { preserveWhitespace: 'full' } });
+    serialized.current = { doc: editor.state.doc, base: next, content };
     const size = editor.state.doc.content.size;
     editor.commands.setTextSelection({ from: Math.min(from, size), to: Math.min(to, size) });
   }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -589,11 +603,11 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     let cancelled = false;
     void import('../live/pmOps').then(({ bindPm }) => {
       if (cancelled || editor.isDestroyed) return;
-      unbind = bindPm(editor, live, async () => JSON.stringify(pmToUniver(editor.getJSON() as never, base.current as never)),
+      unbind = bindPm(editor, live, async () => serialize(editor),
         (style) => applyStyle(style as Partial<DocStyle>, false));
     });
     return () => { cancelled = true; unbind?.(); };
-  }, [editor, live, loadKey, applyStyle]);
+  }, [editor, live, loadKey, applyStyle, serialize]);
 
   // Ушли из документа или закрыли окно — несохранённое уходит сразу, без ожидания паузы.
   useEffect(() => {
@@ -602,18 +616,24 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     return () => { window.removeEventListener('beforeunload', onHide); flush(editor); };
   }, [editor, flush]);
 
+  const font = docStyle.textStyle?.ff || DOC_FONT;
+  const fontSize = docStyle.textStyle?.fs || DOC_FONT_SIZE;
+  const lineSpacing = docStyle.defaultParagraphStyle?.lineSpacing || DOC_LINE_SPACING;
   const pageStyle = useMemo(() => ({
     '--fdoc-w': `${page.width}px`,
     '--fdoc-h': `${page.height}px`,
+    '--fdoc-font': font,
+    '--fdoc-size': `${fontSize}pt`,
+    '--fdoc-line-spacing': lineSpacing,
     minHeight: pages * (page.height + PAGE_GAP) - PAGE_GAP,
     paddingTop: page.marginTop, paddingBottom: 0, paddingLeft: page.marginLeft, paddingRight: page.marginRight,
-  }) as React.CSSProperties, [page, pages]);
+  }) as React.CSSProperties, [page, pages, font, fontSize, lineSpacing]);
 
   if (broken) return <div className="nws-missing" role="alert">Не удалось прочитать содержимое документа: файл повреждён.</div>;
 
   return (
     <div className="fdoc" data-readonly={readOnly ? 'true' : undefined}>
-      {!readOnly && editor && <FastDocToolbar editor={editor} onPicture={() => pictureInput.current?.click()} onPick={(kind, at) => setPicker({ kind, at })}
+      {!readOnly && editor && <FastDocToolbar editor={editor} defaults={{ font, fontSize, lineSpacing }} onPicture={() => pictureInput.current?.click()} onPick={(kind, at) => setPicker({ kind, at })}
         onLink={() => commands['doc.operation.show-hyper-link-edit-popup']?.()}
         zoom={{ value: zoom, fit: zoomPick === 'fit', pick: pickZoom, options: ZOOMS }} />}
       <input ref={pictureInput} type="file" accept="image/*" hidden onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; if (f.length) insertPictures.current(f); }} />

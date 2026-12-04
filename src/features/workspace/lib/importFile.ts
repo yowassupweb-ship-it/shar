@@ -75,8 +75,12 @@ export async function importFile(file: File, onProgress?: (done: number, total: 
   const asNote = scope === 'note';
 
   if (ext === '.docx') {
+    if (!asNote) {
+      const { importWordDocument } = await import('./importDocx');
+      return { kind: 'document', title, content: JSON.stringify(await importWordDocument(await file.arrayBuffer(), title, uploadBlob)) };
+    }
     const mammoth = await import('mammoth');
-    // Картинки из Word — в хранилище Шара; размер едет в адресе (#ШxВ), его разберёт markdownToSnapshot.
+    // Заметки хранятся как Markdown. Картинки из Word загружаем в хранилище Шара.
     const convertImage = mammoth.images.imgElement(async (image) => {
       const blob = new Blob([await image.readAsArrayBuffer()], { type: image.contentType });
       const size = await imageSize(blob);
@@ -85,7 +89,7 @@ export async function importFile(file: File, onProgress?: (done: number, total: 
     });
     const { value } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { convertImage });
     const markdown = htmlToMarkdown(value);
-    return asNote ? { kind: 'note', title, content: markdown } : { kind: 'document', title, content: JSON.stringify(markdownToSnapshot(title, markdown)) };
+    return { kind: 'note', title, content: markdown };
   }
   if (/\.(md|markdown|txt)$/.test(name)) {
     // .txt — обычный текст: «3*» и «KZN_03» не должны стать разметкой; .md — как есть.

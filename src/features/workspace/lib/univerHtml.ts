@@ -24,13 +24,13 @@ interface Para {
   paragraphStyle?: { namedStyleType?: number; horizontalAlign?: number; headingId?: string } & Record<string, unknown>;
   bullet?: { listId: string; listType?: string; nestingLevel?: number; startNumber?: number };
 }
-interface Range { startIndex: number; endIndex: number; rangeType: number; properties?: { url?: string } }
+interface Range { startIndex: number; endIndex: number; rangeType: number; rangeId?: string; properties?: { url?: string; fieldType?: string; cachedResult?: string; breakType?: string } }
 interface Block { startIndex: number; blockId: string }
 interface Snapshot {
-  body?: { dataStream?: string; textRuns?: Run[]; paragraphs?: Para[]; customRanges?: Range[]; customBlocks?: Block[]; tables?: Array<{ startIndex: number; tableId: string }> };
+  body?: { dataStream?: string; textRuns?: Run[]; paragraphs?: Para[]; customRanges?: Range[]; customBlocks?: Block[]; tables?: Array<{ startIndex: number; tableId: string }>; sectionBreaks?: Array<{ startIndex: number }> };
   /** Свойства таблиц по id: строки (высота, ячейки — объединение, заливка, ширина), столбцы (ширина), поля ячеек. */
   tableSource?: Record<string, TableSource>;
-  lists?: Record<string, { listType?: string }>;
+  lists?: Record<string, { listType?: string; nestingLevel?: Array<{ glyphType?: number; glyphFormat?: string }> }>;
   drawings?: Record<string, { source?: unknown; title?: string; description?: string; transform?: { width?: number; height?: number } }>;
 }
 
@@ -44,8 +44,25 @@ const ALIGN: Record<number, string> = { 2: 'center', 3: 'right', 4: 'justify', 5
 const HYPERLINK = 0;
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const safeUrl = (u: string) => (/^(https?:|mailto:|tel:|\/)/i.test(u.trim()) ? u.trim() : '');
+const safeUrl = (u: string) => (/^(https?:|mailto:|tel:|\/|#)/i.test(u.trim()) ? u.trim() : '');
 const color = (c?: string | null) => (c && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(c.trim()) ? c.trim() : '');
+
+export function tableCellCss(src: Record<string, unknown> | undefined): string {
+  if (!src) return '';
+  const css: string[] = [];
+  const margin = src.margin as Record<string, { v?: number }> | undefined;
+  for (const [key, side] of [['start', 'left'], ['end', 'right'], ['top', 'top'], ['bottom', 'bottom']]) {
+    const value = margin?.[key]?.v;
+    if (Number.isFinite(value)) css.push(`padding-${side}:${value}px`);
+    const border = src['border' + side[0].toUpperCase() + side.slice(1)] as { width?: { v?: number }; dashStyle?: number; color?: { rgb?: string } } | undefined;
+    const width = border?.width?.v;
+    if (width === 0) css.push(`border-${side}:none`);
+    else if (Number.isFinite(width)) css.push(`border-${side}:${width}px ${border?.dashStyle === 2 ? 'dotted' : border?.dashStyle === 3 ? 'dashed' : 'solid'} ${color(border?.color?.rgb) || 'currentColor'}`);
+  }
+  const vertical = { 2: 'top', 3: 'middle', 4: 'bottom' }[Number(src.vAlign) as 2 | 3 | 4];
+  if (vertical) css.push(`vertical-align:${vertical}`);
+  return css.join(';');
+}
 
 function listKind(snapshot: Snapshot, b: NonNullable<Para['bullet']>): 'ul' | 'ol' | 'task' {
   const type = String(b.listType || snapshot.lists?.[b.listId]?.listType || b.listId || '').toUpperCase();
@@ -53,17 +70,18 @@ function listKind(snapshot: Snapshot, b: NonNullable<Para['bullet']>): 'ul' | 'o
   return type.includes('ORDER') ? 'ol' : 'ul';
 }
 
-function inlineHtml(text: string, ts: Ts | undefined): string {
-  let html = esc(text).replace(/\t/g, '&emsp;').replace(/\v/g, '<br>');
+function inlineHtml(text: string, ts: Ts | undefined, editor: boolean): string {
+  let html = esc(text).replace(/\v/g, '<br>');
+  if (!editor) html = html.replace(/\t/g, '&emsp;');
   if (!ts) return html;
   const css: string[] = [];
   const cl = color(ts.cl?.rgb);
   const bg = color(ts.bg?.rgb);
-  if (cl && cl.toLowerCase() !== '#000000' && cl.toLowerCase() !== 'rgb(0,0,0)') css.push(`color:${cl}`);
+  if (cl) css.push(`color:${cl}`);
   if (bg) css.push(`background-color:${bg}`);
   // Кавычки в списке шрифтов — одинарные: двойные закрыли бы атрибут style.
   if (ts.ff) css.push(`font-family:${esc(ts.ff.replace(/;/g, '').replace(/"/g, "'"))}`);
-  if (ts.fs && ts.fs !== 11) css.push(`font-size:${Math.round(ts.fs * 100) / 100}pt`);
+  if (ts.fs) css.push(`font-size:${Math.round(ts.fs * 100) / 100}pt`);
   if (css.length) html = `<span style="${css.join(';')}">${html}</span>`;
   if (ts.va === 2) html = `<sub>${html}</sub>`;
   if (ts.va === 3) html = `<sup>${html}</sup>`;
@@ -90,7 +108,15 @@ function convert(snapshot: Snapshot, options: UniverHtmlOptions): string {
   const stream = String(body?.dataStream || '');
   if (!stream) return '';
   const paraAt = new Map((body?.paragraphs || []).map((p) => [p.startIndex, p]));
+  const sectionAt = new Map((body?.sectionBreaks || []).map((section) => [section.startIndex, section]));
   const links = (body?.customRanges || []).filter((r) => r.rangeType === HYPERLINK && r.properties?.url);
+  const fields = new Map((body?.customRanges || []).filter((r) => r.rangeType === 1 && ['PAGE', 'NUMPAGES'].includes(r.properties?.fieldType || '')).map((field) => [field.startIndex, field]));
+  const columnBreaks = new Set((body?.customRanges || []).filter((r) => r.properties?.breakType === 'column').map((r) => r.startIndex));
+  const linkUrls: Array<string | undefined> = [];
+  for (const link of links) {
+    const url = safeUrl(link.properties!.url!);
+    if (url) for (let i = Math.max(0, link.startIndex); i <= Math.min(link.endIndex, stream.length - 1); i += 1) linkUrls[i] ??= url;
+  }
   const blockAt = new Map((body?.customBlocks || []).map((b) => [b.startIndex, b.blockId]));
   const imageOf = options.image ?? ((source: string) => source);
 
@@ -99,10 +125,9 @@ function convert(snapshot: Snapshot, options: UniverHtmlOptions): string {
   const styles = new Array<Ts | undefined>(stream.length);
   for (const run of body?.textRuns || []) for (let i = Math.max(0, run.st); i < Math.min(run.ed, stream.length); i += 1) styles[i] = run.ts;
   const styleAt = (i: number): Ts | undefined => styles[i];
-  const linkAt = (i: number) => links.find((r) => r.startIndex <= i && i <= r.endIndex);
 
   // Строим абзацы и таблицы; списки сворачиваем после.
-  type Item = { kind: 'para'; tag: string; align: string; html: string; ps?: string; bullet?: { kind: 'ul' | 'ol' | 'task'; level: number; id?: string; start?: number; checked?: boolean } }
+  type Item = { kind: 'para'; tag: string; align: string; html: string; ps?: string; bullet?: ListItem }
     | { kind: 'raw'; html: string };
   const out: Item[] = [];
   // Стек таблиц: каждая — строки → ячейки → HTML абзацев внутри.
@@ -116,7 +141,7 @@ function convert(snapshot: Snapshot, options: UniverHtmlOptions): string {
 
   const flushText = () => {
     if (!pending) return;
-    let html = inlineHtml(pending, pendingTs);
+    let html = inlineHtml(pending, pendingTs, Boolean(options.editor));
     if (pendingLink) html = `<a href="${esc(pendingLink)}">${html}</a>`;
     inline += html;
     pending = '';
@@ -125,19 +150,35 @@ function convert(snapshot: Snapshot, options: UniverHtmlOptions): string {
   const endParagraph = (index: number) => {
     flushText();
     const p = paraAt.get(index);
-    const tag = NAMED_TAG[p?.paragraphStyle?.namedStyleType ?? 0] ?? 'p';
+    const outline = Number(p?.paragraphStyle?.outlineLevel);
+    const tag = NAMED_TAG[p?.paragraphStyle?.namedStyleType ?? 0] ?? (outline >= 0 && outline < 6 ? `h${outline + 1}` : 'p');
     const align = ALIGN[p?.paragraphStyle?.horizontalAlign ?? 0] ?? '';
     const bullet = p?.bullet ? {
       id: p.bullet.listId, start: p.bullet.startNumber, kind: listKind(snapshot, p.bullet), level: Math.max(0, Math.min(8, p.bullet.nestingLevel ?? 0)),
       checked: String(p.bullet.listType || '').toUpperCase() === 'CHECK_LIST_CHECKED',
+      format: snapshot.lists?.[p.bullet.listId]?.nestingLevel?.[p.bullet.nestingLevel ?? 0],
     } : undefined;
-    const ps = options.editor && p ? esc(JSON.stringify({ ...(p.paragraphStyle || {}), __id: p.paragraphId, __list: p.bullet?.listId })) : undefined;
+    const section = index >= 0 && index + 1 < stream.length - 1 ? sectionAt.get(index + 1) : undefined;
+    const ps = options.editor && p ? esc(JSON.stringify({ ...(p.paragraphStyle || {}), __id: p.paragraphId, __section: section })) : undefined;
     sink().push({ kind: 'para', tag: bullet ? 'p' : tag, align, html: inline, bullet, ps });
     inline = '';
   };
 
   for (let i = 0; i < stream.length; i += 1) {
+    const field = fields.get(i);
+    if (options.editor && field && field.endIndex >= i && field.endIndex < stream.length) {
+      flushText();
+      const cached = field.properties?.cachedResult || stream.slice(i + 1, field.endIndex) || '1';
+      inline += `<span data-word-field="${esc(JSON.stringify(field))}">${esc(cached)}</span>`;
+      i = field.endIndex;
+      continue;
+    }
     const ch = stream[i];
+    if (ch === '\v' && columnBreaks.has(i)) {
+      flushText();
+      inline += '<br data-break-type="column">';
+      continue;
+    }
     switch (ch) {
       case '\r': endParagraph(i); continue;
       case '\n': case '\0': flushText(); continue;
@@ -178,8 +219,7 @@ function convert(snapshot: Snapshot, options: UniverHtmlOptions): string {
       }
       default: {
         const ts = styleAt(i);
-        const link = linkAt(i)?.properties?.url;
-        const url = link ? safeUrl(link) || undefined : undefined;
+        const url = linkUrls[i];
         if (ts !== pendingTs || url !== pendingLink) { flushText(); pendingTs = ts; pendingLink = url; }
         pending += ch;
       }
@@ -205,21 +245,25 @@ function tableHtml(rows: Array<Array<{ html: string; src?: Record<string, unknow
   };
   const tableProps = props(source, 'tableRows');
   if (tableProps) delete tableProps.tableColumns;
+  const occupied: number[] = [];
   const body = rows.map((cells, r) => {
     const rowProps = props(source?.tableRows?.[r], 'tableCells');
     let col = 0;
     const tds = cells.map((cell) => {
+      while ((occupied[col] || 0) > r) col += 1;
       const src = cell.src || {};
       const span = Math.max(1, Number(src.columnSpan) || 1);
       const rspan = Math.max(1, Number(src.rowSpan) || 1);
       const w = widths.slice(col, col + span);
+      for (let k = 0; k < span; k += 1) occupied[col + k] = r + rspan;
       col += span;
       const bg = color((src.backgroundColor as { rgb?: string } | undefined)?.rgb);
+      const style = [bg ? `background-color:${bg}` : '', tableCellCss(src)].filter(Boolean).join(';');
       const attrs = [
         span > 1 ? ` colspan="${span}"` : '',
         rspan > 1 ? ` rowspan="${rspan}"` : '',
         editor && w.length === span && w.every((x) => x > 0) ? ` data-colwidth="${w.join(',')}"` : '',
-        bg ? ` style="background-color:${bg}"` : '',
+        style ? ` style="${esc(style)}"` : '',
         editor && cell.src ? ` data-cell="${esc(JSON.stringify(cell.src))}"` : '',
       ].join('');
       return `<td${attrs}>${cell.html || '<p></p>'}</td>`;
@@ -230,10 +274,13 @@ function tableHtml(rows: Array<Array<{ html: string; src?: Record<string, unknow
   return `<table${editor && tableProps ? ` data-table="${esc(JSON.stringify(tableProps))}"` : ''}>${cols}<tbody>${body}</tbody></table>`;
 }
 
+interface ListItem { kind: 'ul' | 'ol' | 'task'; level: number; id?: string; start?: number; checked?: boolean; format?: { glyphType?: number; glyphFormat?: string } }
+
 /** Абзацы → HTML, подряд идущие пункты списка — в ul/ol с вложенностью по nestingLevel. */
-function renderBlocks(items: Array<{ kind: 'para'; tag: string; align: string; html: string; ps?: string; bullet?: { kind: 'ul' | 'ol' | 'task'; level: number; id?: string; start?: number; checked?: boolean } } | { kind: 'raw'; html: string }>): string {
+function renderBlocks(items: Array<{ kind: 'para'; tag: string; align: string; html: string; ps?: string; bullet?: ListItem } | { kind: 'raw'; html: string }>): string {
   let html = '';
   const open: Array<{ kind: 'ul' | 'ol' | 'task'; level: number; id?: string }> = [];
+  const counters = new Map<string, number>();
   const closeTo = (level: number) => {
     while (open.length && open[open.length - 1].level > level) html += `</li></${tagOf(open.pop()!.kind)}>`;
   };
@@ -243,13 +290,18 @@ function renderBlocks(items: Array<{ kind: 'para'; tag: string; align: string; h
   const attrs = (item: { align: string; ps?: string }) => `${item.align ? ` style="text-align:${item.align}"` : ''}${item.ps ? ` data-ps="${item.ps}"` : ''}`;
   for (const item of items) {
     if (item.kind === 'para' && item.bullet) {
-      const { kind, level, id, start } = item.bullet;
+      const { kind, level, id, start, format } = item.bullet;
+      const key = `${id}:${level}`;
+      const number = start ?? counters.get(key);
+      if (kind === 'ol') counters.set(key, (number ?? 1) + 1);
       closeTo(level);
       const top = open[open.length - 1];
-      if (top && top.level === level && (top.kind !== kind || top.id !== id)) { html += `</li></${tagOf(open.pop()!.kind)}>`; }
+      if (top && top.level === level && (top.kind !== kind || top.id !== id || start !== undefined)) { html += `</li></${tagOf(open.pop()!.kind)}>`; }
       const cur = open[open.length - 1];
       if (!cur || cur.level < level) {
-        html += kind === 'ol' && Number.isInteger(start) ? `<ol start="${start}">` : openTag(kind);
+        const type = { 2: '1', 4: 'A', 5: 'a', 6: 'I', 7: 'i' }[Number(format?.glyphType) as 2 | 4 | 5 | 6 | 7];
+        const glyph = format?.glyphFormat;
+        html += kind === 'ol' ? `<ol${Number.isInteger(number) ? ` start="${number}"` : ''}${type ? ` type="${type}"` : ''}${glyph ? ` data-list-glyph="${esc(glyph)}"` : ''}>` : openTag(kind);
         open.push({ kind, level, id });
       } else {
         html += '</li>';
