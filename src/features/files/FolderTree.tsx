@@ -1,12 +1,13 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, HardDrive, MoreHorizontal, Users } from 'lucide-react';
+import { ChevronRight, FolderPlus, HardDrive, MoreHorizontal, PanelLeftClose, Upload, Users } from 'lucide-react';
 import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { displayName, useChatStore } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
 import { SearchField } from '@/shared/ui/SearchField';
+import { plural } from '@/shared/ui/format';
 import type { MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
-import { cachedFolder, folderChain, loadFolder, moveFile, moveFolder, prefetchFolder, renameItem, sharedPeople, type CloudFolder } from './api';
+import { cachedTreeFolder, folderChain, loadTreeFolder, moveFile, moveFolder, myId, prefetchFolder, renameItem, sharedPeople, type CloudFolder } from './api';
 
 /**
  * Дерево папок «Файлов» сбоку — как дерево в «Офисе»: корень «Мои файлы», папки раскрываются стрелкой (значок открытой и
@@ -25,7 +26,7 @@ function readOpen(): Set<string> {
 
 type MenuOpener = (folder: CloudFolder, anchor: MenuAnchor, path: CloudFolder[]) => void;
 
-export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
+export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, onUpload, onFold }: {
   /** Цепочка от корня до открытой папки. */
   trail: CloudFolder[];
   /** Открыть папку: путь от корня до неё (пустой — корень). */
@@ -34,24 +35,43 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
   onMoved?: () => void;
   /** Меню действий папки — то же, что у плитки справа. */
   onMenu?: MenuOpener;
+  /** Сколько папок и файлов в открытой папке — подпись рядом с заголовком. */
+  summary?: { folders: number; files: number } | null;
+  /** Шапка панели: новая папка, загрузка и сворачивание дерева. */
+  onCreate: () => void;
+  onUpload: () => void;
+  onFold: () => void;
 }) {
   // Раскрытое руками (запоминается) и свёрнутое руками из пути к открытой папке (на время работы).
   const [userOpen, setUserOpen] = useState<Set<string>>(readOpen);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [children, setChildren] = useState<Record<string, CloudFolder[]>>((): Record<string, CloudFolder[]> => {
-    const root = cachedFolder(null);
-    return root ? { '': root.folders } : {};
+    // Что уже лежит в кэше — показываем сразу: иначе раскрытые папки подгружаются после монтирования,
+    // строки прыгают, а верхние папки на миг оказываются далеко друг от друга.
+    const map: Record<string, CloudFolder[]> = {};
+    const root = cachedTreeFolder(null);
+    if (root) map[''] = root;
+    for (const id of readOpen()) {
+      const d = cachedTreeFolder(id);
+      if (d) map[id] = d;
+    }
+    for (const f of trail.slice(0, -1)) {
+      const d = cachedTreeFolder(f.id);
+      if (d) map[f.id] = d;
+    }
+    return map;
   });
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
 
   const asked = useRef(new Set<string>());
   const [retryTick, setRetryTick] = useState(0);
-  const load = useCallback(async (id: string | null) => {
+  const load = useCallback(async (id: string | null, force = false) => {
     try {
-      const d = await loadFolder(id);
-      setChildren((cur) => ({ ...cur, [id || '']: d.folders }));
+      const d = await loadTreeFolder(id, { force });
+      setChildren((cur) => ({ ...cur, [id || '']: d }));
     } catch {
       // Нет связи — оставим, что было, и попробуем ещё раз через несколько секунд (а не по кругу без паузы).
       window.setTimeout(() => { if (id) asked.current.delete(id); setRetryTick((n) => n + 1); }, 4000);
@@ -78,7 +98,7 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
     return realtime.subscribe((event) => {
       if (event.type !== 'cloud_changed') return;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => { void load(null); open.forEach((id) => void load(id)); }, 500);
+      timer = window.setTimeout(() => { void load(null, true); open.forEach((id) => void load(id, true)); }, 500);
     });
   }, [load, open]);
 
@@ -93,6 +113,25 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
 
   const current = trail[trail.length - 1]?.id ?? null;
 
+  // Текущая папка всегда на виду: при открытии по ссылке дерево подкручивается к её строке.
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>('.nftr-row[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [current]);
+
+  /** Стрелки ходят по строкам дерева, как в списках «Почты» и «Задач»: вверх/вниз, Home/End. */
+  const onNavKey = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.nftr-row');
+    if (!row || !navRef.current) return;
+    const rows = [...navRef.current.querySelectorAll<HTMLElement>('.nftr-row')].filter((r) => r.offsetParent !== null);
+    const from = rows.indexOf(row);
+    if (from < 0) return;
+    e.preventDefault();
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, from + (e.key === 'ArrowDown' ? 1 : -1)));
+    rows[to]?.focus();
+  };
+
   const drop = async (e: React.DragEvent, dest: CloudFolder | null) => {
     setDropOn(null);
     const raw = e.dataTransfer.getData(DRAG_TYPE);
@@ -103,7 +142,7 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
       if (kind === 'folder' && id === dest?.id) return;
       if (kind === 'file') await moveFile(id, dest?.id ?? null); else await moveFolder(id, dest?.id ?? null);
       showToast(`Перемещено в «${dest?.name || 'Мои файлы'}»`, 'success');
-      void load(dest?.id ?? null);
+      void load(dest?.id ?? null, true);
       onMoved?.();
     } catch {
       showToast('Не переместил — нет прав на папку или нет связи с сервером.', 'error');
@@ -129,29 +168,58 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu }: {
 
   return (
     <RenameCtx.Provider value={renameApi}>
-    <nav className="nftr" aria-label="Папки">
-      <SearchField className="nftr-search" value={query} onChange={setQuery} placeholder="Найти папку" />
-      {query.trim().length >= 2 ? (
-        <TreeSearch query={query.trim()} onOpen={onOpen} onMenu={onMenu} current={current} />
-      ) : (
-        <>
-          <button
-            type="button"
-            className="nftr-row"
-            aria-current={current === null ? 'page' : undefined}
-            data-drop={dropOn === 'root' ? 'true' : undefined}
-            style={{ '--depth': 0 } as React.CSSProperties}
-            onClick={() => onOpen([])}
-            {...dropProps(null, 'root')}
-          >
-            <span className="nftr-twist" aria-hidden="true" />
-            <HardDrive size={16} aria-hidden="true" />
-            <span className="nftr-label">Мои файлы</span>
+    <div className="nftr">
+      <header className="nftr-head">
+        <div className="nftr-title">
+          <h1>Файлы</h1>
+          <span className="nftr-total">
+            {summary
+              ? summary.folders > 0
+                ? `${summary.folders} ${plural(summary.folders, ['папка', 'папки', 'папок'])}`
+                : summary.files > 0
+                  ? `${summary.files} ${plural(summary.files, ['файл', 'файла', 'файлов'])}`
+                  : 'пусто'
+              : ''}
+          </span>
+          <button type="button" className="nx-primary nftr-new" onClick={onCreate}>
+            <FolderPlus size={16} aria-hidden="true" /> <span className="nftr-new-label">Папка</span>
           </button>
-          <Level parent="" path={[]} depth={1} childrenOf={children} open={open} current={current} dropOn={dropOn} onToggle={toggle} onOpen={onOpen} onMenu={onMenu} dropProps={dropProps} />
-        </>
-      )}
-    </nav>
+        </div>
+        <div className="nftr-tools">
+          <SearchField className="nftr-search" value={query} onChange={setQuery} placeholder="Найти папку" />
+          <button type="button" className="nx-ghost nftr-tool" onClick={onUpload} title="Загрузить в открытую папку" aria-label="Загрузить">
+            <Upload size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="nx-ghost nftr-tool" onClick={onFold}
+            title="Скрыть дерево папок (Ctrl+Shift+D)" aria-label="Скрыть дерево папок" aria-keyshortcuts="Control+Shift+D">
+            <PanelLeftClose size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+      <nav className="nftr-list" aria-label="Папки" ref={navRef} onKeyDown={onNavKey}>
+        {query.trim().length >= 2 ? (
+          <TreeSearch query={query.trim()} onOpen={onOpen} onMenu={onMenu} current={current} />
+        ) : (
+          <>
+            <button
+              type="button"
+              className="nftr-row"
+              data-folder-row="root"
+              aria-current={current === null ? 'page' : undefined}
+              data-drop={dropOn === 'root' ? 'true' : undefined}
+              style={{ '--depth': 0 } as React.CSSProperties}
+              onClick={() => onOpen([])}
+              {...dropProps(null, 'root')}
+            >
+              <span className="nftr-twist" aria-hidden="true" />
+              <HardDrive size={16} aria-hidden="true" />
+              <span className="nftr-label">Мои файлы</span>
+            </button>
+            <Level parent="" path={[]} depth={1} childrenOf={children} open={open} current={current} dropOn={dropOn} onToggle={toggle} onOpen={onOpen} onMenu={onMenu} dropProps={dropProps} />
+          </>
+        )}
+      </nav>
+    </div>
     </RenameCtx.Provider>
   );
 }
@@ -209,6 +277,7 @@ function Row({ folder, path, depth, isOpen, leaf, current, dropOn, onToggle, onO
       className="nftr-row"
       role="button"
       tabIndex={0}
+      data-folder-row={folder.id}
       aria-current={current === folder.id ? 'page' : undefined}
       aria-expanded={leaf || !onToggle ? undefined : isOpen}
       data-drop={dropOn === `f:${folder.id}` ? 'true' : undefined}
@@ -218,7 +287,11 @@ function Row({ folder, path, depth, isOpen, leaf, current, dropOn, onToggle, onO
       onContextMenu={(e) => { if (!onMenu) return; e.preventDefault(); onMenu(folder, { x: e.clientX, y: e.clientY }, path); }}
       onKeyDown={(e) => {
         if (renaming) return;
-        if (e.key === 'F2') { e.preventDefault(); rename.start(folder.id); }
+        if (e.key === 'F2') {
+          e.preventDefault();
+          if (String(folder.ownerId) === myId()) rename.start(folder.id);
+          else showToast('Переименовать может только владелец', 'info');
+        }
         else if (e.key === 'Enter') onOpen(path);
         else if (e.key === 'ArrowRight' && !isOpen) onToggle?.(folder.id);
         else if (e.key === 'ArrowLeft' && isOpen) onToggle?.(folder.id);

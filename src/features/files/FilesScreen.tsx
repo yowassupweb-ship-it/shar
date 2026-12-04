@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { showToast } from '@/shared/ui/Toast';
 import { useShellOptions } from '@/shared/shell/ShellContext';
-import { Bot, Check, ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Bot, Check, ChevronDown, FolderPlus, PanelLeftOpen, Upload } from 'lucide-react';
 import { FolderTree } from './FolderTree';
 import Splitter from '@/shared/ui/Splitter';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -65,6 +65,8 @@ export default function FilesScreen() {
   const [sectionMenu, setSectionMenu] = useState<MenuAnchor | null>(null);
   const cloudMenu = useRef<CloudMenuApi | null>(null);
   const splitRef = useRef<HTMLDivElement>(null);
+  /** Сколько папок и файлов в открытой папке — для заголовка боковой панели, как счётчик в «Задачах». */
+  const [summary, setSummary] = useState<{ folders: number; files: number } | null>(null);
   // Дерево папок сбоку (как в «Офисе»): показать или скрыть — кнопкой у пути или Ctrl+Shift+D; помним на устройстве.
   const [treeOpen, setTreeOpen] = useState<boolean>(() => { try { return localStorage.getItem('nf:tree-v2') !== '0'; } catch { return true; } });
   const toggleTree = useCallback(() => setTreeOpen((v) => { const next = !v; try { localStorage.setItem('nf:tree-v2', next ? '1' : '0'); } catch { /* без памяти */ } return next; }), []);
@@ -147,7 +149,7 @@ export default function FilesScreen() {
         aria-label={`Раздел: ${current.label}`}
         onClick={(e) => setSectionMenu({ element: e.currentTarget, align: 'start' })}
       >
-        <span>{current.label}</span><ChevronDown size={14} aria-hidden="true" />
+        <span>Файлы</span><ChevronDown size={14} aria-hidden="true" />
       </button>
       {sectionMenu && (
         <Menu anchor={sectionMenu} label="Раздел файлов" onClose={() => setSectionMenu(null)}>
@@ -162,27 +164,37 @@ export default function FilesScreen() {
   return (
     <main className="nfn" aria-label="Файлы">
       {view.kind === 'cloud' && (
-        <div className="nf-split" ref={splitRef} data-tree={treeOpen ? 'true' : undefined}>
-          {treeOpen && (
+        <div className="nf-split" ref={splitRef} data-folded={treeOpen ? undefined : 'true'}>
+          {treeOpen ? (
             <aside className="nf-side" aria-label="Дерево папок">
-              <FolderTree trail={trail} onOpen={(path) => { setTrail(path); go({ kind: 'cloud', folderId: path[path.length - 1]?.id ?? null }); }}
+              <FolderTree trail={trail} summary={summary}
+                onCreate={() => cloudMenu.current?.createFolder()}
+                onUpload={() => cloudMenu.current?.uploadFiles()}
+                onFold={toggleTree}
+                onOpen={(path) => { setTrail(path); go({ kind: 'cloud', folderId: path[path.length - 1]?.id ?? null }); }}
                 onMenu={(folder, anchor, path) => cloudMenu.current?.openFolder(folder, anchor, path)} />
+            </aside>
+          ) : (
+            <aside className="nf-side nf-side-rail" aria-label="Дерево папок свёрнуто">
+              <button type="button" className="nf-rail-btn" onClick={toggleTree}
+                title="Показать дерево папок (Ctrl+Shift+D)" aria-label="Показать дерево папок" aria-keyshortcuts="Control+Shift+D">
+                <PanelLeftOpen size={18} aria-hidden="true" />
+              </button>
+              <button type="button" className="nf-rail-btn" onClick={() => cloudMenu.current?.createFolder()}
+                title="Новая папка здесь" aria-label="Новая папка здесь"><FolderPlus size={16} aria-hidden="true" /></button>
+              <button type="button" className="nf-rail-btn" onClick={() => cloudMenu.current?.uploadFiles()}
+                title="Загрузить в эту папку" aria-label="Загрузить в эту папку"><Upload size={16} aria-hidden="true" /></button>
             </aside>
           )}
           {treeOpen && <Splitter containerRef={splitRef} cssVar="--nf-side" storageKey="nf:tree-width" min={200} max={520} initial={260} label="Ширина дерева папок" />}
           <CloudView
             lead={lead}
-            tools={(
-              <button type="button" className="nx-icon-btn nf-tree-toggle" onClick={toggleTree} aria-pressed={treeOpen}
-                title={treeOpen ? 'Скрыть дерево папок (Ctrl+Shift+D)' : 'Показать дерево папок (Ctrl+Shift+D)'} aria-label={treeOpen ? 'Скрыть дерево папок' : 'Показать дерево папок'}>
-                {treeOpen ? <PanelLeftClose size={17} aria-hidden="true" /> : <PanelLeftOpen size={17} aria-hidden="true" />}
-              </button>
-            )}
             trail={trail}
             onOpenFolder={openFolder}
             onCrumb={crumb}
             highlightId={highlight}
             menuApi={cloudMenu}
+            onSummary={setSummary}
           />
         </div>
       )}

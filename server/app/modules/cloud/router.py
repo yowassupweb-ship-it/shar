@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from datetime import datetime
 from typing import List, Optional
@@ -21,6 +22,49 @@ from app.modules.chats.inline import _externalize_inline
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+# Короткий кэш списков облака. Файлы и папки читаются чаще, чем меняются; один и тот же список
+# запрашивают дерево, содержимое и вторая вкладка. Любое изменение облака сбрасывает кэш целиком.
+_FOLDER_CACHE: dict[tuple, tuple[float, object]] = {}
+_FILE_CACHE: dict[tuple, tuple[float, object]] = {}
+_DEPT_CACHE: dict[str, tuple[float, Optional[str]]] = {}
+_CACHE_TTL = 300.0
+_DEPT_TTL = 60.0
+_CACHE_MAX = 256
+
+
+def _cache_get(cache: dict, key: tuple):
+    hit = cache.get(key)
+    if not hit:
+        return None
+    if time.monotonic() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    cache.pop(key, None)
+    return None
+
+
+def _cache_put(cache: dict, key: tuple, value) -> None:
+    if len(cache) >= _CACHE_MAX:
+        oldest = min(list(cache), key=lambda k: cache[k][0])
+        cache.pop(oldest, None)
+    cache[key] = (time.monotonic(), value)
+
+
+def _cloud_cache_clear() -> None:
+    _FOLDER_CACHE.clear()
+    _FILE_CACHE.clear()
+
+
+def _user_department(user_id: str) -> Optional[str]:
+    hit = _DEPT_CACHE.get(user_id)
+    if hit and time.monotonic() - hit[0] < _DEPT_TTL:
+        return hit[1]
+    user = db.get_user(user_id)
+    dept = user.get('department') if user else None
+    if len(_DEPT_CACHE) >= 5000:
+        _DEPT_CACHE.clear()
+    _DEPT_CACHE[user_id] = (time.monotonic(), dept)
+    return dept
 
 
 class CloudFolderCreate(BaseModel):
@@ -129,6 +173,7 @@ def _cloud_audience(folder_id: Optional[str], *items: Optional[dict]) -> set:
 
 def _cloud_changed(folder_id: Optional[str], *items: Optional[dict], extra_folders: tuple = ()) -> None:
     """Сообщить заинтересованным, что содержимое папки изменилось. Никогда не ломает запрос."""
+    _cloud_cache_clear()
     try:
         audience = _cloud_audience(folder_id, *items)
         for other in extra_folders:  # перенос: и откуда, и куда
@@ -140,12 +185,18 @@ def _cloud_changed(folder_id: Optional[str], *items: Optional[dict], extra_folde
 
 
 @router.get("/api/cloud/folders")
-def get_cloud_folders(parentId: Optional[str] = None, me: Identity = Depends(current_identity)):
+def get_cloud_folders(parentId: Optional[str] = None, lite: bool = False, me: Identity = Depends(current_identity)):
     userId = me.user_id  # владелец — вошедший, не параметр запроса
-    user = db.get_user(userId)
-    user_dept = user.get('department') if user else None
-    folders = db.get_cloud_folders(userId, parentId, user_dept=user_dept)
-    return snake_to_camel(folders)
+    user_dept = _user_department(userId)
+    key = ('folders', userId, parentId or '', bool(lite), user_dept or '')
+    cached = _cache_get(_FOLDER_CACHE, key)
+    if cached is not None:
+        return cached
+    folders = db.get_cloud_folders(userId, parentId, user_dept=user_dept, lite=lite)
+    result = snake_to_camel(folders)
+    if result and len(result) <= 1000:  # пустой/огромный список не кэшируем
+        _cache_put(_FOLDER_CACHE, key, result)
+    return result
 
 
 @router.post("/api/cloud/folders")
@@ -359,11 +410,17 @@ def cloud_files_dims(body: dict = Body(...), me: Identity = Depends(current_iden
 @router.get("/api/cloud/files")
 def get_cloud_files(folderId: Optional[str] = None, allFiles: bool = False, me: Identity = Depends(current_identity)):
     userId = me.user_id  # владелец — вошедший, не параметр запроса
+    user_dept = _user_department(userId)
+    key = ('files', userId, folderId or '', bool(allFiles), user_dept or '')
+    cached = _cache_get(_FILE_CACHE, key)
+    if cached is not None:
+        return cached
     try:
-        user = db.get_user(userId)
-        user_dept = user.get('department') if user else None
         files = db.get_cloud_files(userId, folderId, user_dept=user_dept, all_files=allFiles)
-        return snake_to_camel(files)
+        result = snake_to_camel(files)
+        if result and len(result) <= 1000:
+            _cache_put(_FILE_CACHE, key, result)
+        return result
     except Exception as exc:
         logger.error(f"[cloud/files] GET error userId={userId} folderId={folderId}: {exc}", exc_info=True)
         raise HTTPException(status_code=500, detail="Не удалось получить файлы")

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Folder, Pin, Users } from 'lucide-react';
 import { thumbUrl } from '@/shared/ui/media';
 import { fileUrl, kindOf, sharedPeople, type CloudFolder } from './api';
@@ -9,7 +10,7 @@ import { FileGlyph } from './FileGlyph';
  * только документы — сетка 3×3 значков; пусто — надпись «Пусто». Вложенные папки сервер кладёт в превью без адреса
  * (fileType «folder») — они рисуются значком папки, иначе папка из одних папок выглядела бы пустой.
  */
-export function FolderTile({ folder }: { folder: CloudFolder }) {
+export const FolderTile = memo(function FolderTile({ folder }: { folder: CloudFolder }) {
   const files = (folder.previewFiles || []).filter((p) => p.url || p.fileType === 'folder');
   const empty = (folder.fileCount ?? files.length) === 0 || !files.length;
   const featured = files.find((p) => p.url && kindOf(p.name, p.fileType) === 'image');
@@ -41,4 +42,4 @@ export function FolderTile({ folder }: { folder: CloudFolder }) {
       {sharedPeople(folder).length > 0 && <span className="nft-badge" data-pos="shared" aria-label="Общая"><Users size={10} /></span>}
     </span>
   );
-}
+});

@@ -4,7 +4,7 @@ import { realtime } from '@/shared/realtime/realtime';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
   AlertCircle, Check, Archive, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, Files, ExternalLink, Folder, FolderInput, FolderPlus, Link2,
-  FileUp, Filter, FolderTree, History, Info, Mail, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, Send, Trash2, Upload, Users, PenLine, X } from 'lucide-react';
+  FileUp, Filter, FolderTree, History, Info, Mail, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, Send, SquareCheck, Trash2, Upload, Users, PenLine, X } from 'lucide-react';
 import { CChevronDown, CFilter, CFolderPlus, CSort, CUpload } from '@/shared/ui/ContourIcons';
 import { showToast } from '@/shared/ui/Toast';
 import { AgentMenuItems } from '@/shared/core/AgentMenuItems';
@@ -37,8 +37,8 @@ const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 /**
  * «Мои файлы»: папки и файлы облака. Сетка или список, поиск по текущей
  * папке, загрузка кнопкой и перетаскиванием, действия — меню по ⋯, правому
- * клику и долгому нажатию. Менять и удалять может владелец и те, кому дали
- * редактирование; остальным — открыть, скачать, отправить.
+ * клику и долгому нажатию. Содержимое меняет владелец и те, кому дали
+ * редактирование; имя, папку и удаление — только владелец.
  */
 
 type Filter = 'all' | 'image' | 'video' | 'doc';
@@ -53,6 +53,8 @@ const FOLDER_COLORS = ['#ff6b6b', '#ff9f43', '#f6c945', '#52c878', '#45c6c8', '#
 
 const canEdit = (it: { ownerId: string; editAccess?: string[] }) =>
   String(it.ownerId) === myId() || (it.editAccess || []).map(String).includes(myId());
+/** Удаление на сервере — только владельцу: право правки даёт менять содержимое, но не стирать чужое. */
+const canDelete = (it: { ownerId: string }) => String(it.ownerId) === myId();
 
 type SortId = 'new' | 'old' | 'name' | 'nameDesc' | 'big' | 'small';
 const SORT_KEY = 'nf:sort';
@@ -73,14 +75,19 @@ function readSort(): SortId {
 }
 
 /** Открыть меню действий папки снаружи (дерево папок): то же меню, что у плитки. path — путь к папке от корня. */
-export interface CloudMenuApi { openFolder: (folder: CloudFolder, anchor: MenuAnchor, path: CloudFolder[]) => void }
+export interface CloudMenuApi {
+  openFolder: (folder: CloudFolder, anchor: MenuAnchor, path: CloudFolder[]) => void;
+  /** Действия шапки дерева: новая папка и загрузка — в открытую сейчас папку. */
+  createFolder: () => void;
+  uploadFiles: () => void;
+}
 
-export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, highlightId, menuApi }: {
+export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highlightId, menuApi, onSummary }: {
   lead?: ReactNode;
-  /** Кнопка слева от пути (показать или скрыть дерево папок). */
-  tools?: ReactNode;
   /** Сюда CloudView кладёт открытие своего меню — для дерева папок. */
   menuApi?: React.MutableRefObject<CloudMenuApi | null>;
+  /** Сколько папок и файлов в открытой папке — для заголовка боковой панели. */
+  onSummary?: (s: { folders: number; files: number }) => void;
   trail: CloudFolder[];
   onOpenFolder: (f: CloudFolder) => void;
   onCrumb: (index: number) => void;
@@ -93,9 +100,14 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<{ target: Target; anchor: MenuAnchor; path?: CloudFolder[] } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!menuApi) return undefined;
-    menuApi.current = { openFolder: (folder, anchor, path) => setMenu({ target: { kind: 'folder', item: folder }, anchor, path }) };
+    menuApi.current = {
+      openFolder: (folder, anchor, path) => setMenu({ target: { kind: 'folder', item: folder }, anchor, path }),
+      createFolder: () => setCreating(true),
+      uploadFiles: () => fileInput.current?.click(),
+    };
     return () => { menuApi.current = null; };
   }, [menuApi]);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -106,16 +118,15 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; start: number } | null>(null);
   /** Документ во встроенном просмотре (PDF, Word, Excel, CSV, текст, HTML). */
   const [doc, setDoc] = useState<FileRef | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const users = useChatStore((s) => s.users);
 
   // Какая папка открыта сейчас. Ответ на запрос другой папки (корня, который грузился, пока из адреса разбиралась
   // цепочка ?file=…) приходит позже и без этой проверки затирал бы содержимое — в крошках одна папка, в окне другая.
   const openFolderId = useRef(folderId);
   openFolderId.current = folderId;
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     try {
-      const d = await loadFolder(folderId);
+      const d = await loadFolder(folderId, { force });
       if (openFolderId.current !== folderId) return;
       setData(d);
       setPhase('ready');
@@ -131,6 +142,11 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
     setQuery('');
     void refresh();
   }, [folderId, refresh]);
+
+  // Счётчик для заголовка дерева: сколько папок и файлов в открытой папке.
+  useEffect(() => {
+    if (data) onSummary?.({ folders: data.folders.length, files: data.files.length });
+  }, [data, onSummary]);
 
   // Живое обновление: другой человек (или другое устройство) добавил, переименовал, перенёс или удалил файл —
   // открытая папка перечитывается сама, без ручного обновления страницы. Событие приходит без данных.
@@ -220,7 +236,7 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
     };
     await Promise.all([worker(), worker()]);
     if (failed) showToast(`Не загрузилось файлов: ${failed}. Проверьте связь и попробуйте ещё раз.`, 'error');
-    void refresh();
+    void refresh(true);
   };
 
   // ── Действия ──────────────────────────────────────────────────────────────
@@ -233,7 +249,7 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
       files: d.files.map((f) => (t.kind === 'file' && f.id === t.item.id ? { ...f, name: n } : f)),
     } : d));
     apply(clean);
-    try { await renameItem(t.kind, t.item.id, clean); void refresh(); } catch { apply(t.item.name); showToast('Не переименовал — нет связи с сервером.', 'error'); }
+    try { await renameItem(t.kind, t.item.id, clean); void refresh(true); } catch { apply(t.item.name); showToast('Не переименовал — нет связи с сервером.', 'error'); }
   };
 
   const commitCreate = async (name: string) => {
@@ -243,27 +259,27 @@ export default function CloudView({ lead, tools, trail, onOpenFolder, onCrumb, h
     try {
       const f = await createFolder(clean, folderId);
       setData((d) => (d ? { ...d, folders: [...d.folders, f] } : d));
-      void refresh();
+      void refresh(true);
     } catch { showToast('Папка не создалась — нет связи с сервером.', 'error'); }
   };
 
   const remove = async (t: Target) => {
     const ok = await askConfirm({
       title: t.kind === 'folder' ? `Удалить папку «${t.item.name}»?` : `Удалить «${t.item.name}»?`,
-      text: t.kind === 'folder' ? 'Папка удалится вместе со всем содержимым. Вернуть не получится.' : 'Файл пропадёт у всех, кому он открыт. Вернуть не получится.',
+      text: t.kind === 'folder' ? 'Папка и её подпапки исчезнут. Файлы из них останутся в «Моих файлах» — на верхнем уровне. Вернуть папку не получится.' : 'Файл пропадёт у всех, кому он открыт. Вернуть не получится.',
       confirm: 'Удалить',
       tone: 'danger',
     });
     if (!ok) return;
     const before = data;
     setData((d) => (d ? { folders: d.folders.filter((f) => f.id !== t.item.id), files: d.files.filter((f) => f.id !== t.item.id) } : d));
-    try { await deleteItem(t.kind, t.item.id); void refresh(); } catch { setData(before); showToast('Не удалил — нет прав или нет связи с сервером.', 'error'); }
+    try { await deleteItem(t.kind, t.item.id); void refresh(true); } catch { setData(before); showToast('Не удалил — нет прав или нет связи с сервером.', 'error'); }
   };
 
   const togglePin = async (f: CloudFolder) => {
     setData((d) => (d ? { ...d, folders: d.folders.map((x) => (x.id === f.id ? { ...x, isPinned: !f.isPinned } : x)) } : d));
     await pinFolder(f.id, !f.isPinned);
-    void refresh();
+    void refresh(true);
   };
 
   const recolor = async (f: CloudFolder, color: string | null) => {
@@ -372,11 +388,53 @@ ${url}` });
     showToast(res.failed ? `Скачано: ${res.saved}, не удалось: ${res.failed}` : `Скачано файлов: ${res.saved}`, res.failed ? 'error' : 'success');
   };
 
+  /** Удалить всё выбранное разом. Чужое (с правом правки, но не своё) не трогаем — сервер такое всё равно не удалит. */
+  const deletableSelected = () => [
+    ...selectedFolders().filter(canDelete).map((item) => ({ kind: 'folder' as const, item })),
+    ...selectedFiles().filter(canDelete).map((item) => ({ kind: 'file' as const, item })),
+  ];
+  const removeSelected = async () => {
+    const targets = deletableSelected();
+    if (!targets.length) return;
+    const ok = await askConfirm({
+      title: `Удалить выбранное: ${targets.length}?`,
+      text: 'Выбранные файлы и папки исчезнут из списка. Файлы из удалённых папок останутся в «Моих файлах» — на верхнем уровне. Вернуть не получится.',
+      confirm: 'Удалить',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    const ids = new Set(targets.map((t) => t.item.id));
+    setData((d) => (d ? {
+      folders: d.folders.filter((f) => !ids.has(f.id)),
+      files: d.files.filter((f) => !ids.has(f.id)),
+    } : d));
+    setSelected((cur) => {
+      const next = { ...cur };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+    let failed = 0;
+    for (const t of targets) {
+      try { await deleteItem(t.kind, t.item.id); } catch { failed += 1; }
+    }
+    showToast(failed ? `Удалено: ${targets.length - failed}, не удалось: ${failed}` : `Удалено: ${targets.length}`, failed ? 'error' : 'success');
+    void refresh(true);
+  };
+  // Обработчик Esc/Ctrl+A/F2 подписан один раз: удаление берём из свежего замыкания через ref.
+  const removeSelectedRef = useRef(removeSelected);
+  removeSelectedRef.current = removeSelected;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (e.key === 'Escape' && Object.keys(selectedRef.current).length) { setSelected({}); return; }
+      // Delete/Backspace — удалить всё выбранное, как в Проводнике. Подтверждение спросим уже внутри.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && Object.keys(selectedRef.current).length && !live.current.busy) {
+        e.preventDefault();
+        void removeSelectedRef.current();
+        return;
+      }
       // F2 — переименовать: выбранный элемент (если он один) или тот, на котором фокус. Как в Проводнике.
       if (e.key === 'F2' && !e.ctrlKey && !e.altKey && !live.current.busy) {
         const picked = Object.keys(selectedRef.current);
@@ -384,8 +442,8 @@ ${url}` });
         const item = id ? [...itemsRef.current.folders, ...itemsRef.current.files].find((x) => x.id === id) : undefined;
         if (item) {
           e.preventDefault();
-          if (canEdit(item)) setRenaming(item.id);
-          else showToast('Переименовать может владелец или тот, у кого есть право правки', 'info');
+          if (canDelete(item)) setRenaming(item.id);
+          else showToast('Переименовать может только владелец', 'info');
         }
         return;
       }
@@ -486,7 +544,7 @@ ${url}` });
       patchFolderCache(folderId, (d) => ({ ...d, files: d.files.map((x) => (x.id === saved.id ? { ...x, ...saved } : x)) }));
       setDims((cur) => { const next = { ...cur }; delete next[f.id]; return next; });
       showToast('Файл заменён — прежняя версия в истории', 'success');
-      void refresh();
+      void refresh(true);
     } catch {
       showToast('Не заменил — нет права на файл или нет связи с сервером.', 'error');
     }
@@ -554,7 +612,7 @@ ${url}` });
     try {
       if (t.kind === 'file') await moveFile(t.item.id, dest); else await moveFolder(t.item.id, dest);
       showToast(`«${t.item.name}» — в «${destName}»`, 'success');
-      void refresh();
+      void refresh(true);
     } catch {
       setData(before);
       showToast('Не переместил — нет прав на папку или нет связи с сервером.', 'error');
@@ -562,7 +620,7 @@ ${url}` });
   };
 
   const dragSource = (t: Target) => ({
-    draggable: canEdit(t.item) && renaming !== t.item.id,
+    draggable: canDelete(t.item) && renaming !== t.item.id,
     onDragStart: (e: React.DragEvent) => {
       dragged.current = t;
       e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: t.kind, id: t.item.id }));
@@ -660,7 +718,12 @@ ${url}` });
         <p>{q || filter !== 'all' ? 'Попробуйте другой запрос или снимите фильтр.' : 'Перетащите сюда файлы или нажмите «Загрузить».'}</p>
         {q || filter !== 'all'
           ? <button type="button" className="nx-ghost" onClick={() => { setQuery(''); setFilter('all'); }}>Сбросить</button>
-          : <button type="button" className="nx-primary" onClick={() => fileInput.current?.click()}><Upload size={16} aria-hidden="true" /> Загрузить</button>}
+          : (
+            <div className="nf-empty-actions">
+              <button type="button" className="nx-primary" onClick={() => fileInput.current?.click()}><Upload size={16} aria-hidden="true" /> Загрузить</button>
+              <button type="button" className="nx-ghost" onClick={() => setCreating(true)}><FolderPlus size={16} aria-hidden="true" /> Новая папка</button>
+            </div>
+          )}
       </div>
     );
   } else {
@@ -777,7 +840,7 @@ ${url}` });
     >
       <header className="nf-bar">
         <div className="nf-left">
-        {tools}
+        {lead}
         <nav className="nf-crumbs" aria-label="Путь">
           {trail.length > 0 && <button type="button" className="nf-crumb" data-drop={dropKey === 'root' ? 'true' : undefined} onClick={() => onCrumb(-1)} {...dropTarget(null, 'Мои файлы', 'root')}>Мои файлы</button>}
           {trail.map((f, i) => (
@@ -787,7 +850,6 @@ ${url}` });
             </span>
           ))}
         </nav>
-        {trail.length === 0 && lead}
         </div>
         <SearchField className="nf-search" value={query} onChange={setQuery} placeholder="Поиск в папке" />
         {/* Шапка — круглые кнопки со своими контурными значками (ContourIcons), подписи — в подсказках. Выбранный фильтр
@@ -819,14 +881,24 @@ ${url}` });
       {selectedCount > 0 && (
         <div className="nf-selbar" role="toolbar" aria-label="Выбранное">
           <span className="nf-selbar-count">Выбрано: {selectedCount}</span>
-          <button type="button" className="nx-primary nf-selbar-btn" aria-haspopup="menu" aria-expanded={Boolean(downloadMenu)} onClick={(e) => setDownloadMenu({ element: e.currentTarget, align: 'start', side: 'above' })}>
-            <Download size={15} aria-hidden="true" /> Скачать <ChevronDown size={13} aria-hidden="true" />
+          <button type="button" className="nx-primary nf-selbar-btn" aria-label="Скачать выбранное" aria-haspopup="menu" aria-expanded={Boolean(downloadMenu)} onClick={(e) => setDownloadMenu({ element: e.currentTarget, align: 'start', side: 'above' })}>
+            <Download size={15} aria-hidden="true" /> <span className="nf-selbar-label">Скачать</span> <ChevronDown size={13} aria-hidden="true" />
           </button>
-          <button type="button" className="nx-ghost nf-selbar-btn" title="Пути выбранного — списком, по строке на файл (удобно дать агенту)"
-            onClick={() => void copyText([...selectedFolders().map((f) => pathOf({ kind: 'folder', item: f })), ...selectedFiles().map((f) => pathOf({ kind: 'file', item: f }))].join('\n'), `Скопированы пути: ${selectedCount}`)}>
-            <FolderTree size={15} aria-hidden="true" /> Пути
+          <button type="button" className="nx-ghost nf-selbar-btn" aria-label={selectedCount === 1 ? 'Скопировать путь' : 'Скопировать пути'}
+            title={selectedCount === 1 ? 'Скопировать путь файла или папки' : 'Скопировать пути выбранного — по строке на элемент'}
+            onClick={() => void copyText([...selectedFolders().map((f) => pathOf({ kind: 'folder', item: f })), ...selectedFiles().map((f) => pathOf({ kind: 'file', item: f }))].join('\n'), selectedCount === 1 ? 'Путь скопирован' : `Скопированы пути: ${selectedCount}`)}>
+            <FolderTree size={15} aria-hidden="true" /> <span className="nf-selbar-label">{selectedCount === 1 ? 'Скопировать путь' : 'Скопировать пути'}</span>
           </button>
-          <button type="button" className="nx-ghost nf-selbar-btn" onClick={() => setSelected(Object.fromEntries(ordered.map((x) => [x.id, x.kind])))} disabled={selectedCount === ordered.length}>Выбрать все</button>
+          <button type="button" className="nx-ghost nf-selbar-btn" title="Выбрать все" aria-label="Выбрать все" onClick={() => setSelected(Object.fromEntries(ordered.map((x) => [x.id, x.kind])))} disabled={selectedCount === ordered.length}>
+            <SquareCheck size={15} aria-hidden="true" /> <span className="nf-selbar-label">Выбрать все</span>
+          </button>
+          {deletableSelected().length > 0 && (
+            <button type="button" className="nx-ghost nf-selbar-btn" data-danger="" onClick={() => void removeSelected()}
+              aria-label="Удалить выбранное"
+              title={deletableSelected().length < selectedCount ? 'Удалятся только ваши файлы и папки: чужое с правом правки удалить нельзя' : 'Удалить выбранное (Delete)'}>
+              <Trash2 size={15} aria-hidden="true" /> <span className="nf-selbar-label">Удалить</span>
+            </button>
+          )}
           <button type="button" className="nx-icon-btn" aria-label="Снять выбор" title="Снять выбор (Esc)" onClick={() => setSelected({})}><X size={16} aria-hidden="true" /></button>
         </div>
       )}
@@ -867,7 +939,7 @@ ${url}` });
         <Menu anchor={menu.anchor} label={t.item.name} onClose={() => setMenu(null)}>
           {/* Полное имя — отдельным блоком над пунктами: в плитке оно обрезано, а меню — про этот файл. */}
           <div className="nf-menu-name" title={t.item.name}>{t.item.name}</div>
-          {canEdit(t.item) && (
+          {canDelete(t.item) && (
             <>
               <AccessMenuItem target={t} onSelect={() => { setMenu(null); setSheet({ type: 'access', target: t }); }} />
               <div className="nx-menu-sep" />
@@ -892,17 +964,20 @@ ${url}` });
           <MenuItem icon={<Check size={16} />} onSelect={() => { setMenu(null); toggleSelect(t.item.id, t.kind); }}>{t.item.id in selected ? 'Снять выбор' : 'Выбрать'}</MenuItem>
           <MenuItem icon={<Info size={16} />} onSelect={() => { setMenu(null); setSheet({ type: 'props', target: t }); }}>Свойства</MenuItem>
           {t.kind === 'file' && <MenuItem icon={<History size={16} />} onSelect={() => { setMenu(null); setSheet({ type: 'versions', target: t }); }}>История версий</MenuItem>}
-          {canEdit(t.item) && (
+          {canEdit(t.item) && t.kind === 'file' && (
+            <>
+              <div className="nx-menu-sep" />
+              <MenuItem icon={<ClipboardPaste size={16} />} onSelect={() => { const f = t.item as CloudFile; setMenu(null); void replaceFromClipboard(f); }}>Заменить из буфера</MenuItem>
+              <MenuItem icon={<FileUp size={16} />} onSelect={() => { replaceTarget.current = t.item as CloudFile; setMenu(null); replaceInput.current?.click(); }}>Заменить файлом…</MenuItem>
+            </>
+          )}
+          {/* Структурные действия (имя, папка, цвет, удаление) сервер разрешает только владельцу — не показываем
+              их тем, кому файл открыт на редактирование, чтобы не заканчивались ошибкой. */}
+          {canDelete(t.item) && (
             <>
               <div className="nx-menu-sep" />
               <MenuItem icon={<Pencil size={16} />} onSelect={() => { setMenu(null); setRenaming(t.item.id); }}>Переименовать</MenuItem>
               <MenuItem icon={<FolderInput size={16} />} onSelect={() => { setMenu(null); setSheet({ type: 'move', target: t }); }}>Переместить</MenuItem>
-              {t.kind === 'file' && (
-                <>
-                  <MenuItem icon={<ClipboardPaste size={16} />} onSelect={() => { const f = t.item as CloudFile; setMenu(null); void replaceFromClipboard(f); }}>Заменить из буфера</MenuItem>
-                  <MenuItem icon={<FileUp size={16} />} onSelect={() => { replaceTarget.current = t.item as CloudFile; setMenu(null); replaceInput.current?.click(); }}>Заменить файлом…</MenuItem>
-                </>
-              )}
               {t.kind === 'folder' && (
                 <>
                   <MenuItem icon={t.item.isPinned ? <PinOff size={16} /> : <Pin size={16} />} onSelect={() => { setMenu(null); void togglePin(t.item as CloudFolder); }}>
@@ -928,13 +1003,13 @@ ${url}` });
         </Menu>
       )}
 
-      {sheet?.type === 'move' && <MoveSheet item={sheet.target.item} kind={sheet.target.kind} onClose={() => setSheet(null)} onDone={() => { setSheet(null); void refresh(); }} />}
+      {sheet?.type === 'move' && <MoveSheet item={sheet.target.item} kind={sheet.target.kind} onClose={() => setSheet(null)} onDone={() => { setSheet(null); void refresh(true); }} />}
       {sheet?.type === 'versions' && sheet.target.kind === 'file' && (
         <VersionsSheet file={sheet.target.item as CloudFile} onClose={() => setSheet(null)} onChanged={() => void refresh()} />
       )}
       <input ref={replaceInput} type="file" hidden onChange={(e) => { const file = e.target.files?.[0]; const f = replaceTarget.current; e.target.value = ''; if (file && f) void replaceWith(f, file); }} />
       {sheet?.type === 'props' && <PropertiesSheet item={sheet.target.item} kind={sheet.target.kind} onClose={() => setSheet(null)} />}
-      {sheet?.type === 'access' && <AccessSheet item={sheet.target.item} kind={sheet.target.kind} onClose={() => setSheet(null)} onDone={() => { setSheet(null); void refresh(); }} />}
+      {sheet?.type === 'access' && <AccessSheet item={sheet.target.item} kind={sheet.target.kind} onClose={() => setSheet(null)} onDone={() => { setSheet(null); void refresh(true); }} />}
       {sheet?.type === 'send' && (
         <SendSheet
           onClose={() => setSheet(null)}

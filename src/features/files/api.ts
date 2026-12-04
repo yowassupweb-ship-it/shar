@@ -136,7 +136,17 @@ async function json<T>(res: Response): Promise<T> {
 
 // ── Облако ──────────────────────────────────────────────────────────────────
 
-const folderCache = new Map<string, { folders: CloudFolder[]; files: CloudFile[] }>();
+type FolderData = { folders: CloudFolder[]; files: CloudFile[] };
+const folderCache = new Map<string, FolderData>();
+/** Дереву нужны только папки: свой лёгкий кэш без файлов и превью — не тянем содержимое ради названий. */
+const treeCache = new Map<string, CloudFolder[]>();
+const treeFetchedAt = new Map<string, number>();
+const treeInflight = new Map<string, Promise<CloudFolder[]>>();
+/** Когда папку последний раз читали с сервера: повторный вход в раздел не дёргает сеть без нужды. */
+const fetchedAt = new Map<string, number>();
+/** Общий запрос папки: дерево и содержимое монтируются вместе — не грузим один и тот же корень дважды. */
+const inflight = new Map<string, Promise<FolderData>>();
+const FRESH_MS = 30_000;
 const ROOT = '__root__';
 
 // Кэш папок переживает перезагрузку окна: после Ctrl+R или обновления приложения папка показывается сразу из него,
@@ -167,36 +177,78 @@ export function cachedFolder(folderId: string | null) {
   return folderCache.get(folderId || ROOT) || null;
 }
 
+/** Подпапки для дерева: лёгкий кэш, а если его нет — полный кэш папки (если её уже открывали). */
+export function cachedTreeFolder(folderId: string | null): CloudFolder[] | null {
+  restoreCache();
+  const key = folderId || ROOT;
+  return treeCache.get(key) || folderCache.get(key)?.folders || null;
+}
+
 const byPinOrderName = (a: CloudFolder, b: CloudFolder) =>
   Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned))
   || (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
   || a.name.localeCompare(b.name, 'ru')
   || a.id.localeCompare(b.id);
 
-export async function loadFolder(folderId: string | null) {
-  const uid = myId();
-  const q = folderId ? `&parentId=${encodeURIComponent(folderId)}` : '';
-  const qf = folderId ? `&folderId=${encodeURIComponent(folderId)}` : '';
-  const [folders, files] = await Promise.all([
-    fetch(`/api/cloud/folders?userId=${encodeURIComponent(uid)}${q}`, { cache: 'no-store' }).then((r) => json<CloudFolder[]>(r)),
-    fetch(`/api/cloud/files?userId=${encodeURIComponent(uid)}${qf}`, { cache: 'no-store' }).then((r) => json<CloudFile[]>(r)),
-  ]);
-  const data = {
-    folders: (Array.isArray(folders) ? folders : []).sort(byPinOrderName),
-    files: (Array.isArray(files) ? files : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
-  };
-  folderCache.delete(folderId || ROOT); // свежее — в конец: при обрезке кэша уходит давно не открытое
-  folderCache.set(folderId || ROOT, data);
-  persistCache();
-  warmChildren(data.folders);
-  return data;
+/** Только подпапки уровня — для бокового дерева. Сервер в lite-режиме не считает превью, счётчики и виды. */
+export async function loadTreeFolder(folderId: string | null, opts: { force?: boolean } = {}) {
+  const key = folderId || ROOT;
+  const cached = cachedTreeFolder(folderId);
+  const at = Math.max(treeFetchedAt.get(key) || 0, fetchedAt.get(key) || 0);
+  if (cached && !opts.force && Date.now() - at < FRESH_MS) return cached;
+  const running = treeInflight.get(key);
+  if (running) return running;
+  const task = (async () => {
+    const uid = myId();
+    const q = folderId ? `&parentId=${encodeURIComponent(folderId)}` : '';
+    const folders = await fetch(`/api/cloud/folders?userId=${encodeURIComponent(uid)}${q}&lite=1`, { cache: 'no-store' })
+      .then((r) => json<CloudFolder[]>(r));
+    const list = (Array.isArray(folders) ? folders : []).sort(byPinOrderName);
+    treeCache.set(key, list);
+    treeFetchedAt.set(key, Date.now());
+    return list;
+  })();
+  treeInflight.set(key, task);
+  try { return await task; } finally { if (treeInflight.get(key) === task) treeInflight.delete(key); }
+}
+
+export async function loadFolder(folderId: string | null, opts: { force?: boolean } = {}) {
+  const key = folderId || ROOT;
+  const cached = folderCache.get(key);
+  // Свежий кэш отдаём сразу: перевход в раздел не должен каждый раз ждать сервер.
+  if (cached && !opts.force && Date.now() - (fetchedAt.get(key) || 0) < FRESH_MS) return cached;
+  const running = inflight.get(key);
+  if (running) return running;
+  const task = (async () => {
+    const uid = myId();
+    const q = folderId ? `&parentId=${encodeURIComponent(folderId)}` : '';
+    const qf = folderId ? `&folderId=${encodeURIComponent(folderId)}` : '';
+    const [folders, files] = await Promise.all([
+      fetch(`/api/cloud/folders?userId=${encodeURIComponent(uid)}${q}`, { cache: 'no-store' }).then((r) => json<CloudFolder[]>(r)),
+      fetch(`/api/cloud/files?userId=${encodeURIComponent(uid)}${qf}`, { cache: 'no-store' }).then((r) => json<CloudFile[]>(r)),
+    ]);
+    const data: FolderData = {
+      folders: (Array.isArray(folders) ? folders : []).sort(byPinOrderName),
+      files: (Array.isArray(files) ? files : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
+    };
+    folderCache.delete(key); // свежее — в конец: при обрезке кэша уходит давно не открытое
+    folderCache.set(key, data);
+    treeCache.set(key, data.folders);
+    treeFetchedAt.set(key, Date.now());
+    fetchedAt.set(key, Date.now());
+    persistCache();
+    warmChildren(data.folders);
+    return data;
+  })();
+  inflight.set(key, task);
+  try { return await task; } finally { if (inflight.get(key) === task) inflight.delete(key); }
 }
 
 // Подпапки открытой папки — заранее, по две за раз: следующий клик откроет любую из кэша, без ожидания.
 const warmQueue: string[] = [];
 let warming = 0;
 function warmChildren(folders: CloudFolder[]) {
-  for (const f of folders.slice(0, 16)) if (!folderCache.has(f.id) && !warmQueue.includes(f.id)) warmQueue.push(f.id);
+  for (const f of folders.slice(0, 8)) if (!folderCache.has(f.id) && !warmQueue.includes(f.id)) warmQueue.push(f.id);
   const next = () => {
     while (warming < 2 && warmQueue.length) {
       const id = warmQueue.shift()!;
@@ -218,11 +270,11 @@ async function fetchFolder(folderId: string) {
     fetch(`/api/cloud/folders?userId=${encodeURIComponent(uid)}&parentId=${encodeURIComponent(folderId)}`, { cache: 'no-store' }).then((r) => json<CloudFolder[]>(r)),
     fetch(`/api/cloud/files?userId=${encodeURIComponent(uid)}&folderId=${encodeURIComponent(folderId)}`, { cache: 'no-store' }).then((r) => json<CloudFile[]>(r)),
   ]);
-  const data = {
+  const data: FolderData = {
     folders: (Array.isArray(folders) ? folders : []).sort(byPinOrderName),
     files: (Array.isArray(files) ? files : []).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
   };
-  if (!folderCache.has(folderId)) { folderCache.set(folderId, data); persistCache(); }
+  if (!folderCache.has(folderId)) { folderCache.set(folderId, data); fetchedAt.set(folderId, Date.now()); treeCache.set(folderId, data.folders); treeFetchedAt.set(folderId, Date.now()); persistCache(); }
   return data;
 }
 
@@ -234,10 +286,16 @@ export function prefetchFolder(folderId: string | null) {
   void loadFolder(folderId).catch(() => undefined).finally(() => prefetching.delete(key));
 }
 
-export function patchFolderCache(folderId: string | null, fn: (d: { folders: CloudFolder[]; files: CloudFile[] }) => { folders: CloudFolder[]; files: CloudFile[] }) {
+export function patchFolderCache(folderId: string | null, fn: (d: FolderData) => FolderData) {
   const key = folderId || ROOT;
   const cur = folderCache.get(key);
-  if (cur) folderCache.set(key, fn(cur));
+  if (cur) {
+    const next = fn(cur);
+    folderCache.set(key, next);
+    treeCache.set(key, next.folders);
+    fetchedAt.set(key, Date.now());
+    treeFetchedAt.set(key, Date.now());
+  }
 }
 
 export async function getFolder(id: string): Promise<CloudFolder | null> {

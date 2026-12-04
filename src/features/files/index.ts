@@ -3,4 +3,9 @@
 // Сам раздел грузится отдельно (FilesScreen).
 export { useAttachmentMenu, type AttachmentFile } from './AttachmentMenu';
 export { FileGlyph } from './FileGlyph';
-export { kindOf } from './api';
+export { kindOf, prefetchFolder } from './api';
+
+/** Прогреть код раздела к первому открытию: сам экран грузится лениво, как и маршрут. */
+export function preloadFilesScreen() {
+  return import('./FilesScreen');
+}

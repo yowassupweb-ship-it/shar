@@ -9,6 +9,8 @@ class CloudRepo:
     """Запросы области «cloud». Требует self.conn (PostgresConnection)."""
 
     _cloud_tables_ensured = False
+    # Наличие колонок сортировки проверяем один раз на процесс: это лишний круг к базе на каждый список папок.
+    _has_sort_columns: Optional[bool] = None
 
     def _ensure_cloud_storage_tables(self) -> None:
         if type(self)._cloud_tables_ensured:
@@ -103,7 +105,7 @@ class CloudRepo:
             return []
         return [str(r['id']) for r in rows]
 
-    def get_cloud_folders(self, owner_id: str, parent_id: Optional[str] = None, user_dept: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_cloud_folders(self, owner_id: str, parent_id: Optional[str] = None, user_dept: Optional[str] = None, lite: bool = False) -> List[Dict[str, Any]]:
         dept_val = f'dept:{user_dept}' if user_dept else None
         uid_text = '%s::text'
         inherited = self.cloud_inherited_folder_ids(owner_id, user_dept)
@@ -138,18 +140,21 @@ class CloudRepo:
             access_params = [owner_id, owner_id, owner_id, owner_id, inherited]
 
         # Check if sort columns exist before using them (fetch_all silently returns [] on errors)
-        has_sort = self.conn.fetch_one("""
-            SELECT 1 FROM information_schema.columns
-            WHERE table_name='cloud_folders' AND column_name='is_pinned' LIMIT 1
-        """)
+        has_sort = type(self)._has_sort_columns
+        if has_sort is None:
+            has_sort = bool(self.conn.fetch_one("""
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name='cloud_folders' AND column_name='is_pinned' LIMIT 1
+            """))
+            # Ensure columns exist for next time
+            if not has_sort:
+                self.conn.execute_query("ALTER TABLE cloud_folders ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0")
+                self.conn.execute_query("ALTER TABLE cloud_folders ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT false")
+            type(self)._has_sort_columns = True if has_sort else None
         order_by = (
             "ORDER BY COALESCE(is_pinned,false) DESC, COALESCE(sort_order,0) ASC, name ASC"
             if has_sort else "ORDER BY name ASC"
         )
-        # Ensure columns exist for next time
-        if not has_sort:
-            self.conn.execute_query("ALTER TABLE cloud_folders ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 0")
-            self.conn.execute_query("ALTER TABLE cloud_folders ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT false")
 
         # Fetch folders first (the access clause references cloud_folders without alias)
         query = f"SELECT * FROM cloud_folders WHERE {parent_clause} {access} {order_by}"
@@ -161,7 +166,7 @@ class CloudRepo:
         folder_ids = [r['id'] for r in rows if r.get('id')]
         preview_map: dict = {}   # folder_id → [{url, file_type, name}]
         count_map: dict = {}     # folder_id → int
-        if folder_ids:
+        if folder_ids and not lite:
             placeholders = ','.join(['%s'] * len(folder_ids))
             # Count all files per folder
             cnt_rows = self.conn.fetch_all(
@@ -202,7 +207,7 @@ class CloudRepo:
         # Что лежит в папке по видам вместе со вложенными папками: верхний фильтр «Фото / Видео / Документы» оставляет
         # только папки, где такое есть.
         kinds_map: dict = {}
-        if folder_ids:
+        if folder_ids and not lite:
             try:
                 kind_rows = self.conn.fetch_all(
                     """WITH RECURSIVE d AS (
@@ -226,7 +231,7 @@ class CloudRepo:
 
         # Also get sub-folders for each folder (show in thumbnail grid)
         subfolder_map: dict = {}
-        if folder_ids:
+        if folder_ids and not lite:
             placeholders = ','.join(['%s'] * len(folder_ids))
             sf_rows = self.conn.fetch_all(
                 f"SELECT id, name, parent_id, color FROM cloud_folders WHERE parent_id IN ({placeholders}) ORDER BY name LIMIT {len(folder_ids) * 4}",
@@ -255,6 +260,11 @@ class CloudRepo:
             d = dict(r)
             fid = d.get('id')
             d['has_folders'] = str(fid) in with_children
+            if lite:
+                # Дереву нужны только имена и признак «есть подпапки»: превью, счётчики и виды не считаем.
+                d['preview_files'] = []
+                result.append(d)
+                continue
             file_previews = preview_map.get(fid, [])[:9]
             folder_previews = subfolder_map.get(fid, [])
             # Mix: folders first (up to 3), then files (rest)
