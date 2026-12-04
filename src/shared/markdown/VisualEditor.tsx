@@ -18,7 +18,7 @@ import './visual.css';
 // Пустые строки Шара (каждая — свой зазор) переживают круг через редактор: см. toEditorMarkdown / fromEditorMarkdown.
 const getMarkdown = (editor: Editor): string => fromEditorMarkdown((editor.storage as unknown as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown());
 
-export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true }: {
+export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true, allowTaskToggle = true }: {
   value: string;
   onChange: (markdown: string) => void;
   placeholder?: string;
@@ -31,6 +31,8 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   /** Просмотр: текст нельзя править, панель скрыта, но вид и вёрстка те же, что в правке. */
   readOnly?: boolean;
   showBar?: boolean;
+  /** Отмечать пункты чек-листа в просмотре. Выключают там, где у человека нет прав на правку материала. */
+  allowTaskToggle?: boolean;
 }) {
   const emitted = useRef(value);
   const upload = useRef(uploadImage);
@@ -47,7 +49,7 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
         // В просмотре ссылка открывается, как в обычном тексте.
         if (view.editable) return false;
         const target = event.target as HTMLElement;
-        if (target.closest('input[type="checkbox"]')) {
+        if (allowTaskToggle && target.closest('input[type="checkbox"]')) {
           // Чек-лист в просмотре: отмечаем пункт, как раньше в статье.
           const $pos = view.state.doc.resolve(pos);
           for (let depth = $pos.depth; depth >= 0; depth -= 1) {

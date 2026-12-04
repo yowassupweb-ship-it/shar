@@ -1,13 +1,15 @@
 import { createPortal } from 'react-dom';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
-  AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, Cloud, Eye, FileText, Flag, FolderClosed, FolderPlus, MessageSquare, History, Link2, MoreHorizontal, Paperclip, Pencil,
-  Repeat, Search, Trash2, UserPlus,
+  AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ChevronRight, Cloud, FileText, Flag, FolderClosed, FolderPlus, MessageSquare, History, Link2, MoreHorizontal, Paperclip,
+  Repeat, Search, SlidersHorizontal, Trash2, UserPlus,
 } from 'lucide-react';
 import { showToast } from '@/shared/ui/Toast';
+import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
+import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
 import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
-import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
+import { askConfirm, Menu, MenuItem, overlayRoot, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import {
   assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
   type Priority, type Status, type Task,
@@ -33,33 +35,6 @@ import { AttachmentList, AttachPicker, attachmentsOf, LinkSheet, newId, type Att
 function AfterMount({ onMount }: { onMount: () => void }) {
   useEffect(() => { onMount(); }, [onMount]);
   return null;
-}
-
-/** Точка в тексте, к которой возвращаемся при смене режима: номер видимого блока и его сдвиг. */
-type ScrollAnchor = { index: number; delta: number };
-
-/** Первый видимый блок содержимого и его сдвиг от верха области прокрутки. */
-function captureScrollAnchor(root: HTMLElement | null): ScrollAnchor | null {
-  if (!root) return null;
-  const content = root.querySelector('.nve-content');
-  const box = root.getBoundingClientRect();
-  const children = content ? [...content.children] : [];
-  for (let index = 0; index < children.length; index += 1) {
-    const rect = children[index].getBoundingClientRect();
-    if (rect.bottom <= box.top + 1) continue;
-    return { index, delta: rect.top - box.top };
-  }
-  return null;
-}
-
-/** Ставим тот же блок на то же место экрана — редактор и просмотр дают одинаковый DOM. */
-function applyScrollAnchor(root: HTMLElement, saved: ScrollAnchor): boolean {
-  const content = root.querySelector('.nve-content');
-  const child = content?.children[saved.index];
-  if (!child) return false;
-  const box = root.getBoundingClientRect();
-  root.scrollTop += (child.getBoundingClientRect().top - box.top) - saved.delta;
-  return true;
 }
 
 /**
@@ -128,14 +103,63 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const saved = useRef(initial);
   const latest = useRef(initial);
   const titleRef = useRef<HTMLTextAreaElement>(null);
-  const [menu, setMenu] = useState<{ kind: 'status' | 'priority' | 'list' | 'more' | 'date' | 'repeat' | 'attach'; anchor: MenuAnchor } | null>(null);
+  const [menu, setMenu] = useState<{ kind: 'status' | 'priority' | 'list' | 'more' | 'date' | 'repeat' | 'attach'; anchor: MenuAnchor; fromDetails?: boolean; flushRect?: DOMRect } | null>(null);
   const [attachSheet, setAttachSheet] = useState<'office' | 'cloud' | 'link' | null>(null);
-  const [uploading, setUploading] = useState(0);
+  const [, setUploading] = useState(0);
   const filePick = useRef<HTMLInputElement>(null);
   const [people, setPeople] = useState<'assignees' | 'customer' | 'owner' | null>(null);
   const [versions, setVersions] = useState(false);
   const [newFolder, setNewFolder] = useState(false);
-
+  // Редко меняемые свойства — во всплывающей панели справа от «Детали»: она не сдвигает текст задачи.
+  const [detailsAnchor, setDetailsAnchor] = useState<HTMLElement | null>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const detailsBtnRef = useRef<HTMLButtonElement>(null);
+  const propsRef = useRef<HTMLDivElement>(null);
+  const extrasProbeRef = useRef<HTMLDivElement>(null);
+  const [inlineExtras, setInlineExtras] = useState(false);
+  const [detailsPos, setDetailsPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const btn = detailsAnchor;
+    const el = detailsRef.current;
+    if (!btn || !el) return undefined;
+    const margin = 8;
+    const r = btn.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    // Первое окно — под кнопкой, прижав правый край к кнопке.
+    const left = Math.max(margin, Math.min(r.right - box.width, window.innerWidth - margin - box.width));
+    const top = Math.max(margin, Math.min(r.bottom + 6, window.innerHeight - margin - box.height));
+    setDetailsPos({ left, top });
+    return undefined;
+  }, [detailsAnchor]);
+  useEffect(() => {
+    if (!detailsAnchor || !detailsPos) return;
+    detailsRef.current?.querySelector<HTMLElement>('.ntd-details-row')?.focus({ preventScroll: true });
+  }, [detailsAnchor, detailsPos]);
+  useEffect(() => {
+    if (!detailsAnchor) return undefined;
+    const close = (returnFocus: boolean) => {
+      setDetailsAnchor(null);
+      if (returnFocus) detailsBtnRef.current?.focus({ preventScroll: true });
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (detailsRef.current?.contains(t) || detailsAnchor.contains(t)) return;
+      // Пока человек выбирает значение во вложенном меню или листе, панель не закрываем.
+      if ((t as HTMLElement).closest?.('.nx-menu, .nx-sheet, .nx-scrim')) return;
+      close(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') close(true); };
+    const onResize = () => close(false);
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [detailsAnchor]);
+  // Сколько свойств показать в строке: если все влезают — наружу, иначе всё в «Детали».
   // ── Комментарии, как в документах: панель справа (открыта/закрыта — помним), ветки к выделенному тексту ──
   const [cmOpen, setCmOpenState] = useState(() => { try { return localStorage.getItem('nx:task-comments') === '1'; } catch { return false; } });
   const setCmOpen = (v: boolean) => { setCmOpenState(v); try { localStorage.setItem('nx:task-comments', v ? '1' : '0'); } catch { /* без памяти */ } };
@@ -441,9 +465,57 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const ownerIsDefault = Boolean(chain) && !chain?.owner;
   const due = dueLabel(task.dueDate);
   const list = lists.find((l) => l.id === task.listId);
+  // Точка на «Детали»: там что-то не по умолчанию (повтор или вложения) — иначе сворачиваем молча.
+  const extraActive = repeat !== 'none' || attachments.length > 0;
   const priority = PRIORITIES.find((p) => p.id === (task.priority || 'medium'))!;
   const customer = task.assignedById ? users[String(task.assignedById)] : undefined;
   const open = (kind: 'status' | 'priority' | 'list' | 'more' | 'date' | 'repeat' | 'attach') => (e: React.MouseEvent<HTMLButtonElement>) => setMenu({ kind, anchor: { element: e.currentTarget, align: kind === 'more' ? 'end' : 'start' } });
+  // Второе окно — сбоку от первого, впритык (2px): справа, если влезает, иначе слева.
+  // Точный зазор считает Menu по своему реальному размеру (flushRect).
+  const openDetail = (kind: 'list' | 'repeat' | 'priority' | 'attach') => (e: React.MouseEvent<HTMLButtonElement>) => {
+    const pop = detailsRef.current?.getBoundingClientRect();
+    if (!pop) { setMenu({ kind, anchor: { element: e.currentTarget }, fromDetails: true }); return; }
+    setMenu({ kind, anchor: { x: Math.round(pop.right), y: Math.round(pop.top) }, fromDetails: true, flushRect: pop });
+  };
+  // Свойства второго уровня: показываем их в строке, если все влезают, иначе — в «Деталях».
+  const extraChips = (
+    <>
+      <button type="button" className="ntd-chip" data-priority={task.priority || 'medium'} onClick={open('priority')} aria-haspopup="menu">
+        <Flag size={14} aria-hidden="true" />{priority.label}
+      </button>
+      <button type="button" className="ntd-chip" data-on={repeat !== 'none' ? 'true' : undefined} onClick={open('repeat')} aria-haspopup="menu" title="Повторять задачу — сроки на месяц вперёд в календаре">
+        <Repeat size={14} aria-hidden="true" />{repeat !== 'none' ? repeatLabel(repeat, repeatTime) : 'Повтор'}
+      </button>
+      <button type="button" className="ntd-chip" onClick={open('list')} aria-haspopup="menu" style={list?.color ? ({ '--tone': list.color } as CSSProperties) : undefined}>
+        <FolderClosed size={14} aria-hidden="true" />{list?.name || 'Без папки'}
+      </button>
+      {agentOn && !draft && (
+        <button type="button" className="ntd-chip" onClick={openAgent} title="Поручить задачу агенту: проснётся по сроку, выполнит и отчитается здесь">
+          <Bot size={14} aria-hidden="true" />Агент
+        </button>
+      )}
+    </>
+  );
+  // Меряем реальную ширину чипов и запас строки, с гистерезисом, чтобы не мигало на границе.
+  useLayoutEffect(() => {
+    const row = propsRef.current;
+    const probe = extrasProbeRef.current;
+    if (!row || !probe) return undefined;
+    const measure = () => {
+      const cs = getComputedStyle(row);
+      const avail = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const primary = [...row.querySelectorAll<HTMLElement>('[data-primary]')];
+      const used = primary.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + primary.length * 6;
+      const needed = used + probe.scrollWidth;
+      setInlineExtras((was) => (needed <= avail - (was ? 4 : 12)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(row);
+    ro.observe(probe);
+    return () => ro.disconnect();
+  }, [customer, assignees, due?.text, done, priority.label, repeat, repeatTime, list?.id, agentOn, draft]);
+  useEffect(() => { if (inlineExtras) setDetailsAnchor(null); }, [inlineExtras]);
 
   return (
     <div className="ntd-shell" data-comments={cmOpen && !draft ? 'true' : undefined}>
@@ -451,10 +523,12 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       <header className="ntd-bar">
         <button type="button" className="nx-icon-btn ntd-back" onClick={onBack} aria-label="К списку задач"><ArrowLeft size={20} aria-hidden="true" /></button>
         {/* Два режима: просмотр · правка (визуально, без разметки). Esc в правке — назад к просмотру. */}
-        <div className="nx-segment ntd-modes" role="group" aria-label="Режим">
-          <button type="button" aria-pressed={mode === 'preview'} onClick={() => switchMode('preview')}><Eye size={14} aria-hidden="true" /> Просмотр</button>
-          <button type="button" aria-pressed={mode === 'visual'} disabled={viewOnly} title={viewOnly ? 'Папка открыта вам только на просмотр' : 'Правка как в обычном редакторе'} onClick={() => switchMode('visual')}><Pencil size={14} aria-hidden="true" /> Правка</button>
-        </div>
+        <EditorModeSwitch
+          mode={mode === 'visual' ? 'edit' : 'preview'}
+          onChange={(next) => switchMode(next === 'edit' ? 'visual' : 'preview')}
+          disabled={viewOnly}
+          disabledTitle="Папка открыта вам только на просмотр"
+        />
         {draft ? (
           <span className="ntd-draft-bar">
             <span className="ntd-draft-note" title="Исполнители увидят задачу и получат уведомление только после «Создать»">Черновик — видите только вы</span>
@@ -479,21 +553,21 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         <button type="button" className="nx-icon-btn" onClick={open('more')} aria-label="Ещё действия" aria-haspopup="menu"><MoreHorizontal size={18} /></button>
       </header>
 
-      <div className="ntd-props" role="group" aria-label="Свойства задачи">
-        <button type="button" className="ntd-chip" data-done={done ? 'true' : undefined} onClick={() => void patch({ isCompleted: !done, completed: !done })}>
+      <div className="ntd-props" ref={propsRef} role="group" aria-label="Свойства задачи">
+        <button type="button" className="ntd-chip" data-primary="" data-done={done ? 'true' : undefined} onClick={() => void patch({ isCompleted: !done, completed: !done })}>
           <span className="ntd-done-box" aria-hidden="true">{done && <Check size={12} strokeWidth={3} />}</span>
           {done ? 'Выполнена' : 'Выполнить'}
         </button>
-        <button type="button" className="ntd-chip" style={{ '--tone': statusInfo.tone } as CSSProperties} onClick={open('status')} aria-haspopup="menu">
+        <button type="button" className="ntd-chip" data-primary="" style={{ '--tone': statusInfo.tone } as CSSProperties} onClick={open('status')} aria-haspopup="menu">
           <i className="ntd-dot" aria-hidden="true" />{statusInfo.label}<ChevronDown size={13} aria-hidden="true" />
         </button>
-        <button type="button" className="ntd-chip" onClick={() => setPeople('customer')} aria-label="Заказчик">
+        <button type="button" className="ntd-chip" data-primary="" onClick={() => setPeople('customer')} aria-label="Заказчик">
           {customer ? <Avatar name={displayName(customer)} seed={String(customer.id)} src={customer.avatar} person size={20} /> : <UserPlus size={14} aria-hidden="true" />}
           <span className="ntd-chip-label">Заказчик</span>
           {customer ? (String(customer.id) === myId() ? 'Я' : displayName(customer)) : 'не указан'}
         </button>
         {/* У этапа цепочки на месте исполнителя — ответственный за этап (своя роль цепочки, исполнитель в данных не трогается). */}
-        {!chain && <button type="button" className="ntd-chip" onClick={() => setPeople('assignees')} aria-label="Исполнители" {...assigneeHover.bind}>
+        {!chain && <button type="button" className="ntd-chip" data-primary="" onClick={() => setPeople('assignees')} aria-label="Исполнители" {...assigneeHover.bind}>
           <span className="ntd-chip-label">Исполнитель</span>
           {assignees.length ? (
             <span className="ntd-faces">
@@ -504,36 +578,29 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         </button>}
         {chain && (
           // Ответственный за этап цепочки — своя роль цепочки: кто ведёт этот этап и получит «Ваша очередь».
-          <button type="button" className="ntd-chip" onClick={() => setPeople('owner')} aria-label="Ответственный за этап" title="Кто ведёт этот этап цепочки. По умолчанию — заказчик задачи">
+          <button type="button" className="ntd-chip" data-primary="" onClick={() => setPeople('owner')} aria-label="Ответственный за этап" title="Кто ведёт этот этап цепочки. По умолчанию — заказчик задачи">
             <span className="ntd-chip-label">Ответственный</span>
             {owner ? <span className={`ntd-faces${ownerIsDefault ? ' ntd-implicit' : ''}`}><Avatar name={displayName(users[owner]) || '?'} seed={owner} src={users[owner]?.avatar} person size={20} /></span> : <UserPlus size={14} aria-hidden="true" />}
             {owner ? `${owner === myId() ? 'Я' : displayName(users[owner]) || 'Сотрудник'}${ownerIsDefault ? ' (заказчик)' : ''}` : 'не указан'}
           </button>
         )}
-        <button type="button" className="ntd-chip" data-tone={due?.late && !done ? 'danger' : undefined} onClick={open('date')} aria-haspopup="menu">
+        <button type="button" className="ntd-chip" data-primary="" data-tone={due?.late && !done ? 'danger' : undefined} onClick={open('date')} aria-haspopup="menu">
           <CalendarDays size={14} aria-hidden="true" />
           {due ? due.text : 'Срок'}
         </button>
-        <button type="button" className="ntd-chip" data-on={repeat !== 'none' ? 'true' : undefined} onClick={open('repeat')} aria-haspopup="menu" title="Повторять задачу — сроки на месяц вперёд в календаре">
-          <Repeat size={14} aria-hidden="true" />{repeat !== 'none' ? repeatLabel(repeat, repeatTime) : 'Повтор'}
-        </button>
-        <button type="button" className="ntd-chip" data-priority={task.priority || 'medium'} onClick={open('priority')} aria-haspopup="menu">
-          <Flag size={14} aria-hidden="true" />{priority.label}
-        </button>
-        {(
-          <button type="button" className="ntd-chip" onClick={open('list')} aria-haspopup="menu" style={list?.color ? ({ '--tone': list.color } as CSSProperties) : undefined}>
-            <FolderClosed size={14} aria-hidden="true" />{list?.name || 'Без папки'}
+        {inlineExtras && extraChips}
+        {!inlineExtras && (
+          <button ref={detailsBtnRef} type="button" className="ntd-chip ntd-details" aria-expanded={Boolean(detailsAnchor)} aria-haspopup="dialog"
+            onClick={(e) => setDetailsAnchor(detailsAnchor ? null : e.currentTarget)} title={detailsAnchor ? 'Скрыть детали задачи' : 'Приоритет, повтор, папка, агент'}>
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            Детали
+            {extraActive && !detailsAnchor && <i className="ntd-details-dot" aria-hidden="true" />}
+            <ChevronDown size={13} aria-hidden="true" className="ntd-details-chevron" />
           </button>
         )}
-        {agentOn && !draft && (
-          <button type="button" className="ntd-chip" onClick={openAgent} title="Поручить задачу агенту: проснётся по сроку, выполнит и отчитается здесь">
-            <Bot size={14} aria-hidden="true" />Агент
-          </button>
-        )}
-        <button type="button" className="ntd-chip" onClick={open('attach')} aria-haspopup="menu">
-          {uploading > 0 ? <Spinner size={13} /> : <Paperclip size={14} aria-hidden="true" />}{uploading > 0 ? 'Загружаю…' : 'Прикрепить'}
-        </button>
       </div>
+      <div className="ntd-props-probe" ref={extrasProbeRef} aria-hidden="true" inert>{extraChips}</div>
+
 
       <AttachmentList items={attachments} onRemove={detach} />
       {agentOn && !draft && <AgentReports task={task} version={agentVersion} onOpen={openAgent} />}
@@ -546,7 +613,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
           e.preventDefault();
           setTextMenu({ x: e.clientX, y: e.clientY });
         }}>
-        <div className="ntd-page ntd-read" onDoubleClick={() => { if (!editing && !viewOnly) switchMode('visual'); }}>
+        <div className="ntd-page ntd-read nve-sheet" onDoubleClick={() => { if (!editing && !viewOnly) switchMode('visual'); }}>
           {editing ? (
             <textarea
               ref={titleRef}
@@ -591,14 +658,14 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         </Menu>
       )}
       {menu?.kind === 'priority' && (
-        <Menu anchor={menu.anchor} label="Важность" onClose={() => setMenu(null)}>
+        <Menu anchor={menu.anchor} label="Важность" onClose={() => setMenu(null)} width={menu.fromDetails ? 280 : undefined} flushRect={menu.flushRect} flushGap={2}>
           {PRIORITIES.map((p) => (
             <MenuItem key={p.id} icon={p.id === (task.priority || 'medium') ? <Check size={16} /> : <span className="ntd-menu-gap" />} onSelect={() => { setMenu(null); void patch({ priority: p.id as Priority }); }}>{p.label}</MenuItem>
           ))}
         </Menu>
       )}
       {menu?.kind === 'repeat' && (
-        <Menu anchor={menu.anchor} label="Повтор" onClose={() => setMenu(null)}>
+        <Menu anchor={menu.anchor} label="Повтор" onClose={() => setMenu(null)} width={menu.fromDetails ? 280 : undefined} flushRect={menu.flushRect} flushGap={2}>
           {TASK_REPEATS.map((r) => (
             <MenuItem key={r.id} icon={r.id === repeat ? <Check size={16} /> : <span className="ntd-menu-gap" />} onSelect={() => { setMenu(null); void setRepeat(r.id); }}>{r.label}</MenuItem>
           ))}
@@ -630,7 +697,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         }} onClose={() => setMenu(null)} />
       )}
       {menu?.kind === 'list' && (
-        <Menu anchor={menu.anchor} label="Папка" onClose={() => setMenu(null)}>
+        <Menu anchor={menu.anchor} label="Папка" onClose={() => setMenu(null)} width={menu.fromDetails ? 280 : undefined} flushRect={menu.flushRect} flushGap={2}>
           <MenuItem icon={!task.listId ? <Check size={16} /> : <span className="ntd-menu-gap" />} onSelect={() => { setMenu(null); void patch({ listId: null }); }}>Без папки</MenuItem>
           {lists.filter((l) => canAddToFolder(l) || l.id === task.listId).map((l) => (
             <MenuItem key={l.id} icon={l.id === task.listId ? <Check size={16} /> : <i className="ntd-dot" style={{ '--tone': l.color || 'var(--note-gray)' } as CSSProperties} />} onSelect={() => { setMenu(null); void patch({ listId: l.id }); }}>{l.name}</MenuItem>
@@ -656,6 +723,38 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
           {!draft && <div className="nx-menu-sep" />}
           <MenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={() => { setMenu(null); void remove(); }}>{draft ? 'Удалить черновик' : 'Удалить задачу'}</MenuItem>
         </Menu>
+      )}
+      {detailsAnchor && createPortal(
+        <div ref={detailsRef} className="ntd-details-pop" role="dialog" aria-label="Детали задачи"
+          style={{ left: detailsPos?.left ?? 0, top: detailsPos?.top ?? 0, visibility: detailsPos ? 'visible' : 'hidden' }}>
+          <button type="button" className="ntd-details-row" aria-haspopup="menu" onClick={openDetail('priority')}>
+            <Flag size={14} aria-hidden="true" />
+            <span className="ntd-details-row-label">Приоритет</span>
+            <span className="ntd-details-row-value">{priority.label}</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+          <button type="button" className="ntd-details-row" aria-haspopup="menu" onClick={openDetail('repeat')}>
+            <Repeat size={14} aria-hidden="true" />
+            <span className="ntd-details-row-label">Повтор</span>
+            <span className="ntd-details-row-value">{repeat !== 'none' ? repeatLabel(repeat, repeatTime) : 'Нет'}</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+          <button type="button" className="ntd-details-row" aria-haspopup="menu" onClick={openDetail('list')}>
+            <FolderClosed size={14} aria-hidden="true" />
+            <span className="ntd-details-row-label">Папка</span>
+            <span className="ntd-details-row-value">{list?.name || 'Без папки'}</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+          {agentOn && !draft && (
+            <button type="button" className="ntd-details-row" onClick={() => { setDetailsAnchor(null); openAgent(); }}>
+              <Bot size={14} aria-hidden="true" />
+              <span className="ntd-details-row-label">Агент</span>
+              <span className="ntd-details-row-value">Настроить</span>
+              <ChevronRight size={13} aria-hidden="true" />
+            </button>
+          )}
+        </div>,
+        overlayRoot() ?? document.body,
       )}
       {assigneeHover.at && assignees.length > 0 && <PeopleHoverCard ids={assignees} at={assigneeHover.at} />}
       {newFolder && <FolderSheet onClose={() => setNewFolder(false)} onSaved={(l) => { setNewFolder(false); void patch({ listId: l.id }); }} />}

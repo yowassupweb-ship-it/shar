@@ -1,4 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { AlertCircle, Check, ChevronDown, Plus, RotateCw, Search, Users } from 'lucide-react';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { SearchField } from '@/shared/ui/SearchField';
@@ -23,19 +24,13 @@ function readScope(): Scope {
  * Раздел «Контакты» нового шара: мастер-деталь, как чаты.
  *
  * Слева — поиск, фильтр «Все / В сети», выбор отдела и список по отделам с
- * липкими заголовками. Справа — карточка сотрудника. На телефоне (≤640px) —
+ * липкими заголовками. Справа — карточка сотрудника. В compact-режиме (общий порог 760px) —
  * одна область за раз: карточка открывается новым экраном, «назад» — к списку.
  *
  * Адрес карточки — `?user=<id>`: ссылкой можно поделиться, «назад» в браузере
  * работает.
  */
 
-const NARROW = '(max-width: 640px)';
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 const subscribeNoop = () => () => {};
 
 function readUserParam(): string | null {
@@ -106,7 +101,7 @@ function GroupBlock({ g, activeId, onOpen }: { g: Group; activeId: string | null
 
 export default function ContactsScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
   const { contacts, departments, phase, reload } = useContacts();
   const [activeId, setActiveId] = useState<string | null>(readUserParam);
   const [query, setQuery] = useState('');
@@ -170,7 +165,7 @@ export default function ContactsScreen() {
   const open = useCallback((id: string) => {
     const cur = readUserParam();
     if (cur === id) return;
-    writeUserParam(id, window.matchMedia(NARROW).matches && !cur);
+    writeUserParam(id, isCompactLayout() && !cur);
     setActiveId(id);
   }, []);
 

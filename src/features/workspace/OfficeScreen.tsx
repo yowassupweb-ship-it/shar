@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { HiddenMark } from '@/shared/core/HiddenMark';
 import { OfficeAllIcon } from '@/shared/ui/OfficeKindIcons';
 import { useSearchParams } from 'react-router';
@@ -44,10 +45,9 @@ import './office-apple.css';
 /**
  * «Офис» — заметки, документы, таблицы и презентации в одном месте. Слева список (поиск, виды,
  * закреплённое сверху), справа открытый материал. Адрес — источник правды: ?kind=&id=, ссылкой можно
- * поделиться, «назад» работает. На телефоне список и материал — два экрана.
+ * поделиться, «назад» работает. В compact-режиме (общий порог 760px) список и материал — два экрана.
  */
 
-const NARROW = '(max-width: 899px)';
 const LIST_FOLDED_KEY = 'nx:office-list-folded';
 const LIST_COMPACT_KEY = 'nx:office-list-compact';
 /** Порядок материалов в папке — у каждой папки свой, помнится на этом устройстве. */
@@ -58,11 +58,6 @@ const FOLDER_SORTS: Array<{ id: FolderSort; label: string }> = [
   { id: 'name', label: 'По названию' },
   { id: 'updated', label: 'Сначала изменённые' },
 ];
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 
 function since(iso: string): string {
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -215,7 +210,7 @@ export default function OfficeScreen() {
   const [pickedFilter, setPickedFilter] = useState<Kind | 'all'>(openId ? 'all' : urlFilter);
   useEffect(() => { if (!openId) setPickedFilter(urlFilter); }, [openId, urlFilter]);
   const filter: Kind | 'all' = openId ? pickedFilter : urlFilter;
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
 
   // Список материалов можно убрать (крупный масштаб, широкая таблица): остаётся узкая полоска с «развернуть» и
   // «создать». Положение помнится; Ctrl+\ — свернуть или развернуть. На телефоне список и материал и так раздельно.

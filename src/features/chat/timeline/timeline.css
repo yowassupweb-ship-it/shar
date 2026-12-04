@@ -9,7 +9,7 @@
   gap: 0;
   touch-action: pan-y;
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-list { --msg-font: var(--chat-font-size-mobile, 17px); }
 }
 
@@ -63,7 +63,7 @@
   line-height: 1.41;
   letter-spacing: -0.005em;
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-bubble { max-width: calc(100% - 73px); }
 }
 .cxm-row[data-status="sending"] .cxm-bubble { opacity: 1; }
@@ -93,7 +93,7 @@
   box-shadow: 0 0 0 1px var(--border-color), var(--chin-shadow);
   border-radius: var(--radius-lg);
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-bubble[data-kind="notice"] { min-width: 70%; max-width: calc(100% - 40px); }
 }
 
@@ -376,7 +376,7 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .cxm-call time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* ── Реакции ───────────────────────────────────────────────────────────── */
-.cxm-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; flex: none; }
+.cxm-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; flex: none; max-width: 100%; }
 .cxm-reaction {
   display: inline-flex;
   align-items: center;
@@ -449,7 +449,7 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .cxm-voters-open:hover { opacity: 1; text-decoration: underline; }
 .cxm-voters-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; opacity: .9; }
 .cxm-voters-link:hover { text-decoration: underline; }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-line { flex-wrap: wrap; }
   .cxm-row .cxm-reactions { width: 100%; padding-left: 36px; }
   .cxm-row[data-mine="true"] .cxm-reactions { justify-content: flex-end; padding-left: 0; }
@@ -633,7 +633,7 @@ button.cxm-status { cursor: pointer; }
   text-underline-offset: 2px;
   cursor: pointer;
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-status { font-size: var(--text-sm); }
 }
 @keyframes cxm-shimmer { 50% { opacity: .45; } }
@@ -684,7 +684,7 @@ button.cxm-status { cursor: pointer; }
   0%, 60%, 100% { transform: translateY(0); opacity: .45; }
   30% { transform: translateY(-3px); opacity: 1; }
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-ghost { left: var(--space-3); }
 }
 
@@ -799,7 +799,7 @@ button.cxm-status { cursor: pointer; }
 .cxc-forward-list li b { font-weight: var(--weight-medium); color: var(--text-main); }
 .cxc-forward .nx-icon-btn { width: 26px; height: 26px; flex: none; }
 .cxc-forward-list .nx-icon-btn { width: 22px; height: 22px; }
-@media (max-width: 640px) { .cxc-forward-head span { display: none; } }
+@media (max-width: 759.98px) { .cxc-forward-head span { display: none; } }
 
 /* ── Режим выделения ──────────────────────────────────────────────────── */
 .cxm-check {
@@ -864,6 +864,12 @@ button.cxm-status { cursor: pointer; }
 }
 .cxm-foot .cxm-meta { margin-left: auto; padding-bottom: 2px; }
 .cxm-foot .cxm-reactions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; width: auto; padding: 0; }
+/* Фото/видео без подписи: реакции — под снимком, а не сбоку. Иначе широкий снимок
+   выталкивал их за пузырь, и пилюли наезжали на время и край ленты. */
+.cxm-row[data-media="true"] .cxm-line { flex-wrap: wrap; }
+.cxm-row[data-media="true"] .cxm-line > .cxm-reactions { order: 3; flex: 1 0 100%; max-width: 100%; margin-top: 4px; padding-left: 36px; }
+.cxm-row[data-media="true"][data-no-avatar="true"] .cxm-line > .cxm-reactions { padding-left: 0; }
+.cxm-row[data-media="true"][data-mine="true"] .cxm-line > .cxm-reactions { justify-content: flex-end; padding-left: 0; padding-right: 2px; }
 .cxm-bubble[data-kind="voice"] .cxm-foot { padding: 0 12px 6px; margin-top: 0; }
 .cxm-bare-meta { padding: 2px 4px 0; text-align: right; }
 .cxm-row[data-mine="true"] .cxm-bare-meta .cxm-meta { color: var(--text-muted); }
@@ -1024,7 +1030,7 @@ button.cxm-status { cursor: pointer; }
 .cxv-body .cxm-list { padding-bottom: calc(var(--composer-h) + var(--space-2)); }
 .cxv-body .cxn-jump { bottom: calc(var(--composer-h) + var(--space-3)); }
 .cxv-body .cxm-ghost { bottom: calc(var(--composer-h) + var(--space-1)); }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   /* Узкий экран: панель встаёт под полем ввода на место клавиатуры — и той
      же высоты, что последняя клавиатура (viewport.ts), чтобы лента не прыгала. */
   .cxv[data-panel] {
@@ -1163,7 +1169,7 @@ button.cxm-status { cursor: pointer; }
 .cxv-head > * { pointer-events: auto; }
 /* iPhone: лента уезжает под строку состояния (часы, батарея) — под ней затемнение цвета темы,
    плавно сходящее на нет у шапки, чтобы системные значки читались поверх сообщений. */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxv-head::before {
     content: "";
     position: absolute;
@@ -1353,7 +1359,7 @@ button.cxm-status { cursor: pointer; }
   .cxh-row > .cxh-id { margin-right: auto; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); }
   .cxh-id { max-width: none; flex: 1; }
   .cxh-row .cxh-spacer { display: none; }
@@ -1589,7 +1595,7 @@ button.cxm-status { cursor: pointer; }
 
 /* Телефон: профиль — на весь экран поверх переписки (как в старом чате);
    эмодзи остаются снизу, вместо клавиатуры. */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxv[data-panel="profile"], .cxv[data-panel="doc"] { grid-template-rows: minmax(0, 1fr); }
   .cxv[data-panel="profile"] .cxp, .cxv[data-panel="doc"] .cxp {
     position: absolute;
@@ -1720,7 +1726,7 @@ button.cxm-status { cursor: pointer; }
 
 /* Телефон: в шапке — назад, собеседник и поиск; звук и сведения — в профиле
    (тап по имени). Имени остаётся место, как в iMessage. */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxh-actions [data-wide-only] { display: none; }
   .cxh-muted { display: inline-block; }
   .cxv-head {
@@ -1776,7 +1782,7 @@ button.cxm-status { cursor: pointer; }
 .cxh-id { padding: 2px 16px 2px 2px; }
 .cxh-muted { display: inline-block; }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxh-row {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
@@ -1946,7 +1952,7 @@ button.cxm-status { cursor: pointer; }
 .cxm-notice .cxm-notice-link:active { background: color-mix(in srgb, var(--accent-fill) 18%, transparent); }
 .cxm-notice-link svg { transition: transform var(--duration-fast) var(--ease-out); }
 @media (hover: hover) { .cxm-notice-link:hover svg { transform: translateX(2px); } }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxm-bubble[data-kind="notice"] { width: 100%; min-width: 0; }
 }
 

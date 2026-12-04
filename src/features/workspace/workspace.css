@@ -278,7 +278,7 @@
 .nws-note-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2) var(--space-3); flex: none; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-color); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; overscroll-behavior-x: contain; }
 .nws-note-bar > *, .nws-note-bar .nws-tools { flex: none; flex-wrap: nowrap; }
 .nws-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
-.nws-note-text, .nws-note-view { flex: 1; min-height: 0; width: 100%; max-width: 860px; margin: 0 auto; padding: var(--space-5) var(--space-5) calc(var(--space-7) + var(--nx-nav-space, 0px)); }
+.nws-note-text, .nws-note-view { flex: 1; min-height: 0; width: 100%; max-width: 760px; margin: 0 auto; padding: var(--space-5) var(--space-5) calc(var(--space-7) + var(--nx-nav-space, 0px)); }
 .nws-note-text {
   resize: none;
   border: 0;
@@ -496,21 +496,31 @@
 .nws-shared-mode { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 2px 10px; border-radius: var(--radius-pill); background: var(--surface-hover); color: var(--text-2); font-size: var(--text-xs); }
 .nws-shared-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
-/* ── Телефон ──────────────────────────────────────────────────────────── */
-@media (max-width: 899px) {
+/* ── Компакт (общий порог 760 px): одна область за раз ─────────────────── */
+@media (max-width: 759.98px) {
   .nws { grid-template-columns: minmax(0, 1fr); }
   .nws-list { border-right: 0; }
   .nws[data-open="true"] .nws-list { display: none; }
   .nws:not([data-open="true"]) .nws-pane { display: none; }
+  .nws-note-text, .nws-note-view { padding-inline: var(--space-3); }
+}
+
+/* Тесная шапка и колода — по ширине самого содержимого, а не по режиму окна:
+   документу нужно больше места, чем списку. */
+@media (max-width: 899px) {
   .nws-head { flex-wrap: wrap; }
   .nws-title { flex: 1 1 140px; }
   .nws-share-btn span, .nws-save { display: none; }
+  /* Печать, «Скачать» и история версий есть в меню «Ещё» — в тесной шапке оставляем
+     только ежедневные действия, иначе «Ещё» падает на отдельную строку. */
+  .nws-head > .nx-icon-btn[aria-label="История версий"],
+  .nws-head > .nx-icon-btn[aria-label="Печать"],
+  .nws-head > .nx-icon-btn[aria-label="Скачать"] { display: none; }
   .nws-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nws-deck-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .nws-deck-thumbs { flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--border-color); }
   .nws-deck-thumb { width: 112px; }
   .nws-deck-zoom { bottom: calc(var(--space-3) + 84px); }
-  .nws-note-text, .nws-note-view { padding-inline: var(--space-3); }
 }
 
 /* ── Вкладки панели Univer («Начало / Формулы / Вид») — в стиле переключателей Шара ─────────────────
@@ -573,23 +583,21 @@
 .nws-find-replace { display: flex; align-items: center; gap: 4px; flex-basis: 100%; padding: 4px 0 2px; border-top: 1px solid var(--border-color); margin-top: 4px; }
 .nws-find-btn { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
 .nws-find-count { min-width: 74px; padding: 0 6px; text-align: right; font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; }
-@media (max-width: 640px) { .nws-find { left: var(--space-3); right: var(--space-3); } .nws-find input { flex: 1; width: auto; } }
+@media (max-width: 759.98px) { .nws-find { left: var(--space-3); right: var(--space-3); } .nws-find input { flex: 1; width: auto; } }
 
 /* Правка: слой подсветки лежит под полем ввода и повторяет его текст и прокрутку. */
 .nws-note-edit { position: relative; flex: 1; min-height: 0; width: 100%; max-width: 860px; margin: 0 auto; }
-/* Визуальная правка заметки (VisualEditor): та же колонка, что у просмотра, панель редактора — сверху, текст
-   прокручивается под ней. */
+/* Визуальная правка и просмотр заметки (VisualEditor): прокручивается колонка, сам лист — общий .nve-sheet:
+   та же ширина и кегль, что в задаче. */
 .nws-note-visual {
-  flex: 1; min-height: 0; width: 100%; max-width: 860px; margin: 0 auto; overflow-y: auto;
-  padding: var(--space-3) var(--space-5) calc(var(--space-7) + var(--nx-nav-space, 0px));
-  font-size: var(--text-reading); line-height: 1.6;
+  flex: 1; min-height: 0; width: 100%; margin: 0 auto; overflow-y: auto;
 }
 .nws-note-visual .nve-bar { position: sticky; top: 0; z-index: 2; }
 .nws-note-visual-wait { display: grid; place-items: center; padding: var(--space-6); }
-@media (max-width: 640px) { .nws-note-visual { padding-inline: var(--space-3); } }
-/* «MD» — исходный markdown как дополнительный инструмент. */
-.nws-md-toggle { display: inline-flex; align-items: center; width: auto; gap: 4px; padding: 0 8px; font-size: 11px; font-weight: var(--weight-semibold); letter-spacing: .02em; }
-.nws-md-toggle[aria-pressed="true"] { color: var(--accent-color); background: var(--surface-selected); }
+/* «MD» — исходный markdown как дополнительный инструмент. Правило с .nws-note-bar: базовое .nx-icon-btn
+   (квадрат 30 px с padding: 0) иначе выигрывает по порядку и сжимает подпись. */
+.nws-note-bar .nws-md-toggle { display: inline-flex; align-items: center; width: auto; gap: 4px; padding: 0 8px; white-space: nowrap; font-size: 11px; font-weight: var(--weight-semibold); letter-spacing: .02em; }
+.nws-note-bar .nws-md-toggle[aria-pressed="true"] { color: var(--accent-color); background: var(--surface-selected); }
 .nws-note-edit > .nws-note-text { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; margin: 0; overflow-y: scroll; white-space: pre-wrap; overflow-wrap: break-word; }
 .nws-note-back {
   position: absolute;
@@ -610,7 +618,7 @@
 .nws-note-back::-webkit-scrollbar-thumb { background: transparent; }
 .nws-note-back mark { border-radius: 3px; background: color-mix(in srgb, var(--accent-fill) 30%, transparent); color: transparent; }
 .nws-note-back mark[data-current] { background: color-mix(in srgb, #f5c518 60%, transparent); }
-@media (max-width: 899px) { .nws-note-back { padding-inline: var(--space-3); } }
+@media (max-width: 759.98px) { .nws-note-back { padding-inline: var(--space-3); } }
 /* Просмотр: подсветка страницы (CSS Custom Highlight API). */
 ::highlight(nws-find) { background-color: color-mix(in srgb, var(--accent-fill) 32%, transparent); color: inherit; }
 ::highlight(nws-find-current) { background-color: color-mix(in srgb, #f5c518 65%, transparent); color: inherit; }
@@ -932,7 +940,7 @@ html.dark .nws-note-syntax{--md-strong: #fdba74;--md-em: #d8b4fe;--md-code: #86e
 .nws-cm-composer textarea:focus { outline: none; border-color: var(--accent-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 22%, transparent); }
 .nws-cm-composer-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .nws-cm-thread {
-  display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border-color); border-radius: 14px;
+  display: grid; gap: 10px; padding: var(--space-3); border: 1px solid var(--border-color); border-radius: 14px;
   background: var(--bg-raised, var(--surface-panel)); box-shadow: 0 1px 2px rgba(0, 0, 0, .04); transition: box-shadow .15s, border-color .15s;
 }
 .nws-cm-thread[data-active] { border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color)); box-shadow: 0 2px 10px rgba(0, 0, 0, .1); }
@@ -954,19 +962,30 @@ button.nws-cm-anchor { cursor: pointer; }
 .nws-cm-resolved-note { margin: 0; color: var(--text-muted); font-size: var(--text-xs); }
 .nws-cm-msg { display: flex; gap: var(--space-2); min-width: 0; }
 .nws-cm-msg-body { flex: 1; min-width: 0; }
-.nws-cm-msg-head { display: flex; align-items: center; gap: 6px; min-height: 22px; font-size: var(--text-xs); color: var(--text-muted); }
-.nws-cm-msg-head b { overflow: hidden; color: var(--text-main); font-size: var(--text-sm); font-weight: var(--weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.nws-cm-msg-head { display: flex; align-items: flex-start; gap: 6px; min-height: 22px; font-size: var(--text-xs); color: var(--text-muted); }
+.nws-cm-who { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.nws-cm-who b { overflow: hidden; color: var(--text-main); font-size: var(--text-sm); font-weight: var(--weight-semibold); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+/* Время и дата — под именем: строка автора не соревнуется с подписью за место. */
+.nws-cm-meta { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-2xs, 11px); line-height: 14px; }
+.nws-cm-meta time { white-space: nowrap; }
 .nws-cm-edited { font-style: italic; }
-.nws-cm-more { margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.nws-cm-more { align-self: flex-start; margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.nws-cm-more:focus-visible, .nws-cm-msg-reply:focus-visible, .nws-cm-reply:focus-visible, .nws-cm-resolve:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 @media (hover: hover) { .nws-cm-more:hover { background: var(--surface-hover); color: var(--text-main); } }
-.nws-cm-text { margin: 2px 0 0; color: var(--text-main); font-size: var(--text-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nws-cm-text { margin: 4px 0 0; color: var(--text-main); font-size: var(--text-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .nws-cm-reply { justify-self: start; padding: 2px 0; border: 0; background: transparent; color: var(--accent-color); font: inherit; font-size: var(--text-xs); font-weight: var(--weight-medium); cursor: pointer; }
+/* Ответы — с отступом и линией: ветка читается как разговор, а не как набор одинаковых карточек. */
+.nws-cm-msg[data-reply] { position: relative; margin-left: 34px; }
+.nws-cm-msg[data-reply]::before {
+  content: ""; position: absolute; left: -19px; top: -10px; bottom: -8px; width: 2px; border-radius: 2px;
+  background: color-mix(in srgb, var(--border-color) 70%, var(--text-muted));
+}
 .nws-comment-btn { position: relative; }
 .nws-comment-count {
   position: absolute; top: -2px; right: -2px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
   background: var(--accent-fill, #0a66d6); color: #fff; font-size: 10px; font-weight: var(--weight-semibold); line-height: 15px; text-align: center;
 }
-@media (max-width: 760px) {
+@media (max-width: 759.98px) {
   .nws-cm { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); z-index: 5; box-shadow: -8px 0 24px rgba(0, 0, 0, .2); padding-bottom: env(safe-area-inset-bottom); }
   .nws-main { position: relative; }
 }
@@ -996,7 +1015,7 @@ button.nws-cm-anchor { cursor: pointer; }
 .office-input-form input:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
 .office-input-form input[aria-invalid="true"] { border-color: var(--danger-fill); }
 .office-input-form p { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
-@media (max-width: 700px) { .office-sheet-tools > span { display: none; } }
+@media (max-width: 759.98px) { .office-sheet-tools > span { display: none; } }
 .nws-bar-btn:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: -2px; }
 .nws-bar-btn { flex: none; height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-main); font: inherit; font-size: var(--text-sm); cursor: default; white-space: nowrap; }
 @media (hover: hover) { .nws-bar-btn:hover { background: var(--surface-hover); } }
@@ -1166,11 +1185,12 @@ html:is([data-theme="graphite"], [data-theme="black"]) .nws-text-marks > span { 
 
 /* ── Тесный список: кнопки шапки и виды схлопываются в кружки (контейнерные запросы по ширине списка) ───────── */
 .nws-head-btn { flex: none; }
+.nws-head-btn > svg { flex: none; }
 .nws-density[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-fill); }
 /* Подсказка сочетания у «Скрыть список» важнее подписей кнопок: тесно — сначала кнопки становятся кружками,
    и только в совсем узком списке пропадает и подсказка. */
 @container (max-width: 410px) {
-  .nws-head-btn { width: 34px; height: 34px; min-width: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  .nws-list-head .nws-head-btn { width: 34px; height: 34px; min-width: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
   .nws-head-btn .nws-head-label { display: none; }
 }
 @container (max-width: 250px) {
@@ -1178,7 +1198,7 @@ html:is([data-theme="graphite"], [data-theme="black"]) .nws-text-marks > span { 
   .nws-fold[data-hint] { width: 34px; padding: 0; justify-content: center; }
 }
 @container (max-width: 330px) {
-  .nws-head-btn { width: 34px; height: 34px; min-width: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  .nws-list-head .nws-head-btn { width: 34px; height: 34px; min-width: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
   .nws-head-btn .nws-head-label { display: none; }
   /* Виды: неактивные — кружки со значком (название в подсказке), активный держит подпись. */
   .nws-kinds { display: flex; gap: 4px; }
@@ -1281,7 +1301,8 @@ section.univer-popup .univerjs-icon { --univer-primary-600: currentColor; }
 .nws-cm-replyto span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .nws-cm-replyto svg { flex: none; }
 .nws-cm-replyto-draft { margin: var(--space-2) 0 4px; padding-left: 2px; }
-.nws-cm-msg-reply { padding: 0; margin-top: 2px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; opacity: 0; transition: opacity .12s; }
-.nws-cm-msg:hover .nws-cm-msg-reply, .nws-cm-msg-reply:focus-visible { opacity: 1; }
+.nws-cm-msg-reply { display: inline-flex; align-items: center; gap: 4px; padding: 0; margin-top: 4px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; opacity: .72; transition: opacity .12s, color .12s; }
+.nws-cm-msg:hover .nws-cm-msg-reply, .nws-cm-msg:focus-within .nws-cm-msg-reply, .nws-cm-msg-reply:focus-visible { opacity: 1; }
 .nws-cm-msg-reply:hover { color: var(--accent-color); }
+.nws-cm-msg-reply svg { flex: none; }
 @media (hover: none) { .nws-cm-msg-reply { opacity: 1; } }

@@ -116,7 +116,7 @@
   color: var(--text-muted);
 }
 .nsp-foot span { display: inline-flex; align-items: center; gap: 4px; }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nsp-scrim { padding-top: var(--space-4); }
   .nsp-foot { display: none; }
 }

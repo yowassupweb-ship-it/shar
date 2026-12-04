@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { AlertCircle, ArrowLeft, ArrowUp, ArrowUpRight, Check, CheckCheck, CheckCircle2, Circle, CornerDownRight, Mail, MessageSquare, MessagesSquare, MoreHorizontal, Paperclip, Pencil, Plus, Smile, Trash2, X } from 'lucide-react';
 import { SocialToolIcon } from '@/shared/ui/CoreIcon';
 import { RichInput, type RichInputHandle } from '@/features/chat';
 import { uploadFileWithProgress } from '@/shared/api/uploadFile';
 import { links, paths } from '@/shared/navigation/routes';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { realtime } from '@/shared/realtime/realtime';
 import { SearchField } from '@/shared/ui/SearchField';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
@@ -18,13 +19,6 @@ import { SocialAvatar } from './SocialAvatar';
 // Панель эмодзи — та же, что в чате (без стикеров: их во ВКонтакте и MAX из Шара не отправить).
 // Панель эмодзи грузится отдельным куском, а не через публичный API (иначе тянулся бы весь чат).
 const EmojiTab = lazy(() => import('@/features/chat/EmojiPanel').then((m) => ({ default: m.EmojiTab })));
-
-const NARROW = '(max-width: 760px)';
-const subscribeNarrow = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 
 const PICTURE_LABELS = new Set(['Фото', 'Стикер', 'Граффити']);
 
@@ -80,7 +74,7 @@ export default function DialogsTab() {
   const mode = 'all';
   const [params, setParams] = useSearchParams();
   const openId = params.get('dialog');
-  const narrow = useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
   const [waitingOnly, setWaitingOnly] = useState(false);
   const [platform, setPlatform] = useState<Platform | ''>('');
   // Кому написали: сообществу (комментарии, группа обсуждения, сообщения сообществу) или боту (личная переписка с ботом).

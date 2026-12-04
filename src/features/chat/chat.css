@@ -381,8 +381,8 @@
 .cxn[data-compact="true"] .cxn-back { display: inline-grid; margin-left: calc(var(--space-2) * -1); }
 .cxn[data-compact="true"] .cxh-back { display: grid; }
 
-/* ── Адаптив: ≤640 — мастер-деталь в два экрана (§12) ─────────────────── */
-@media (max-width: 640px) {
+/* ── Адаптив: compact (<760) — мастер-деталь в два экрана (§12) ──────────── */
+@media (max-width: 759.98px) {
   .cxn { grid-template-columns: minmax(0, 1fr); }
   .cxn[data-pane="list"] .cxn-main { display: none; }
   .cxn[data-pane="chat"] .cxl { display: none; }

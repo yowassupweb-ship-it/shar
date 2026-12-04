@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning'
 
@@ -6,16 +6,19 @@ interface ToastMessage {
   id: string
   message: string
   type: ToastType
+  /** Свой значок вместо типового: у дня рождения — торт, а не «i» служебной подсказки. */
+  icon?: ReactNode
 }
 
 let toastIdCounter = 0
 const toastListeners: ((message: ToastMessage) => void)[] = []
 
-export const showToast = (message: string, type: ToastType = 'info') => {
+export const showToast = (message: string, type: ToastType = 'info', icon?: ReactNode) => {
   const toast: ToastMessage = {
     id: `toast-${toastIdCounter++}`,
     message,
     type,
+    icon,
   }
   toastListeners.forEach((listener) => listener(toast))
 }
@@ -96,7 +99,7 @@ export default function ToastContainer() {
           key={toast.id}
           className={`flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg w-full animate-slide-in ${getToastStyles(toast.type)}`}
         >
-          {getIcon(toast.type)}
+          {toast.icon ? <span className="shrink-0" aria-hidden="true">{toast.icon}</span> : getIcon(toast.type)}
           <p className="flex-1 font-medium">{toast.message}</p>
         </div>
       ))}

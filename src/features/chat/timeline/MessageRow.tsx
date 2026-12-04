@@ -376,6 +376,7 @@ export const MessageRow = memo(function MessageRow({
       data-grouped-next={groupedNext ? 'true' : undefined}
       data-notice={notification ? 'true' : undefined}
       data-status={m._status}
+      data-media={p.mediaOnly ? 'true' : undefined}
       data-leaving={(m as { _leaving?: boolean })._leaving ? 'true' : undefined}
       data-enter={enter ? (mine ? 'right' : 'left') : undefined}
       data-selected={ctx.selected?.has(String(m.id)) ? 'true' : undefined}

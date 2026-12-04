@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { X } from 'lucide-react';
 import { visibleBox } from '@/shared/platform/viewport';
+import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { SearchField } from './SearchField';
 
 /**
@@ -15,7 +16,7 @@ import { SearchField } from './SearchField';
  * туда, откуда оверлей открыли.
  */
 
-function overlayRoot(): HTMLElement | null {
+export function overlayRoot(): HTMLElement | null {
   if (typeof document === 'undefined') return null;
   return document.querySelector<HTMLElement>('.nx') || document.body;
 }
@@ -62,7 +63,7 @@ function scrimDismiss(onClose: () => void) {
 export type MenuAnchor = { x: number; y: number } | { element: HTMLElement; align?: 'start' | 'end'; side?: 'below' | 'above'; compactBelow?: boolean };
 
 /** Меню у точки (контекстное) или у кнопки. Пункты — `.nx-menu-item`. */
-export function Menu({ anchor, onClose, label, children, compact, minWidth, tall, search }: {
+export function Menu({ anchor, onClose, label, children, compact, minWidth, width, tall, search, flushRect, flushGap }: {
   anchor: MenuAnchor; onClose: () => void; label: string; children: ReactNode;
   search?: { label: string; value: string; onChange: (value: string) => void };
   /** Высокое меню (календарь с временем): не режется на 440px, прокручивается только когда не влезает в окно. */
@@ -71,10 +72,15 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
   compact?: boolean;
   /** Не уже этой ширины (выпадающий список — не уже своей кнопки). */
   minWidth?: number;
+  /** Строгая ширина: нужна, когда меню ставится впритык к другому окну. */
+  width?: number;
+  /** Прижать вплотную к другому окну: справа или слева, по доступному месту. */
+  flushRect?: { left: number; right: number; top: number; bottom: number };
+  flushGap?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const hasSearch = Boolean(search);
-  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', top: 0, left: 0, ...(minWidth ? { minWidth } : {}) });
+  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', top: 0, left: 0, ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}) });
   useRestoreFocus();
   useEscape(onClose);
 
@@ -88,6 +94,29 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
     const box = visibleBox();
     const vw = box.width;
     const vh = box.bottom;
+    // Меню впритык к другому окну: измеряем себя и встаём сбоку, зазор — 2px.
+    if (flushRect) {
+      const gap = flushGap ?? 2;
+      let fx = flushRect.right + gap;
+      let fy = flushRect.top;
+      if (fx + width > vw - margin) {
+        const left = flushRect.left - gap - width;
+        if (left >= margin) fx = left;
+        else {
+          // Сбоку не помещается совсем — под первым окном, тоже впритык.
+          fx = Math.max(margin, Math.min(flushRect.left, vw - margin - width));
+          fy = flushRect.bottom + gap;
+        }
+      }
+      fy = Math.max(margin, Math.min(fy, vh - margin - height));
+      setStyle({
+        top: Math.round(fy * (window.devicePixelRatio || 1)) / (window.devicePixelRatio || 1),
+        left: Math.max(margin, Math.round(fx)),
+        ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}),
+        ['--origin' as string]: 'top left',
+      });
+      return;
+    }
     // Сверху окно закрывает шапка Electron (и баннер PWA): меню у верхнего края уезжало под неё —
     // так у напоминания из чата терялись «Сегодня» и начало календаря.
     const root = getComputedStyle(document.documentElement);
@@ -159,10 +188,10 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, tall
     x = Math.max(margin, Math.min(x, vw - width - margin));
     y = Math.max(top, Math.min(y, vh - h - margin));
     setStyle({
-      top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ['--origin' as string]: origin,
+      top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}), ['--origin' as string]: origin,
       ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: 'auto' } : {}),
     });
-  }, [anchor, minWidth]);
+  }, [anchor, minWidth, width, flushRect, flushGap]);
 
   useLayoutEffect(() => {
     if (style.visibility !== 'hidden') {
@@ -308,7 +337,7 @@ function swipeDownHandlers(onClose: () => void) {
   const d = { y: 0, dy: 0, on: false };
   const sheetOf = (e: React.SyntheticEvent) => (e.currentTarget as HTMLElement).closest<HTMLElement>('.nx-sheet');
   const onTouchStart = (e: React.TouchEvent) => {
-    if (!window.matchMedia('(max-width: 640px)').matches || (e.target as HTMLElement).closest('button, input')) return;
+    if (!window.matchMedia(LAYOUT_QUERY.compact).matches || (e.target as HTMLElement).closest('button, input')) return;
     Object.assign(d, { y: e.touches[0].clientY, dy: 0, on: true });
     const el = sheetOf(e);
     if (el) el.style.transition = 'none';

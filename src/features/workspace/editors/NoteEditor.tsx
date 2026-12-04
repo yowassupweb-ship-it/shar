@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
-import { Bold, CheckSquare, Plus, Redo2, Undo2, X, Code2, Eye, FileCode2, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Pencil, Quote, Smile, Strikethrough, Underline } from 'lucide-react';
+import { Bold, CheckSquare, Plus, Redo2, Undo2, X, Code2, FileCode2, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Quote, Smile, Strikethrough, Underline } from 'lucide-react';
 import { uploadFileWithProgress } from '@/shared/api/uploadFile';
 import { actionOfMarker, formatLines } from '@/shared/markdown/lines';
 import { richMarkdown } from '@/shared/markdown/richMarkdown';
+import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
+import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
 import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { SharEmojiPicker } from '@/shared/emoji/SharEmojiPicker';
 import { askConfirm, Menu, type MenuAnchor } from '@/shared/ui/overlay';
@@ -20,11 +22,12 @@ import { Spinner } from '@/shared/ui/Spinner';
 import { ScrollTable } from '@/shared/ui/ScrollTable';
 
 /**
- * Заметка: хранится markdown. «Просмотр» — те же react-markdown + GFM, что и в чатах. «Правка» — визуальная, как в
- * задачах (VisualEditor на TipTap): жирное жирным, без звёздочек. Markdown — дополнительный инструмент (кнопка «MD»):
- * исходный текст в поле с подсветкой и прежней панелью. Заметка с тем, что визуальный редактор не покажет без потерь
- * (таблицы, HTML, сноски — richMarkdown), правится только в Markdown. Картинку можно выбрать, перетащить или вставить
- * из буфера — она уходит в хранилище файлов Шара, а в текст ложится ссылка.
+ * Заметка: хранится markdown. «Просмотр» и «Правка» — один и тот же визуальный редактор (VisualEditor на TipTap),
+ * как в задачах: одинаковый вид до и во время правки, панель оформления появляется над текстом. Markdown остаётся
+ * дополнительным инструментом (кнопка «MD»): исходный текст в поле с подсветкой и прежней панелью. Заметка с тем,
+ * что визуальный редактор не покажет без потерь (таблицы, HTML, сноски — richMarkdown), правится только в Markdown.
+ * Картинку можно выбрать, перетащить или вставить из буфера — она уходит в хранилище файлов Шара, а в текст ложится
+ * ссылка.
  */
 
 // Визуальный редактор — отдельным куском: TipTap нужен только тем, кто правит.
@@ -108,12 +111,33 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
   // редактор потеряет (таблица, HTML…).
   const [mdSource, setMdSource] = useState(() => { try { return localStorage.getItem(MD_SOURCE_KEY) === '1'; } catch { return false; } });
   const toggleSource = () => setMdSource((v) => { try { localStorage.setItem(MD_SOURCE_KEY, v ? '0' : '1'); } catch { /* без памяти */ } return !v; });
+  const rich = useMemo(() => richMarkdown(text), [text]);
+  // Исходник markdown — только по выбору человека или когда визуальный редактор содержимое не покажет (таблица, HTML…).
+  const sourceMode = mdSource || Boolean(rich);
+  /** Правка исходника (поле markdown); visual — правка визуальным редактором; visualSheet — лист визуального редактора. */
+  const editing = mode === 'edit' && !readOnly && sourceMode;
+  const visual = mode === 'edit' && !readOnly && !sourceMode;
+  // Просмотр — тем же визуальным редактором, что и правка (как в задачах): одинаковый вид до и во время правки.
+  const visualSheet = visual || (mode === 'preview' && !rich && Boolean(text.trim()));
   // Переключение «Правка ↔ Просмотр» не сбрасывает место в тексте: привязываемся к строке исходника у верхнего края.
   // Вернулись в правку, не прокручивая просмотр, — всё как было (прокрутка и выделение до символа).
   const switching = useRef<{ to: 'edit' | 'preview'; line: number } | null>(null);
   const editState = useRef<{ top: number; start: number; end: number; viewTop: number } | null>(null);
+  // Положение текста на визуальном листе: панель оформления появляется/исчезает и сдвигает текст — возвращаем на место.
+  const visualAnchor = useRef<ScrollAnchor | null>(null);
+  // Переход между визуальным листом и полем исходника (у кого включён MD): переносим долю прокрутки, иначе
+  // человек остаётся в начале текста.
+  const scrollRatio = useRef<number | null>(null);
+  const ratioOf = (el: HTMLElement | null) => (el ? el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight) : 0);
+  const isSheet = useCallback((m: 'edit' | 'preview') => (m === 'preview' ? !rich : !sourceMode), [rich, sourceMode]);
   const switchMode = (next: 'edit' | 'preview') => {
     if (next === mode) return;
+    const from = isSheet(mode);
+    const to = isSheet(next);
+    // Оба режима — один и тот же визуальный лист: он не пересоздаётся, держим ту же строку на том же месте экрана.
+    if (from && to) { visualAnchor.current = captureScrollAnchor(view.current); setMode(next); return; }
+    // Лист и поле исходника — разная вёрстка: переносим долю прокрутки.
+    if (from !== to) { scrollRatio.current = ratioOf(from ? view.current : area.current); setMode(next); return; }
     if (mode === 'edit' && area.current) {
       const field = area.current;
       editState.current = { top: field.scrollTop, start: field.selectionStart, end: field.selectionEnd, viewTop: -1 };
@@ -125,6 +149,15 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
     setMode(next);
   };
   useLayoutEffect(() => {
+    const anchor = visualAnchor.current;
+    visualAnchor.current = null;
+    if (anchor && view.current) applyScrollAnchor(view.current, anchor);
+    const ratio = scrollRatio.current;
+    scrollRatio.current = null;
+    if (ratio !== null) {
+      const el = isSheet(mode) ? view.current : area.current;
+      if (el) el.scrollTop = ratio * Math.max(0, el.scrollHeight - el.clientHeight);
+    }
     const job = switching.current;
     switching.current = null;
     if (!job) return;
@@ -138,7 +171,7 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
       field.focus({ preventScroll: true });
       field.scrollTop = saved ? saved.top : field.scrollTop;
     }
-  }, [mode]);
+  }, [mode, isSheet]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [emojiAt, setEmojiAt] = useState<MenuAnchor | null>(null);
@@ -156,11 +189,6 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
   const [findIndex, setFindIndex] = useState(0);
   const [focusToken, setFocusToken] = useState(0);
   const [domRanges, setDomRanges] = useState<Range[]>([]);
-  const rich = useMemo(() => richMarkdown(text), [text]);
-  const sourceMode = mdSource || Boolean(rich);
-  /** Правка исходника (поле markdown); visual — правка визуальным редактором. */
-  const editing = mode === 'edit' && !readOnly && sourceMode;
-  const visual = mode === 'edit' && !readOnly && !sourceMode;
   const matches = useMemo(() => (findOpen && editing ? findAll(text, findQuery) : []), [findOpen, editing, text, findQuery]);
   const count = editing ? matches.length : domRanges.length;
   const current = count ? Math.min(findIndex, count - 1) : 0;
@@ -573,16 +601,13 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
   return (
     <div className="nws-note" ref={root}>
       <div className="nws-note-bar" role="toolbar" aria-label="Форматирование">
-        <div className="nx-segment" role="group" aria-label="Режим">
-          <button type="button" aria-pressed={mode === 'edit'} onClick={() => switchMode('edit')} disabled={readOnly}><Pencil size={13} aria-hidden="true" /> Правка</button>
-          <button type="button" aria-pressed={mode === 'preview'} onClick={() => switchMode('preview')}><Eye size={13} aria-hidden="true" /> Просмотр</button>
-        </div>
+        <EditorModeSwitch mode={mode} onChange={switchMode} disabled={readOnly} disabledTitle="Заметка открыта вам только на просмотр" />
         {!readOnly && mode === 'edit' && (
           <button type="button" className="nx-icon-btn nws-md-toggle" aria-pressed={sourceMode} disabled={Boolean(rich)} onClick={toggleSource}
             title={rich ? `В заметке есть ${rich} — визуальная правка её не покажет, поэтому правка в Markdown` : sourceMode ? 'Вернуться к обычной правке' : 'Markdown — править исходный текст'}
             aria-label="Markdown"><FileCode2 size={16} aria-hidden="true" /><span>MD</span></button>
         )}
-        {!readOnly && !visual && (
+        {editing && (
           <div className="nws-note-history" role="group" aria-label="История правок">
             <button type="button" className="nx-icon-btn" title="Отменить (Ctrl+Z)" aria-label="Отменить" disabled={!canUndo} onClick={() => travel(true)}><Undo2 size={16} /></button>
             <button type="button" className="nx-icon-btn" title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить" disabled={!canRedo} onClick={() => travel(false)}><Redo2 size={16} /></button>
@@ -612,12 +637,15 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
         <FindBar query={findQuery} onQuery={setFindQuery} count={count} index={current} onNext={() => step(1)} onPrev={() => step(-1)} onClose={closeFind} focusToken={focusToken} />
       )}
 
-      {visual ? (
-        <div className="nws-note-visual">
-          <Suspense fallback={<div className="nws-note-visual-wait"><Spinner size={16} label="Открываю редактор" /></div>}>
-            <VisualEditor value={text} onChange={(md) => change(md, true)} uploadImage={uploadImage} autoFocus
-              placeholder="Пишите. Жирный — Ctrl+B, список — «- » в начале строки, задача — «[ ] »" />
-          </Suspense>
+      {visualSheet ? (
+        <div className="nws-note-visual" ref={(el) => { view.current = el; }} onDoubleClick={() => { if (!readOnly && mode === 'preview') switchMode('edit'); }}>
+          <div className="nve-sheet">
+            <Suspense fallback={<div className="nws-note-visual-wait"><Spinner size={16} label="Открываю редактор" /></div>}>
+              <VisualEditor value={text} onChange={(md) => change(md, true)} uploadImage={uploadImage}
+                readOnly={!visual} showBar={visual} allowTaskToggle={!readOnly}
+                placeholder={visual ? 'Пишите. Жирный — Ctrl+B, список — «- » в начале строки, задача — «[ ] »' : ''} />
+            </Suspense>
+          </div>
         </div>
       ) : editing ? (
         <div className="nws-note-edit" data-syntax={coloured ? 'true' : undefined}>
@@ -649,7 +677,7 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
           {cursorLayer && <div className="nws-note-back nws-note-cursors" ref={mirror} aria-hidden="true">{cursorLayer}{'\n'}</div>}
         </div>
       ) : (
-        <article ref={view} className="nws-note-view nx-scroll-y">
+        <article ref={(el) => { view.current = el; }} className="nws-note-view nx-scroll-y" onDoubleClick={() => { if (!readOnly) switchMode('edit'); }}>
           {text.trim() ? (
             <NoteView text={text} components={viewComponents} revealLine={switching.current?.to === 'preview' ? switching.current.line : 0} />
           ) : (

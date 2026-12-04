@@ -1,6 +1,7 @@
 import { listenIntent } from '@/shared/navigation/quickIntent';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AlertCircle, ChevronLeft, ChevronRight, Copy, LogOut, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { AlertCircle, Cake, ChevronLeft, ChevronRight, Copy, LogOut, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/shared/ui/Toast';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -29,12 +30,6 @@ import {
 
 type View = 'day' | 'week' | 'month';
 
-const NARROW = '(max-width: 640px)';
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 const subscribeNoop = () => () => {};
 
 
@@ -68,9 +63,9 @@ function titleOf(view: View, anchor: Date): { main: string; sub?: string } {
 
 export default function CalendarScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
   const [viewPref, setViewPref] = useState<View>('month');
-  // На телефоне недели нет: семь колонок по 50px не читаются.
+  // В compact-режиме недели нет: семь колонок по 50px не читаются.
   const view: View = narrow && viewPref === 'week' ? 'month' : viewPref;
   const eventLink = useRef(readEventLink());
   const startDay = () => eventLink.current?.day ?? startOfDay(new Date());
@@ -157,7 +152,11 @@ export default function CalendarScreen() {
   useEffect(() => listenIntent(['new-event'], () => createDefaultRef.current()), []);
 
   const openEvent = useCallback((e: CalEvent) => {
-    if (isBirthdayEvent(e.id)) { showToast(`${e.title}. ${e.description}`, 'info'); return; }
+    // День рождения — не событие для правки, а поздравление: показываем плашку с тортом вместо «i».
+    if (isBirthdayEvent(e.id)) {
+      showToast(`${e.title.replace(/^🎂\s*/, '')}. ${e.description}`, 'info', <Cake size={20} />);
+      return;
+    }
     if (isTaskEvent(e.id)) { navigate(links.task(taskIdOfEvent(e.id))); return; }
     setEditor({ mode: 'edit', event: e });
   }, []);

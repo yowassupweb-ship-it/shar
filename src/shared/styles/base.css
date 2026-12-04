@@ -128,6 +128,9 @@ html.nx-locked body {
 }
 
 /* ── Кнопки (§10.1) ───────────────────────────────────────────────────── */
+/* Значок внутри кнопки не сжимается: в узкой кнопке с боковыми отступами flex сплющивал иконку по ширине
+   (в шапке «Офиса» от 15 px оставалось 6), и кнопки выглядели с крошечными значками. */
+.nx button > svg { flex: none; }
 .nx-icon-btn {
   position: relative;
   display: inline-grid;
@@ -474,7 +477,7 @@ html.nx-locked body {
   border-top: 1px solid var(--border-color);
 }
 /* Телефон: лист выезжает снизу во всю ширину, с ручкой — как в iOS. */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nx-scrim[data-kind="sheet"] {
     grid-template-rows: minmax(0, 1fr);
     place-items: end stretch;
@@ -952,7 +955,7 @@ html.nx-locked body {
 .nx-search input { font-size: var(--text-sm); appearance: none; -webkit-appearance: none; }
 .nx-search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 .nx-search-clear { flex: none; width: 22px; height: 22px; margin-right: -6px; }
-@media (max-width: 640px) { .nx-search { min-height: 44px; } }
+@media (max-width: 759.98px) { .nx-search { min-height: 44px; } }
 
 /* Подпись группы в меню (как «Статус» в контекстном меню macOS). */
 .nx-menu-label { padding: 6px 12px 2px; font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--text-muted); letter-spacing: 0.02em; }

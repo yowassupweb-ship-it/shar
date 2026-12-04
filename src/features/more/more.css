@@ -93,7 +93,7 @@
 .nmo-row-link svg { color: var(--text-muted); }
 @media (hover: hover) { .nmo-row-link:hover { background: var(--surface-hover); } }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nmo-inner { padding-left: var(--space-3); padding-right: var(--space-3); gap: var(--space-5); }
   .nmo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
   .nmo-icon { width: 56px; height: 56px; border-radius: 14px; }

@@ -292,7 +292,7 @@
   background: var(--dot);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl { border-right: 0; --cxl-avatar: 56px; }
   .cxl-title { font-size: var(--text-lg); }
 }
@@ -359,7 +359,7 @@
 @media (min-width: 641px) {
   .cxl-fab { display: none; }
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl-compose { display: none; }
   .cxl-tool { width: 40px; height: 40px; border-radius: var(--radius-md); }
   .cxl-tool-img { width: 26px; height: 26px; }
@@ -394,7 +394,7 @@
   transition: transform var(--duration-base) var(--ease-spring);
 }
 .cxl-compose[aria-expanded="true"] .cxl-compose-img { transform: rotate(45deg); }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl-head .cxl-compose { display: none; } /* на телефоне «Создать» — круглая кнопка внизу, под пальцем */
 }
 
@@ -439,7 +439,7 @@
 }
 .cxl-stage > .cxl-list { padding-top: calc(var(--cxl-float-h) + 2px); }
 .cxl-stage .cxl-pull { top: calc(var(--cxl-float-h) + var(--space-1)); }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl-float .cxl-search { min-height: 44px; }
   .cxl-float { padding-left: max(var(--space-3), env(safe-area-inset-left)); padding-right: max(var(--space-3), env(safe-area-inset-right)); }
 }
@@ -478,7 +478,7 @@
    длинный статус связи обрезается, а не отнимает ширину у поиска. */
 .cxl-bar .cxl-brand-compact { flex: none; max-width: 40%; }
 .cxl-brand-compact .cxl-brand-text { max-width: 120px; }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl-brand-compact .nx-wordmark { display: none; }
   .cxl-brand-compact .cxl-brand-text { max-width: 84px; }
 }
@@ -486,7 +486,7 @@
 /* Телефон: лента не оставляет под последней строкой полэкрана пустоты (запас
    нужен только под капсулу меню и кнопку «+»), аватар чуть меньше — на экран
    помещается больше чатов. */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .cxl { --cxl-avatar: 48px; }
   .cxl-list { padding-bottom: calc(var(--space-7) + var(--nx-nav-space)); }
   .cxl-fab { bottom: calc(var(--space-3) + var(--nx-nav-space)); }

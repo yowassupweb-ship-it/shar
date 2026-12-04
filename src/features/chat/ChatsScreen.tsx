@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import Splitter from '@/shared/ui/Splitter';
 import ChatsPanel from './ChatsPanel';
@@ -33,12 +34,6 @@ function writeChatParam(chatId: string | null, push: boolean) {
   else window.history.replaceState(state, '', url);
 }
 
-const NARROW = '(max-width: 640px)';
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 const subscribeNoop = () => () => {};
 /** Переписка не бывает уже этого: не хватает места рядом со списком — раздел переходит на один экран за раз, как на телефоне. */
 const MIN_CHAT_WIDTH = 200;
@@ -46,7 +41,7 @@ const DEFAULT_SIDEBAR = 360;
 
 export default function ChatsScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
   const activeChatId = useChatStore((s) => s.activeChatId);
   const layoutRef = useRef<HTMLDivElement>(null);
   // Места может не хватать и на широком окне: рядом открыта панель «Ядра», окно узкое, приложение на втором мониторе.
@@ -68,7 +63,7 @@ export default function ChatsScreen() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [mounted0]);
-  const isNarrow = useCallback(() => window.matchMedia(NARROW).matches || compactRef.current, []);
+  const isNarrow = useCallback(() => isCompactLayout() || compactRef.current, []);
 
   // Соединение и список чатов подняты в общем каркасе (NxRoot) и живут между
   // разделами. Здесь — только какой чат открыт: из адреса при входе, никакой —
@@ -86,7 +81,7 @@ export default function ChatsScreen() {
       if (st.panel === 'profile' && (e.state as HistState)?.nxPanel !== 'profile') setPanel(null);
       const id = readChatParam();
       if (id !== st.activeChatId) {
-        if (!id && (window.matchMedia(NARROW).matches || compactRef.current)) setPanel(null);
+        if (!id && (isCompactLayout() || compactRef.current)) setPanel(null);
         openChat(id);
       }
     };

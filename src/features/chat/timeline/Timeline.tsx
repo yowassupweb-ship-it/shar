@@ -16,6 +16,7 @@ import { attachmentUrl, formatDay, formatTime, dayKey } from '@/shared/ui/format
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
 import { askConfirm, Menu, MenuItem, Sheet } from '@/shared/ui/overlay';
 import { isEdgeSwipeStart } from '@/shared/platform/viewport';
+import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import {
   attachHistory, discardSend, isNotifications, loadHistorySide, loadLatest, loadOlder, locateMessage, markActiveRead, retrySend, setCompose, setSelection, toggleSelected,
   useChatStore, type ChatRow, type Msg, type Thread,
@@ -262,7 +263,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
-    const mq = window.matchMedia('(max-width: 640px)');
+    const mq = window.matchMedia(LAYOUT_QUERY.compact);
     const onMq = () => setMobile(mq.matches);
     onMq();
     // Та же мера, что у ResizeObserver (contentRect — без внутренних отступов).

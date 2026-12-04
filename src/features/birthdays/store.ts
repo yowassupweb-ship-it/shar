@@ -46,6 +46,16 @@ export const MONTHS_GEN = ['января', 'февраля', 'марта', 'ап
 export const formatBirthday = (b: Pick<Birthday, 'day' | 'month' | 'year'>, withYear = true) =>
   `${b.day} ${MONTHS_GEN[b.month - 1]}${withYear && b.year ? ` ${b.year}` : ''}`;
 
+/** Возраст в словах: «49 лет», «31 год», «22 года». Число без слова читается как год рождения. */
+export function ageLabel(age: number) {
+  const ten = age % 10;
+  const hundred = age % 100;
+  const word = ten === 1 && hundred !== 11 ? 'год'
+    : ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14) ? 'года'
+      : 'лет';
+  return `${age} ${word}`;
+}
+
 /** id события-дня рождения в календаре: такие события не правятся и не открываются в редакторе. */
 export const isBirthdayEvent = (id: string) => id.startsWith('bday:');
 
@@ -66,8 +76,9 @@ export function birthdayEvents(items: Birthday[], from: Date, to: Date): CalEven
       const age = b.year ? year - b.year : null;
       out.push({
         id: `bday:${b.userId}:${year}`,
-        title: `🎂 ${b.name}${age && age > 0 ? ` — ${age}` : ''}`,
-        description: `День рождения: ${formatBirthday(b)}`,
+        title: `🎂 ${b.name}${age && age > 0 ? ` — ${ageLabel(age)}` : ''}`,
+        // Год рождения в подписи не показываем: в плашке он читается как «сколько лет», а нужно — сколько исполняется.
+        description: `День рождения: ${formatBirthday(b, false)}`,
         start: iso,
         end: iso,
         allDay: true,

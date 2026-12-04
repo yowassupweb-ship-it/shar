@@ -285,7 +285,7 @@
 .ncore-box:focus-within { box-shadow: inset 0 0 0 1px var(--text-muted); }
 .ncore-input { width: 100%; max-height: 220px; min-height: 24px; margin: 0; padding: 4px 6px; border: 0; outline: none; resize: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--msg-font); line-height: 1.45; }
 .nx .ncore-input:focus-visible { box-shadow: none; }
-@media (max-width: 640px) { .ncore { --msg-font: var(--chat-font-size-mobile, 17px); } }
+@media (max-width: 759.98px) { .ncore { --msg-font: var(--chat-font-size-mobile, 17px); } }
 .ncore-input::placeholder { color: var(--text-muted); }
 .ncore-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 32px; }
 .ncore-tool.ncore-plan { display: inline-flex; place-items: unset; align-items: center; gap: 4px; width: auto; padding: 0 8px; font-size: var(--text-xs); font-weight: var(--weight-medium); }
@@ -331,7 +331,7 @@
 .ncore-draft button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
 
 /* Узко (панель справа, телефон): плотнее, имена агентов — только у выбранного. */
-@media (max-width: 760px) {
+@media (max-width: 759.98px) {
   .ncore-log-inner { padding: var(--space-3) var(--space-3) var(--space-2); }
   .ncore-composer { padding-left: var(--space-3); padding-right: var(--space-3); }
   .ncore-row[data-mine] .ncore-col { max-width: 88%; }

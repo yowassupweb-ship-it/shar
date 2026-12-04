@@ -123,7 +123,7 @@
 .nx-label textarea { resize: vertical; line-height: var(--leading-normal); }
 .nx-label textarea:focus-visible, .nx-label select:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nx-row { flex-wrap: wrap; }
   .nx-row-control { max-width: 100%; }
   .nx-row .nx-segment { width: 100%; grid-auto-columns: 1fr; }

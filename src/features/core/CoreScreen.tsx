@@ -5,6 +5,7 @@ import { CoreIcon } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
 import { paths } from '@/shared/navigation/routes';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
@@ -28,15 +29,7 @@ const WINDOW = 60;
 const WINDOW_STEP = 40;
 
 function useNarrow() {
-  const query = '(max-width: 760px)';
-  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return narrow;
+  return useCompactLayout();
 }
 
 /**

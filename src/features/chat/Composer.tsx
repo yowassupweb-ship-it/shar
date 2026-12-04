@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
   ArrowUp, BarChart3, CornerUpLeft, FileText, Forward, Keyboard, Mic, Paperclip, Pencil, Plus, Smile, Trash2, X,
@@ -29,7 +30,7 @@ const MAX_FILES = 10;
 const PollCreatorModal = lazyComponent(() => import('@/features/chat/polls/PollCreatorModal'));
 
 /** Узкий сенсорный экран: панель эмодзи и клавиатура сменяют друг друга. */
-const keyboardSwap = () => window.matchMedia('(max-width: 640px) and (pointer: coarse)').matches;
+const keyboardSwap = () => window.matchMedia(`${LAYOUT_QUERY.compact} and (pointer: coarse)`).matches;
 
 /**
  * Композер как в iMessage.

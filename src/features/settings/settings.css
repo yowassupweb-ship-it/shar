@@ -258,7 +258,7 @@
 .nst-log li[data-tone="bad"] { color: var(--state-danger); }
 
 /* Телефон: один экран за раз */
-@media (max-width: 860px) {
+@media (max-width: 759.98px) {
   .nst { grid-template-columns: minmax(0, 1fr); }
   .nst-list { border-right: 0; background: var(--surface-panel); }
   .nst-list-inner, .nst-detail-inner { padding-inline: var(--space-3); }

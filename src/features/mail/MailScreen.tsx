@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react';
+import { useLayoutMode } from '@/shared/layout/policy';
 import {
   AlertCircle, Archive, ArrowLeft, ChevronDown, FileEdit, Folder, Forward, Inbox, KeyRound, Mail, MailOpen, Paperclip,
-  PenSquare, Reply, ReplyAll, RotateCw, Send, ShieldAlert, Star, Trash2, Settings2,
+  PenSquare, Reply, ReplyAll, RotateCw, Send, ShieldAlert, Star, Trash2, Settings2, X,
 } from 'lucide-react';
 import { EmailHtmlView } from '@/features/mail/html/EmailHtmlView';
 import { showToast } from '@/shared/ui/Toast';
@@ -30,12 +31,6 @@ import { MailFolders } from './MailFolders';
  * N — новое письмо, U — прочитано/непрочитано.
  */
 
-const NARROW = '(max-width: 760px)';
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 const subscribeNoop = () => () => {};
 
 const BOX_ICON: Record<Box['role'], typeof Inbox> = {
@@ -230,7 +225,11 @@ function readMailLink(): { id: string; account: string | null; folder: string | 
 
 export default function MailScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  // Компакт — одна область; regular — список и письмо (ящики поверх списка); expanded — все три колонки.
+  const layout = useLayoutMode();
+  const narrow = layout === 'compact';
+  const overlayBoxes = layout === 'regular';
+  const [boxesOpen, setBoxesOpen] = useState(false);
   const { theme } = useTheme();
   const accounts = useMail((s) => s.accounts);
   const accountsPhase = useMail((s) => s.accountsPhase);
@@ -327,6 +326,7 @@ export default function MailScreen() {
     setOpenId(null);
     setMsg(null);
     setPane('list');
+    setBoxesOpen(false);
   };
 
   useShellOptions({ navHidden: narrow && pane === 'reader', onReselect: () => pickFolder('INBOX') });
@@ -378,6 +378,7 @@ export default function MailScreen() {
     <aside className="nmb" aria-label="Ящики">
       <div className="nmb-head">
         <h1>Почта</h1>
+        {overlayBoxes && boxesOpen && <button type="button" className="nx-icon-btn" onClick={() => setBoxesOpen(false)} aria-label="Закрыть ящики"><X size={16} /></button>}
         <button type="button" className="nx-primary nmb-compose" onClick={() => setCompose({ kind: 'new' })} title="Новое письмо (N)">
           <PenSquare size={15} aria-hidden="true" /> Написать
         </button>
@@ -428,7 +429,11 @@ export default function MailScreen() {
     <section className="nml" aria-label={box?.title || 'Письма'}>
       <div className="nml-head">
         <div className="nml-title">
-          {narrow && <button type="button" className="nx-icon-btn" onClick={() => setPane('boxes')} aria-label="Ящики"><Inbox size={17} /></button>}
+          {(narrow || overlayBoxes) && (
+            <button type="button" className="nx-icon-btn" onClick={() => (narrow ? setPane('boxes') : setBoxesOpen(true))} aria-label="Ящики" aria-expanded={overlayBoxes ? boxesOpen : undefined}>
+              <Inbox size={17} />
+            </button>
+          )}
           <h2>{box?.title || 'Входящие'}</h2>
           {box?.role === 'inbox' && totalUnread > 0 && <span className="nml-unread">{totalUnread} непрочитанных</span>}
           <button type="button" className="nx-icon-btn nml-refresh" onClick={() => void syncFolder(folder)} aria-label="Проверить почту" title="Проверить почту" data-busy={syncing ? 'true' : undefined}>
@@ -481,7 +486,7 @@ export default function MailScreen() {
   );
 
   return (
-    <div className="nmail" data-narrow={narrow ? 'true' : undefined} data-pane={pane}>
+    <div className="nmail" data-narrow={narrow ? 'true' : undefined} data-pane={pane} data-boxes={overlayBoxes ? (boxesOpen ? 'open' : 'closed') : undefined}>
       {account?.needsPassword ? (
         <>
           {!narrow && sidebar}
@@ -489,7 +494,7 @@ export default function MailScreen() {
         </>
       ) : (
         <>
-          {(!narrow || pane === 'boxes') && sidebar}
+          {(narrow ? pane === 'boxes' : !overlayBoxes || boxesOpen) && sidebar}
           {(!narrow || pane === 'list') && listPane}
           {(!narrow || pane === 'reader') && readerPane}
         </>

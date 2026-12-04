@@ -5,7 +5,7 @@
  */
 
 .ntn {
-  --ntn-list: 380px;
+  --ntn-list: min(380px, 42%);
   position: relative;
   display: grid;
   grid-template-columns: var(--ntn-list) minmax(0, 1fr);
@@ -22,6 +22,8 @@
   min-height: 0;
   background: var(--surface-panel);
   border-right: 1px solid var(--border-color);
+  container-type: inline-size;
+  container-name: ntl;
 }
 .ntl-head { display: grid; gap: var(--space-2); flex: none; padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-3) var(--space-2); }
 .ntl-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-1); }
@@ -95,7 +97,9 @@
 .ntl-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .ntl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: var(--weight-medium); line-height: var(--leading-tight); }
 .ntl-row[data-done="true"] .ntl-name { color: var(--text-muted); text-decoration: line-through; }
-.ntl-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-2xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ntl-meta { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); min-width: 0; font-size: var(--text-2xs); color: var(--text-muted); font-variant-numeric: tabular-nums; overflow: hidden; }
+.ntl-meta > span { white-space: nowrap; }
+.ntl-meta > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ntl-meta:empty { display: none; }
 .ntl-meta [data-tone="danger"] { color: var(--state-danger); font-weight: var(--weight-medium); }
 .ntl-flag { color: var(--note-red); font-weight: var(--weight-semibold); }
@@ -131,7 +135,7 @@
   align-items: center;
   gap: 6px;
   flex: none;
-  padding: var(--space-1) var(--space-4) var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-2);
 }
 .ntd-chip {
   --tone: var(--text-2);
@@ -163,6 +167,57 @@
 .ntd-faces { display: inline-flex; }
 .ntd-faces .nx-avatar + .nx-avatar { margin-left: -5px; }
 .ntd-chip-label { color: var(--text-muted); font-weight: var(--weight-normal); }
+/* «Детали» — панель справа от кнопки: текст задачи не сдвигается. */
+.ntd-details[aria-expanded="true"] { background: var(--surface-hover); }
+.ntd-details-chevron { transition: transform var(--duration-fast) var(--ease-out); }
+.ntd-details[aria-expanded="true"] .ntd-details-chevron { transform: rotate(180deg); }
+.ntd-details-dot { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--accent-fill); }
+/* Мерка «все свойства в строку»: та же группа чипов вне потока, чтобы знать её ширину. */
+.ntd-props-probe {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ntd-details-pop {
+  position: fixed;
+  z-index: 1070; /* под меню (1080): выпадающий список значения должен быть поверх панели */
+  width: min(300px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--glass);
+  box-shadow: 0 0 0 1px var(--glass-brd), var(--glass-shadow);
+  animation: nx-pop var(--duration-base) var(--ease-spring);
+}
+.ntd-details-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.ntd-details-row svg, .ntd-details-row .nx-avatar { flex: none; color: var(--text-2); }
+.ntd-details-row-label { flex: none; }
+.ntd-details-row-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-muted); }
+.ntd-details-row:focus-visible { background: color-mix(in srgb, var(--accent-fill) 22%, transparent); }
+@media (hover: hover) { .ntd-details-row:hover { background: color-mix(in srgb, var(--accent-fill) 22%, transparent); } }
+@media (prefers-reduced-motion: reduce) {
+  .ntd-details-pop { animation: none; }
+  .ntd-details-chevron { transition: none; }
+}
 
 .ntd-toolbar {
   display: flex;
@@ -241,44 +296,15 @@
 .ntd-table td { padding: 6px 10px; border: 1px solid var(--border-color); }
 .ntd-table th { background: var(--surface-hover); font-weight: var(--weight-semibold); }
 
-/* Правка задачи выглядит как просмотр: та же ширина, кегль и ритм текста.
+/* Правка задачи выглядит как просмотр: та же ширина, кегль и ритм текста — общий лист markdown
+   (.nve-sheet в shared/markdown/visual.css), тот же и в заметках.
    Отличается только панель инструментов над текстом — она и появляется при правке. */
-.ntd-page .nve-bar { width: 100%; margin: 0 0 var(--space-3); }
-.ntd-page .nve-page { width: 100%; }
-.ntd-page .nve-content {
-  min-height: 0; padding-bottom: 0;
-  font-size: var(--text-reading, var(--text-md)); line-height: 1.7;
-}
-.ntd-page .nve-content > :first-child { margin-top: 0; }
-.ntd-page .nve-content p { margin: 0 0 0.7em; }
-.ntd-page .nve-content p[data-empty],
-.ntd-page .nve-content p.nve-empty { height: 0.7em; margin: 0; line-height: 0; overflow: hidden; }
-.ntd-page .nve-content > :last-child { margin-bottom: 0; }
-.ntd-page .nve-content h1,
-.ntd-page .nve-content h2,
-.ntd-page .nve-content h3,
-.ntd-page .nve-content h4 { margin: 1em 0 0.3em; letter-spacing: normal; line-height: 1.3; }
-.ntd-page .nve-content h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
-.ntd-page .nve-content h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
-.ntd-page .nve-content h3,
-.ntd-page .nve-content h4 { font-size: var(--text-md); color: var(--text-2); font-weight: var(--weight-semibold); }
-.ntd-page .nve-content ul,
-.ntd-page .nve-content ol { margin: 0 0 0.7em; padding-left: 24px; }
-.ntd-page .nve-content li::marker { color: var(--accent-color); }
-.ntd-page .nve-content blockquote { margin: 0.3em 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
-.ntd-page .nve-content code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--surface-hover); font-size: 0.9em; }
-.ntd-page .nve-content pre { margin: 0.5em 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--bg-sunken); font-size: var(--text-sm); line-height: 1.55; }
-.ntd-page .nve-content hr { margin: 1em 0; border-top: 1px solid var(--border-color); }
-.ntd-page .nve-content a { text-decoration: none; }
-@media (hover: hover) { .ntd-page .nve-content a:hover { text-decoration: underline; text-underline-offset: 2px; } }
-.ntd-page .nve-content ul[data-type="taskList"] input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--state-ok); }
-.ntd-page .nve-img { margin: 0.5em 0; }
 
 .ntd-people { display: grid; gap: 1px; margin-top: var(--space-2); }
 .ntd-picked { flex: none; color: var(--accent-color); }
 
 /* ── Телефон: одна область за раз ─────────────────────────────────────── */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .ntn { grid-template-columns: minmax(0, 1fr); }
   .ntn[data-pane="list"] > .ntd { display: none; }
   .ntn[data-pane="detail"] > .ntl { display: none; }
@@ -330,7 +356,7 @@
 }
 .ntd-md .ntd-check input:checked { border-color: var(--state-ok); background: var(--state-ok); }
 .ntd-md .ntd-check input:checked::after { transform: rotate(45deg) scale(1); }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .ntd-title { font-size: var(--text-xl) !important; }
   .ntd-body { font-size: 16px !important; }
 }
@@ -556,12 +582,19 @@
 .ntl-draft { color: var(--note-orange); font-weight: var(--weight-semibold); }
 .ntl-row[data-draft] .ntl-name { font-style: italic; }
 
-/* Компактный: одна строка на задачу, без описания — дерево видно целиком. */
-.ntl[data-density="compact"] .ntl-row { min-height: 28px; padding-top: 2px; padding-bottom: 2px; gap: 8px; }
+/* Компактный: заголовок и подпись (статус, срок) — двумя строками почти впритык:
+   так название получает всю ширину, а строка остаётся невысокой. */
+.ntl[data-density="compact"] .ntl-row { min-height: 34px; padding-top: 2px; padding-bottom: 2px; gap: 8px; }
 .ntl[data-density="compact"] .ntl-snippet { display: none; }
-.ntl[data-density="compact"] .ntl-text { display: flex; align-items: center; gap: 8px; }
-.ntl[data-density="compact"] .ntl-name { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: var(--weight-regular, 400); }
-.ntl[data-density="compact"] .ntl-meta { flex: none; }
+.ntl[data-density="compact"] .ntl-text { display: grid; gap: 0; align-content: center; }
+.ntl[data-density="compact"] .ntl-name { flex: none; min-width: 0; font-size: var(--text-sm); font-weight: var(--weight-regular, 400); line-height: 1.2; }
+.ntl[data-density="compact"] .ntl-meta { flex: none; flex-wrap: nowrap; gap: 4px; font-size: 9.5px; line-height: 1.05; overflow: hidden; }
+.ntl[data-density="compact"] .ntl-meta > span { flex: none; white-space: nowrap; }
+.ntl[data-density="compact"] .ntl-meta > span:last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Совсем узкий список: у статуса оставляем цветную точку, слово уступает место сроку. */
+@container ntl (max-width: 300px) {
+  .ntl[data-density="compact"] .ntl-status { gap: 0; font-size: 0; }
+}
 .ntl[data-density="compact"] .ntl-check { width: 16px; height: 16px; }
 .ntl[data-density="compact"] .ntl-faces .nx-avatar { width: 18px !important; height: 18px !important; }
 .ntl[data-density="compact"] .ntl-group-head { min-height: 26px; padding-top: 3px; padding-bottom: 3px; }
@@ -598,7 +631,7 @@
 /* ── Комментарии задачи: панель справа (та же, что у документов), подсветка прокомментированного текста ── */
 .ntd-shell { position: relative; display: flex; min-width: 0; min-height: 0; }
 .ntd-shell > .ntd { flex: 1; }
-.ntd-shell > .nws-cm { width: 320px; animation: ntd-cm-open .26s cubic-bezier(.2, .8, .2, 1); }
+.ntd-shell > .nws-cm { width: 360px; animation: ntd-cm-open .26s cubic-bezier(.2, .8, .2, 1); }
 /* Панель комментариев не выскакивает рывком: выезжает справа полной ширины (текст задачи сдвигается плавно, а не
    перескакивает); на телефоне — выезжает поверх задачи. */
 @keyframes ntd-cm-open { from { margin-right: -320px; opacity: 0; } to { margin-right: 0; opacity: 1; } }
@@ -610,7 +643,7 @@
 @media (min-width: 641px) {
   .ntd-shell { overflow-x: clip; } /* выезжающая панель не показывается за правым краем */
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .ntn[data-pane="list"] > .ntd-shell { display: none; }
   .ntd-shell > .nws-cm { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); z-index: 20; box-shadow: -8px 0 24px rgba(0, 0, 0, .25); padding-bottom: env(safe-area-inset-bottom);
     animation: ntd-cm-slide .28s cubic-bezier(.2, .8, .2, 1); }

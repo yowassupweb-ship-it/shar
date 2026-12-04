@@ -509,7 +509,7 @@ button.ncal-line { cursor: pointer; }
 .ncal-read-author { margin-top: var(--space-2); color: var(--text-muted); }
 
 /* ── Телефон ──────────────────────────────────────────────────────────── */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .ncal-bar { gap: var(--space-2); padding-left: var(--space-3); padding-right: var(--space-3); }
   .ncal-bar-title { font-size: var(--text-lg); }
   .ncal-bar-title span { display: none; }
@@ -568,7 +568,7 @@ button.ncal-line { cursor: pointer; }
 .ncal-place { display: flex; align-items: center; gap: var(--space-2); min-height: 38px; padding: 0 var(--space-3); border-radius: var(--radius-md); background: var(--surface-hover); }
 .ncal-place svg { flex: none; color: var(--text-muted); }
 .ncal-foot-hint { font-size: var(--text-2xs); color: var(--text-muted); white-space: nowrap; }
-@media (max-width: 640px) { .ncal-foot-hint { display: none; } }
+@media (max-width: 759.98px) { .ncal-foot-hint { display: none; } }
 
 /* ── Производственный календарь ─────────────────────────────────────────────
    Нерабочие дни (с переносами и праздниками) — красным числом; фон — прежний, как у выходных.

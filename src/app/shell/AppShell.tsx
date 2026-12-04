@@ -8,6 +8,7 @@ import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { useViewportSync } from '@/shared/platform/viewport';
 import { isTabVisible } from '@/shared/navigation/visibility';
 import { paths } from '@/shared/navigation/routes';
+import { LAYOUT_QUERY, useLayoutMode } from '@/shared/layout/policy';
 import { navigate } from '@/shared/navigation/navigate';
 import ToastContainer from '@/shared/ui/Toast';
 import { toggleChatFrame } from '@/features/chat';
@@ -20,7 +21,7 @@ import './shell.css';
  *
  * Навигация одна, раскладки две:
  *  - десктоп — нижняя полоса во всю ширину (строка под содержимым);
- *  - телефон (≤640px) — парящая капсула над содержимым (доктрина §12).
+ *  - телефон и узкое окно (compact, <760px) — парящая капсула над содержимым (доктрина §12).
  *    Раздел, открывший «деталь» (переписку, задачу), прячет капсулу через
  *    `navHidden`: на телефоне одна область за раз.
  *
@@ -143,7 +144,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
     const list = listRef.current;
     if (!list || typeof ResizeObserver === 'undefined') return undefined;
     const check = () => {
-      if (window.matchMedia('(max-width: 640px)').matches) { setCompact(false); return; } // телефон листает капсулу
+      if (window.matchMedia(LAYOUT_QUERY.compact).matches) { setCompact(false); return; } // капсула листает разделы
       setCompact((was) => {
         if (!was && list.scrollWidth > list.clientWidth + 1) { fullWidth.current = list.scrollWidth; return true; }
         if (was && list.clientWidth >= fullWidth.current) return false;
@@ -299,9 +300,22 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
 
 export default function AppShell({ section, children, badges, alerts, visibleTabs, navHidden, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, side, agent }: AppShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const layout = useLayoutMode();
   useViewportSync(rootRef);
+  // «Файлы» открываются мгновенно: пока человек в другом разделе, тихо прогреваем корень облака.
+  const filesVisible = visibleTabs?.files !== false;
+  useEffect(() => {
+    if (!filesVisible) return undefined;
+    const timer = window.setTimeout(() => {
+      void import('@/features/files').then((m) => {
+        m.prefetchFolder(null);
+        void m.preloadFilesScreen();
+      }).catch(() => undefined);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [filesVisible]);
   return (
-    <div ref={rootRef} className="nx nx-app" data-nav-hidden={navHidden ? 'true' : undefined}>
+    <div ref={rootRef} className="nx nx-app" data-layout={layout} data-nav-hidden={navHidden ? 'true' : undefined}>
       <main className="nx-app-main">{children}</main>
       <Nav section={section} badges={badges} alerts={alerts} visibleTabs={visibleTabs} onReselect={onReselect} account={account}
         navTools={navTools} onNavToolDrop={onNavToolDrop} onNavToolRemove={onNavToolRemove} agent={agent} />

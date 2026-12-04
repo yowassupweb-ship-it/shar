@@ -7,6 +7,7 @@ import ProfilePanel from './ProfilePanel';
 import Timeline from './timeline/Timeline';
 import Splitter from '@/shared/ui/Splitter';
 import { takeJump } from './jump';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { DocPanel } from '@/features/workspace';
 import { useEdgeBack } from './useEdgeBack';
 import { subscribeAttention } from '@/shared/platform/push/userAttention';
@@ -30,15 +31,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
   const composerRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState<SearchState | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
-  const [narrowMq, setNarrow] = useState(false);
-  const narrow = narrowMq || compact;
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 640px)');
-    const on = () => setNarrow(mq.matches);
-    on();
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
+  const narrow = useCompactLayout() || compact;
   const [jumpTo, setJumpTo] = useState<{ chatId: string; id: string; n: number; createdAt?: string } | null>(null);
   // Чей профиль открыт поверх профиля чата — в сторе: закрытие панели и
   // смена чата сбрасывают его сами (setPanel, openChat).

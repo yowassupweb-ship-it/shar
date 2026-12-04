@@ -1,4 +1,5 @@
 import { listenIntent } from '@/shared/navigation/quickIntent';
+import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle, CalendarDays, CalendarX, Check, ChevronRight, CircleCheck, CircleDot, Copy, ExternalLink, Flag, FolderPlus, FolderTree, Inbox, Link2, ListTree,
@@ -29,15 +30,9 @@ import { absolute, links } from '@/shared/navigation/routes';
  * Раздел «Задачи» нового шара: мастер-деталь, как контакты. Слева — поиск и задачи деревом по папкам (как в
  * «Документах»), по статусам или по людям, обычным или компактным списком; задачу перетаскивают между группами.
  * Справа — задача-документ. Новая задача — черновик, пока её не создали.
- * На телефоне (≤640px) — одна область за раз. Адрес задачи — `?task=<id>`.
+ * В compact-режиме (общий порог 760px) — одна область за раз. Адрес задачи — `?task=<id>`.
  */
 
-const NARROW = '(max-width: 640px)';
-const subscribeMedia = (cb: () => void) => {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener('change', cb);
-  return () => mq.removeEventListener('change', cb);
-};
 const subscribeNoop = () => () => {};
 
 function readTaskParam(): string | null {
@@ -170,7 +165,7 @@ interface Chain { id: string; name: string; stages: Task[]; current: Task | null
 
 export default function TasksScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
-  const narrow = useSyncExternalStore(subscribeMedia, () => window.matchMedia(NARROW).matches, () => false);
+  const narrow = useCompactLayout();
   const tasks = useTasks((s) => s.tasks);
   const phase = useTasks((s) => s.phase);
   const users = useChatStore((s) => s.users);
@@ -237,7 +232,7 @@ export default function TasksScreen() {
     markTaskSeen(id);
     const cur = readTaskParam();
     if (cur === id) return;
-    writeTaskParam(id, window.matchMedia(NARROW).matches && !cur);
+    writeTaskParam(id, isCompactLayout() && !cur);
     setActiveId(id);
   }, []);
   const back = useCallback(() => {

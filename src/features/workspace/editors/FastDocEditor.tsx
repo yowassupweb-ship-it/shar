@@ -342,7 +342,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
   const [linkEdit, setLinkEdit] = useState<{ initial: string; from: number; to: number } | null>(null);
   const linkOpen = linkEdit !== null;
   useEffect(() => {
-    if (!editor || !linkOpen) return;
+    if (!editor || editor.isDestroyed || !linkOpen) return;
     const mapSelection = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
       if (transaction.docChanged) setLinkEdit((current) => current ? { ...current, from: transaction.mapping.map(current.from), to: transaction.mapping.map(current.to) } : null);
     };
@@ -359,8 +359,10 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
   const [docLinkClosed, setDocLinkClosed] = useState('');
   const docLinkEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!editor) return undefined;
+    if (!editor || editor.isDestroyed) return undefined;
     const update = () => {
+      // Экземпляр могли успеть уничтожить (пересоздание, выход из раздела): у него schema = null.
+      if (editor.isDestroyed || !editor.schema) return;
       const { selection } = editor.state;
       const type = editor.schema.marks.link;
       const range = type ? getMarkRange(selection.$from, type) : undefined;
@@ -593,7 +595,11 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     editor.commands.setTextSelection({ from: Math.min(from, size), to: Math.min(to, size) });
   }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { editor?.setEditable(!readOnly); }, [editor, readOnly]);
+  // Уничтоженный экземпляр (StrictMode, смена материала) ещё может прийти в этот эффект —
+  // setEditable на нём рассылает update в уже пустую схему и роняет раздел.
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.setEditable(!readOnly);
+  }, [editor, readOnly]);
 
   // Совместная правка шагами ProseMirror (live/pmOps.ts): свои шаги — коллегам сразу, их — сюда на место.
   // Снимок для базы канал просит сам, когда у него нет неподтверждённых правок.

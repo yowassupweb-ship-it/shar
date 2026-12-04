@@ -6,6 +6,7 @@ import { useAgentBridge } from '@/shared/core/agentBridge';
 import { logout } from '@/shared/session/session';
 import { adoptServerChatPrefs } from '@/shared/settings/chatPrefs';
 import { paths } from '@/shared/navigation/routes';
+import { useWideLayout } from '@/shared/layout/policy';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { askConfirm } from '@/shared/ui/overlay';
 import { loadProfile, type Profile } from './api';
@@ -54,15 +55,7 @@ const SECTIONS: SectionDef[] = [
 const isSection = (v: string | null): v is SectionId => SECTIONS.some((s) => s.id === v);
 
 function useWide() {
-  const query = '(min-width: 861px)';
-  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const on = () => setWide(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return wide;
+  return useWideLayout();
 }
 
 export default function SettingsScreen() {

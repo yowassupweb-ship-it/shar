@@ -4,7 +4,7 @@
  */
 
 .ctn {
-  --ctn-list: 380px;
+  --ctn-list: min(380px, 42%);
   position: relative;
   display: grid;
   grid-template-columns: var(--ctn-list) minmax(0, 1fr);
@@ -206,7 +206,7 @@
 }
 .ctd-write { min-width: 132px; }
 .ctd-task-short { display: none; }
-@media (max-width: 640px) { .ctd-task-short { display: inline; } }
+@media (max-width: 759.98px) { .ctd-task-short { display: inline; } }
 
 .ctd-info {
   display: grid;
@@ -268,7 +268,7 @@
 .ctd-list-dot { width: 10px; height: 10px; margin: 0 3px; border-radius: var(--radius-pill); background: var(--dot); }
 
 /* ── Телефон: одна область за раз (§12) ───────────────────────────────── */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .ctn { grid-template-columns: minmax(0, 1fr); }
   .ctn[data-pane="list"] > .ctd { display: none; }
   .ctn[data-pane="detail"] > .ctl { display: none; }

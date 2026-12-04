@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CornerDownRight, MessageSquarePlus, MoreHorizontal, RotateCcw, Table2, TextQuote, X } from 'lucide-react';
+import { Check, CornerDownRight, CornerUpLeft, MessageSquarePlus, MoreHorizontal, RotateCcw, Table2, TextQuote, X } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -86,24 +86,30 @@ function Composer({ placeholder, submit, onCancel, autoFocus, busyLabel = 'От�
   );
 }
 
-function Message({ comment, canModerate, onEdit, onDelete, editing, onDoneEdit, onReply }: {
+function Message({ comment, canModerate, onEdit, onDelete, editing, onDoneEdit, onReply, reply = false }: {
   comment: Comment; canModerate: boolean; onEdit: () => void; onDelete: () => void; editing: boolean; onDoneEdit: (text: string | null) => Promise<void>;
   /** Ответить именно на это сообщение (в ветке нескольких людей видно, кто кому отвечает). */
   onReply?: () => void;
+  /** Ответ в ветке — с отступом и линией, чтобы переписка читалась как разговор. */
+  reply?: boolean;
 }) {
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const mine = comment.authorId === myId();
   const to = replyRef(comment.anchor);
   return (
-    <div className="nws-cm-msg">
-      <Avatar name={comment.authorName} seed={comment.authorId} src={comment.authorAvatar || undefined} person size={28} />
+    <div className="nws-cm-msg" data-reply={reply || undefined}>
+      <Avatar name={comment.authorName} seed={comment.authorId} src={comment.authorAvatar || undefined} person size={reply ? 22 : 28} />
       <div className="nws-cm-msg-body">
         <div className="nws-cm-msg-head">
-          <b>{comment.authorName || 'Без имени'}</b>
-          <time dateTime={comment.createdAt} title={new Date(comment.createdAt).toLocaleString('ru-RU')}>{when(comment.createdAt)}</time>
-          {comment.updatedAt !== comment.createdAt && <span className="nws-cm-edited">изм.</span>}
+          <div className="nws-cm-who">
+            <b title={comment.authorName || undefined}>{comment.authorName || 'Без имени'}</b>
+            <span className="nws-cm-meta">
+              <time dateTime={comment.createdAt} title={new Date(comment.createdAt).toLocaleString('ru-RU')}>{when(comment.createdAt)}</time>
+              {comment.updatedAt !== comment.createdAt && <span className="nws-cm-edited" title={`Изменено ${new Date(comment.updatedAt).toLocaleString('ru-RU')}`}>изм.</span>}
+            </span>
+          </div>
           {(mine || canModerate) && (
-            <button type="button" className="nws-cm-more" aria-label="Действия с комментарием" onClick={(e) => setMenu({ element: e.currentTarget, align: 'end' })}><MoreHorizontal size={15} /></button>
+            <button type="button" className="nws-cm-more" aria-label="Действия с комментарием" aria-haspopup="menu" onClick={(e) => setMenu({ element: e.currentTarget, align: 'end' })}><MoreHorizontal size={15} /></button>
           )}
         </div>
         {to && (
@@ -114,7 +120,7 @@ function Message({ comment, canModerate, onEdit, onDelete, editing, onDoneEdit, 
         {editing
           ? <Composer placeholder="Комментарий" initial={comment.body} autoFocus busyLabel="Сохранить" submit={(text) => onDoneEdit(text)} onCancel={() => void onDoneEdit(null)} />
           : <p className="nws-cm-text">{comment.body}</p>}
-        {onReply && !editing && <button type="button" className="nws-cm-msg-reply" onClick={(e) => { e.stopPropagation(); onReply(); }}>Ответить</button>}
+        {onReply && !editing && <button type="button" className="nws-cm-msg-reply" onClick={(e) => { e.stopPropagation(); onReply(); }}><CornerUpLeft size={12} aria-hidden="true" /> Ответить</button>}
       </div>
       {menu && (
         <Menu anchor={menu} label="Действия с комментарием" onClose={() => setMenu(null)} compact>
@@ -168,7 +174,7 @@ function ThreadCard({ thread, comments, canModerate, active, onJump, onActivate 
       {root.resolved && root.resolvedByName && <p className="nws-cm-resolved-note">Решено: {root.resolvedByName}</p>}
       {replies.map((reply) => (
         <Message key={reply.id} comment={reply} canModerate={canModerate} editing={editingId === reply.id} onEdit={() => setEditingId(reply.id)} onDelete={() => void remove(reply)} onDoneEdit={finishEdit(reply)}
-          onReply={() => answer(reply)} />
+          onReply={() => answer(reply)} reply />
       ))}
       {replying && replyTo && (
         <p className="nws-cm-replyto nws-cm-replyto-draft">

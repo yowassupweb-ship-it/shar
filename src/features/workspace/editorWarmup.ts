@@ -1,4 +1,5 @@
 import type { Kind } from './types';
+import { LAYOUT_QUERY } from '@/shared/layout/policy';
 
 /**
  * Прогрев редакторов. Univer (таблица) — несколько мегабайт кода, и его разбор стоит от секунды
@@ -62,7 +63,7 @@ export function startEditorWarmup(kinds: Kind[], firstDelay = 1500): () => void 
  */
 export function warmEditorsInBackground(): () => void {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  if (connection?.saveData || window.matchMedia('(max-width: 640px)').matches) return () => undefined;
+  if (connection?.saveData || window.matchMedia(LAYOUT_QUERY.compact).matches) return () => undefined;
   // Сам экран «Офиса» с просмотром материала (его куски тоже грузились уже после клика) — вместе с первым прогревом.
   const stop = startEditorWarmup(['document', 'table'], 8000);
   const screen = window.setTimeout(() => { void import('./OfficeScreen'); }, 7000);

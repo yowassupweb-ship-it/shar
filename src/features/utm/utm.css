@@ -54,13 +54,13 @@
 .nutm-visits b { font-size: var(--text-lg); color: var(--state-ok); font-variant-numeric: tabular-nums; }
 .nutm-visits small { font-size: var(--text-2xs); color: var(--text-muted); }
 
-@media (max-width: 900px) {
+@media (max-width: 759.98px) {
   .nutm-layout { grid-template-columns: minmax(0, 1fr); }
   .nutm-result { position: static; }
   .nutm-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nutm-history-search { grid-column: 1 / -1; }
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nutm-param { flex-wrap: nowrap; }
   .nutm-param-name { width: 92px; }
   .nutm-visits { display: none; }

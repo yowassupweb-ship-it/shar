@@ -99,7 +99,7 @@
 .nx-nav[data-compact="true"] .nx-nav-item:not([aria-current="page"]) .nx-nav-label { display: none; }
 
 /* ── Телефон: парящая капсула (§12) ───────────────────────────────────── */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nx-app {
     grid-template-rows: minmax(0, 1fr);
     /* На iPhone капсула садится в полосу «домой», как таб-бар iOS, а не над ней. */
@@ -192,7 +192,7 @@
 .nx-account-text { display: grid; min-width: 0; }
 .nx-account-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .nx-account-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--text-muted); }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   /* На телефоне аватарки в капсуле нет: профиль, тема и настройки — в разделе «Ещё». */
   .nx-account { display: none; }
 }
@@ -263,7 +263,7 @@
   .nx-core-panel { transition: none; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
   .nx-core-panel {
     position: fixed;
     inset: 0;

@@ -120,7 +120,7 @@
   .nld-source-button:not([aria-pressed=true]):hover{background:var(--surface-hover)}
   .nld-duty-month .nld-duty-day:not([aria-pressed="true"]):hover{background:var(--surface-hover)}
 }
-@media(max-width:760px){
+@media(max-width:759.98px){
   .nld-workspace,.nld-source-fields,.cxl-lead-rows>div{grid-template-columns:minmax(0,1fr)}
   .nld-rule-layout{grid-template-columns:minmax(0,1fr)}
   .nld-source-rail{display:none}
