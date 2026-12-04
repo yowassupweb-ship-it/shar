@@ -36,13 +36,10 @@ import type { AccessLevel, AccessMode, Kind, NoteColor } from './types';
 import { Spinner } from '@/shared/ui/Spinner';
 
 // Univer и редактор слайдов тяжёлые: грузятся отдельными кусками, когда нужны.
-const DocEditor = lazy(() => import('./editors/DocEditor').then(async (m) => { await m.layoutFontsReady(); return m; }));
 const SheetEditor = lazy(() => import('./editors/SheetEditor'));
 const DeckEditor = lazy(() => import('./editors/DeckEditor'));
-// Свой редактор документов (TipTap, #704) — пока выбором в «⋯» (или ?fastdoc=1): основным станет, когда его функции
-// совпадут с Univer/Google Документами один в один (решение владельца 20.11.2026). По умолчанию — Univer.
 const FastDocEditor = lazy(() => import('./editors/FastDocEditor'));
-// Свой редактор таблиц (бета) — тот же переключатель «Beta-редактор»: xlsx и правки по сети те же, что у Univer.
+// У таблиц сохраняется отдельный выбор редактора.
 const FastSheetEditor = lazy(() => import('./editors/FastSheetEditor'));
 import { useAgentZones } from './useAgentZones';
 const FAST_DOCS_KEY = 'nx:fast-docs';
@@ -53,7 +50,7 @@ function readFastDocs(): boolean {
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fastdoc') === '0') return false;
   try { return localStorage.getItem(FAST_DOCS_KEY) === '1'; } catch { return false; }
 }
-function useFastDocs(): [boolean, (on: boolean) => void] {
+function useFastSheets(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(readFastDocs);
   useEffect(() => {
     const sync = () => setOn(readFastDocs());
@@ -70,7 +67,7 @@ function useFastDocs(): [boolean, (on: boolean) => void] {
 
 const EDITORS: Record<Kind, ComponentType<EditorProps>> = {
   note: NoteEditor,
-  document: DocEditor,
+  document: FastDocEditor,
   table: SheetEditor,
   presentation: DeckEditor,
 };
@@ -100,8 +97,8 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
   /** Создана копия — открыть её. */
   onOpen?: (id: string, kind: Kind) => void;
 }) {
-  const [fastDocs, setFastDocs] = useFastDocs();
-  const session = useItemSession(source, { pmDocs: fastDocs });
+  const [fastSheets, setFastSheets] = useFastSheets();
+  const session = useItemSession(source);
   const switchingEditor = useRef(false);
   async function switchEditor() {
     if (switchingEditor.current) return;
@@ -111,7 +108,7 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
         showToast('Не удалось сохранить правки. Дождитесь сохранения и переключите редактор ещё раз.', 'error');
         return;
       }
-      setFastDocs(!fastDocs);
+      setFastSheets(!fastSheets);
     } finally { switchingEditor.current = false; }
   }
   const { item, status, state, error, conflict, loadKey } = session;
@@ -150,7 +147,7 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
   // Комментарии (документ и таблица, не по ссылке): панель справа, привязка — к выделению или ячейке редактора.
   const commentable = !shared && item && (item.kind === 'document' || item.kind === 'table');
   // Где в документе сейчас работают агенты (подсвечено, людям там не печатать) — только в своём редакторе документов.
-  const agentZones = useAgentZones(item?.kind === 'document' && !shared ? String(item.id) : null, fastDocs);
+  const agentZones = useAgentZones(item?.kind === 'document' && !shared ? String(item.id) : null, true);
   const comments = useComments(commentable ? item.id : null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const commentsBridge = useRef<CommentsBridge | null>(null);
@@ -243,7 +240,7 @@ export function ItemView({ source, kindHint, onBack, onChanged, onDeleted, onOpe
   if (status === 'error' || !item) return <div className="nws-missing" role="alert">{error || 'Не удалось открыть.'} <button type="button" className="nx-ghost" onClick={() => void session.reload()}>Повторить</button></div>;
 
   const info = KINDS[item.kind];
-  const Editor = item.kind === 'document' && fastDocs ? FastDocEditor : item.kind === 'table' && fastDocs ? FastSheetEditor : EDITORS[item.kind];
+  const Editor = item.kind === 'table' && fastSheets ? FastSheetEditor : EDITORS[item.kind];
   const readOnly = !item.canEdit;
   const accessLevel: AccessLevel = item.accessLevel ?? 'private';
   const AccessIcon = ACCESS_ICON[accessLevel];
@@ -570,24 +567,20 @@ ${absolute(links.office(item!.kind, item!.id))}` });
         cmd('Защитить диапазон', 'sheet.command.add-range-protection-from-toolbar', <Lock size={15} />),
       ] });
     }
-    menus.push({ id: 'tools', label: 'Инструменты', items: [
-      ...(fastDocs ? [] : [
+    if (!isDoc) menus.push({ id: 'tools', label: 'Инструменты', items: [
+      ...(fastSheets ? [cmd('Быстрые клавиши', 'shar.sheet.shortcuts', <KeyboardIcon size={15} />, `${mod}/`)] : [
         { ...cmd('Поиск по функциям', 'ui.operation.open-feature-search', <Search size={15} />), disabled: !can('ui.operation.open-feature-search') },
         { ...cmd('Быстрые клавиши', 'base-ui.operation.toggle-shortcut-panel', <Keyboard size={15} />), disabled: !can('base-ui.operation.toggle-shortcut-panel') },
+        'sep' as const,
       ]),
-      ...(!isDoc && fastDocs ? [cmd('Быстрые клавиши', 'shar.sheet.shortcuts', <KeyboardIcon size={15} />, `${mod}/`)] : []),
-      // Свои редакторы документов и таблиц (бета) — галочкой: включены — материалы открываются в них, выключены — в Univer.
-      ...(fastDocs ? [] : ['sep' as const]),
       {
         label: 'Beta-редактор', onSelect: () => void switchEditor(),
-        icon: fastDocs ? <span className="nws-check" data-on="" aria-hidden="true"><Check size={12} /></span> : <span className="nws-check" aria-hidden="true" />,
+        icon: fastSheets ? <span className="nws-check" data-on="" aria-hidden="true"><Check size={12} /></span> : <span className="nws-check" aria-hidden="true" />,
       },
     ] });
     menus.push({ id: 'help', label: 'Справка', items: [
       { label: 'Инструкция по Шару', onSelect: () => navigate(paths.guide), icon: <BookOpen size={15} /> },
     ] });
-    // Свой редактор документов понимает те же команды (FastDocEditor → commentsBridge), недоступное в нём — серое.
-    // «Инструменты» — функции Univer (поиск по функциям, панель клавиш): в своём редакторе их нет.
     return menus;
   };
 
@@ -745,9 +738,9 @@ ${absolute(links.office(item!.kind, item!.id))}` });
           {canSticky(item.kind) && <MenuItem icon={<MonitorUp size={15} />} onSelect={() => { setMenu(null); void openSticky(item.id, null, { kind: item.kind }); }}>{stickyLabel(item.kind)}</MenuItem>}
           <MenuItem icon={<Link2 size={15} />} onSelect={() => { setMenu(null); void copyLink(); }}>Скопировать ссылку на материал</MenuItem>
           <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); void duplicate(); }}>Сделать копию</MenuItem>
-          {(item.kind === 'document' || item.kind === 'table') && (
-            <MenuItem icon={fastDocs ? <History size={15} /> : <Zap size={15} />} onSelect={() => { setMenu(null); void switchEditor(); }}>
-              {fastDocs ? 'Вернуться в редактор Univer' : 'Новый редактор (бета)'}
+          {item.kind === 'table' && (
+            <MenuItem icon={fastSheets ? <History size={15} /> : <Zap size={15} />} onSelect={() => { setMenu(null); void switchEditor(); }}>
+              {fastSheets ? 'Вернуться в редактор Univer' : 'Новый редактор таблиц (бета)'}
             </MenuItem>
           )}
           {!readOnly && (

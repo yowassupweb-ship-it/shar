@@ -1,7 +1,7 @@
 import type { Kind } from './types';
 
 /**
- * Прогрев редакторов. Univer (таблица; документ — только в прежнем редакторе) — несколько мегабайт кода, и его разбор стоит от секунды
+ * Прогрев редакторов. Univer (таблица) — несколько мегабайт кода, и его разбор стоит от секунды
  * (обычный ПК) до 3–4 с (слабый) при первом открытии материала; прогретый открывается за единицы миллисекунд.
  * Заметка и презентация лёгкие, им прогрев не нужен.
  *
@@ -16,10 +16,7 @@ export function preloadEditor(kind: Kind): void {
   if (warmed.has(kind)) return;
   if (kind === 'document') {
     warmed.add(kind);
-    // Греем тот редактор, который откроется: прежний (Univer) по умолчанию, быстрый — если человек выбрал его в «⋯».
-    let fast = false;
-    try { fast = localStorage.getItem('nx:fast-docs') === '1'; } catch { /* без памяти — Univer */ }
-    void (fast ? import('./editors/FastDocEditor') : import('./editors/DocEditor'));
+    void import('./editors/FastDocEditor');
   } else if (kind === 'table') {
     warmed.add(kind);
     // Разбор таблицы (xlsx → Univer) нужен exceljs; раньше он начинал грузиться только после редактора — цепочкой.

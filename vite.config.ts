@@ -79,8 +79,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss(), univerGraphemeWindow()],
-    // Раскладка документа идёт в воркере (DocEditor, docsLayout.worker.ts): модульный формат, та же правка Univer.
-    worker: { format: 'es', plugins: () => [univerGraphemeWindow()] },
+    worker: { format: 'es' },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },

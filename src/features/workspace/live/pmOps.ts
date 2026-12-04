@@ -15,7 +15,7 @@ import type { LiveChannel, LiveOp, Transform } from './channel';
  * (метка `rebased`): Ctrl+Z отменяет своё и там, где оно теперь.
  *
  * Правка из старого редактора (Univer) — другого вида: не применяем, а открываем документ заново (канал делает это
- * сам, если apply бросает). Univer-клиент так же поступает с нашими шагами (docOps.ts).
+ * сам, если apply бросает).
  */
 
 export const PM_STEP = 'pm.step';
