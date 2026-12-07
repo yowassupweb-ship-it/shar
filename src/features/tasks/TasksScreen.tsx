@@ -3,7 +3,7 @@ import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle, CalendarDays, CalendarX, Check, ChevronRight, CircleCheck, CircleDot, Copy, ExternalLink, Flag, FolderPlus, FolderTree, Inbox, Link2, ListTree,
-  MessageSquare, MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, SquareCheck, Trash2, Unlink, Users, X,
+  MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, SquareCheck, Trash2, Unlink, Users, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
@@ -13,6 +13,7 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
 import { SearchField } from '@/shared/ui/SearchField';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
+import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { useLongPress } from '@/shared/ui/useLongPress';
 import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
@@ -121,11 +122,11 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
       </span>
       {t.unreadComments ? (
         <span className="ntl-badge-comments" aria-label={`Новых комментариев: ${t.unreadComments}`} title="Новые комментарии">
-          <MessageSquare size={12} aria-hidden="true" />{t.unreadComments! > 99 ? '99+' : t.unreadComments}
+          <CommentIcon size={12} />{t.unreadComments! > 99 ? '99+' : t.unreadComments}
         </span>
       ) : t.openComments ? (
         <span className="ntl-badge-comments" data-open="true" aria-label={`Незакрытых комментариев: ${t.openComments}`} title="Незакрытые комментарии">
-          <MessageSquare size={12} aria-hidden="true" />{t.openComments! > 99 ? '99+' : t.openComments}
+          <CommentIcon size={12} />{t.openComments! > 99 ? '99+' : t.openComments}
         </span>
       ) : null}
       {people.length > 0 && (
