@@ -35,7 +35,7 @@ export const TOOLS: Tool[] = [
   { id: 'spotlight', name: 'Поиск', hint: 'Поиск по всему Шару: чаты, люди, файлы, история', href: '#search', icon: SearchIcon as unknown as LucideIcon, tint: ['#7dd3fc', '#2563eb'], standard: true, browserOnly: true },
   { id: 'utm-generator', name: 'Генератор UTM', hint: 'Ссылки с метками для рекламы', href: paths.utm, icon: ToolUtm as unknown as LucideIcon, tint: ['#e879f9', '#db2777'] },
   { id: 'site-leads', name: 'Заявки', hint: 'Входящие обращения, ответственные и статусы', href: paths.leads, icon: ToolLeads as unknown as LucideIcon, tint: ['#5eead4', '#0f766e'] },
-  { id: 'manage-leads', name: 'Управление заявками', hint: 'Источники, очередь и график дежурств', href: paths.leadManagement, icon: ToolLeadManagement as unknown as LucideIcon, tint: ['#5eead4', '#0f766e'] },
+  { id: 'manage-leads', name: 'Управление заявками', hint: 'Календарь назначений, источники и очередь', href: paths.leadManagement, icon: ToolLeadManagement as unknown as LucideIcon, tint: ['#5eead4', '#0f766e'] },
   { id: 'social', name: 'Соцсети', hint: 'Сообщения и комментарии из ВКонтакте и MAX — ответ из Шара', href: paths.social, icon: ToolSocial as unknown as LucideIcon, tint: ['#7dd3fc', '#0284c7'] },
   // Чат с агентами. Не стандартный и не только для админа: админ видит сразу, остальным выдаёт админ (enabledTools).
   { id: 'core', name: 'Ядро', hint: 'Чат с агентами Шара: задачи, документы, ответы с ходом работы', href: paths.core, icon: ToolCore as unknown as LucideIcon, tint: ['#a78bfa', '#4f46e5'] },

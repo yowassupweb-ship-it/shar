@@ -63,17 +63,19 @@ export function LeadCalendarTab({ lead, sites }: { lead: Lead; sites: LeadSettin
   }, [view, anchor]);
   const from = dayIso(range.from);
   const to = dayIso(range.to);
+  // Сайт могли убрать из источников — тогда показываем все назначения, а не падаем на проверке.
+  const site = sites[lead.site] ? lead.site : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    listLeadAssignments({ from, to, site: lead.site }, controller.signal)
+    listLeadAssignments({ from, to, site }, controller.signal)
       .then((data) => setAssignments(data.assignments))
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [from, to, lead.site, revision]);
+  }, [from, to, site, revision]);
 
   const marks = useMemo(() => {
     const result: AssignmentMark[] = [];
