@@ -71,6 +71,41 @@ def test_studio_comes_with_core_access(clara, core_user):
     assert set(r.json()) >= {"images", "refs", "insights", "hasKey", "agents", "pending", "kinds", "aspects"}
 
 
+def test_studio_offers_only_gpt_models(users, core_user, fake_agent):
+    """Студия рисует картинки, а не SVG: DeepSeek и Kimi в выборе нет, а модели — те же, что у GPT в «Ядре»."""
+    from app.core.db.connection import Json
+
+    anna = users.ids["anna"]
+    db.conn.execute_query("UPDATE core_accounts SET model = %s, models = %s WHERE user_id = %s AND provider = 'codex'",
+                          ("gpt-6-luna", Json([{"id": "gpt-6.2-sol", "label": "GPT-6.2-Sol"},
+                                               {"id": "gpt-6-luna", "label": "GPT-6-Luna"}]), anna))
+    db.conn.execute_query(
+        "INSERT INTO core_accounts (user_id, provider, state) VALUES (%s, 'deepseek', 'ready'), (%s, 'kimi', 'ready') "
+        "ON CONFLICT DO NOTHING", (anna, anna))
+    try:
+        state = core_user.get("/api/studio").json()
+        assert [a["id"] for a in state["agents"]] == ["codex"]
+        assert [m["id"] for m in state["agents"][0]["models"]] == ["gpt-6.2-sol", "gpt-6-luna"]
+
+        # выбранная модель уходит в запуск агента («codex:модель», как в композере «Ядра»)
+        run_id = core_user.post("/api/studio/generate", json={"prompt": "Афиша", "agent": "codex:gpt-6-luna"}).json()["runId"]
+        assert fake_agent.calls[-1]["wanted"] == "codex:gpt-6-luna"
+        fake_agent.draw(run_id)
+        # чужое имя модели не подставляем: запускаем на модели аккаунта по умолчанию
+        foreign = core_user.post("/api/studio/generate", json={"prompt": "Баннер", "agent": "codex:gpt-нет-такой"}).json()["runId"]
+        assert fake_agent.calls[-1]["wanted"] == "codex:gpt-6-luna"
+        fake_agent.draw(foreign)
+
+        # без GPT рисовать некому: подключённые SVG-провайдеры студию не включают
+        db.conn.execute_query("DELETE FROM core_accounts WHERE user_id = %s AND provider = 'codex'", (anna,))
+        state = core_user.get("/api/studio").json()
+        assert state["agents"] == [] and state["hasKey"] is False
+        r = core_user.post("/api/studio/generate", json={"prompt": "Без GPT"})
+        assert r.status_code == 502 and "GPT" in r.json()["detail"]
+    finally:
+        db.conn.execute_query("DELETE FROM core_accounts WHERE user_id = %s AND provider IN ('deepseek', 'kimi', 'codex')", (anna,))
+
+
 def test_generate_with_references_and_rating_teaches_agents(users, core_user, fake_agent):
     anna = users.ids["anna"]
     from app.modules.files.uploads import save_upload_bytes

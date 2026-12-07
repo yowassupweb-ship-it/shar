@@ -4,15 +4,17 @@ import {
   AlertCircle, BookmarkPlus, ChevronLeft, Download, ImagePlus, Images, Pencil, Plus, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2, X,
 } from 'lucide-react';
 import { GenDots } from './GenDots';
+import { coreApi } from '@/features/core';
 import { paths } from '@/shared/navigation/routes';
 import { downloadOnClick } from '@/shared/platform/download';
 import { Switch } from '@/shared/ui/controls';
 import { askConfirm, Sheet } from '@/shared/ui/overlay';
 import { SearchField } from '@/shared/ui/SearchField';
+import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { realtime } from '@/shared/realtime/realtime';
-import { studioApi, type StudioImage, type StudioInsights, type StudioRef, type StudioState } from './api';
+import { studioApi, type StudioAgent, type StudioImage, type StudioInsights, type StudioRef, type StudioState } from './api';
 import './studio.css';
 
 /**
@@ -27,6 +29,13 @@ type Tab = 'create' | 'gallery' | 'refs';
 const TABS: Array<{ id: Tab; label: string }> = [{ id: 'create', label: 'Создать' }, { id: 'gallery', label: 'Галерея' }, { id: 'refs', label: 'Референсы' }];
 const ASPECT_LABEL: Record<string, string> = { '': 'Авто', '1:1': '1:1', '4:5': '4:5', '3:4': '3:4', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
 const ASPECTS = Object.keys(ASPECT_LABEL);
+/**
+ * Кто рисует настоящие картинки: из агентов «Ядра» это только GPT — встроенный image_gen (Codex CLI).
+ * Сервер остальных в студию не отдаёт, но фильтруем и здесь: старый ответ не должен вернуть DeepSeek и Kimi,
+ * которые пишут SVG, — студии нужна картинка, а не векторная заглушка.
+ */
+const IMAGE_AGENT_IDS = new Set(['codex']);
+const imageAgents = (agents: StudioAgent[]) => agents.filter((a) => IMAGE_AGENT_IDS.has(a.id));
 const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export default function StudioScreen() {
@@ -73,10 +82,10 @@ export default function StudioScreen() {
           <div className="nx-state"><Spinner size={22} label="Открываю студию" /></div>
         ) : (
           <>
-            {!state.hasKey && (
+            {!imageAgents(state.agents).length && (
               <p className="nst-banner" role="status">
-                Рисует агент «Ядра» по вашей подписке — GPT встроенным генератором картинок, Claude и Kimi своим средством (обычно SVG).
-                Подключите агента: Настройки → Ядро. Без него студия хранит галерею и референсы, но рисовать не сможет.
+                Рисует агент «Ядра» по вашей подписке — GPT встроенным генератором картинок.
+                Подключите GPT: Настройки → Ядро. Без него студия хранит галерею и референсы, но рисовать не сможет.
               </p>
             )}
             {tab === 'create' && <CreateTab state={state} seed={seed} onDone={prepend} onOpen={setOpen} onClearSeed={() => setSeed(null)} />}
@@ -107,13 +116,31 @@ function CreateTab({ state, seed, onDone, onOpen, onClearSeed }: {
   const [last, setLast] = useState<StudioImage | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
-  // Кто рисует: помним выбор на устройстве; по умолчанию — GPT (встроенный генератор), если подключён.
-  const [agent, setAgent] = useState<string>(() => {
-    let saved = '';
-    try { saved = localStorage.getItem('nst:agent') || ''; } catch { /* без памяти */ }
-    return state.agents.some((a) => a.id === saved) ? saved : state.agents[0]?.id || '';
-  });
-  const pickAgent = (id: string) => { setAgent(id); try { localStorage.setItem('nst:agent', id); } catch { /* без памяти */ } };
+  // Рисует только GPT (см. imageAgents): остальных провайдеров в студии нет.
+  const agents = useMemo(() => imageAgents(state.agents), [state.agents]);
+  const agent = agents[0] ?? null;
+  // Модели — из того же каталога, что у поля ввода «Ядра» (/api/core/catalog): список на двоих один и не
+  // разъезжается. Берём только модели GPT-аккаунта: картинки рисует его встроенный image_gen. Отдельного признака
+  // «эта модель умеет картинки» у ноды нет — генерация включается у любого запуска Codex, поэтому не выдумываем.
+  const [models, setModels] = useState<Array<{ id: string; label: string }>>([]);
+  useEffect(() => {
+    let alive = true;
+    coreApi.catalog()
+      .then((catalog) => { if (alive) setModels(catalog.agents.find((a) => a.id === 'codex')?.models || []); })
+      .catch(() => undefined); // каталог недоступен — запустим на модели аккаунта по умолчанию
+    return () => { alive = false; };
+  }, []);
+  // Выбор помним на устройстве; сохранённой модели больше нет в каталоге — берём модель аккаунта по умолчанию.
+  const [model, setModel] = useState<string>(() => { try { return localStorage.getItem('nst:model') || ''; } catch { return ''; } });
+  useEffect(() => {
+    if (!models.length) return;
+    setModel((cur) => {
+      if (models.some((m) => m.id === cur)) return cur;
+      const own = agent?.model || '';
+      return models.some((m) => m.id === own) ? own : models[0].id;
+    });
+  }, [models, agent?.model]);
+  const pickModel = (id: string) => { setModel(id); try { localStorage.setItem('nst:model', id); } catch { /* без памяти */ } };
   // Идущие запуски: агент рисует в фоне (до пары минут), результат приходит событием studio_ready.
   const [runs, setRuns] = useState<Array<{ runId: string; prompt: string; agent: string }>>(() => state.pending.map((r) => ({ runId: r.runId, prompt: r.prompt, agent: r.agent })));
   const [starting, setStarting] = useState(false);
@@ -147,8 +174,10 @@ function CreateTab({ state, seed, onDone, onOpen, onClearSeed }: {
     if (starting || !prompt.trim() || !agent) return;
     setStarting(true);
     try {
-      const got = await studioApi.generate({ prompt: prompt.trim(), agent, aspect, refs: picked, parentId: parent?.id, useStyle });
-      setRuns((cur) => [{ runId: got.runId, prompt: prompt.trim(), agent }, ...cur]);
+      // Агент и модель — одной строкой «codex:<модель>», как в композере «Ядра»: сервер разберёт и запустит CLI с ней.
+      const worker = model ? `${agent.id}:${model}` : agent.id;
+      const got = await studioApi.generate({ prompt: prompt.trim(), agent: worker, aspect, refs: picked, parentId: parent?.id, useStyle });
+      setRuns((cur) => [{ runId: got.runId, prompt: prompt.trim(), agent: agent.id }, ...cur]);
       setParent(null);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Не получилось поручить картинку', 'error');
@@ -167,17 +196,36 @@ function CreateTab({ state, seed, onDone, onOpen, onClearSeed }: {
             <button type="button" className="nx-icon-btn" aria-label="Рисовать с нуля" onClick={() => setParent(null)}><X size={14} /></button>
           </div>
         )}
-        <textarea ref={area} className="nst-prompt" value={prompt} rows={5} onChange={(e) => setPrompt(e.target.value)}
-          placeholder={parent ? 'Что изменить: «сделай фон светлее», «добавь надпись…»' : 'Опишите изображение: сюжет, стиль, свет, текст на картинке'}
-          aria-label="Запрос"
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void run(); } }} />
-        <div className="nst-chips" role="radiogroup" aria-label="Формат">
-          {ASPECTS.map((a) => (
-            <button key={a || 'auto'} type="button" role="radio" aria-checked={aspect === a} className="nst-chip" onClick={() => setAspect(a)}>{ASPECT_LABEL[a]}</button>
-          ))}
+        <div className="nst-row" data-top="">
+          <label className="nst-row-label" htmlFor="nst-prompt">Описание</label>
+          <textarea id="nst-prompt" ref={area} className="nst-prompt" value={prompt} rows={4} onChange={(e) => setPrompt(e.target.value)}
+            placeholder={parent ? 'Что изменить: «сделай фон светлее», «добавь надпись…»' : 'Опишите изображение: сюжет, стиль, свет, текст на картинке'}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void run(); } }} />
         </div>
-        <div className="nst-refbar">
-          <span className="nst-label">Референсы{chosen.length ? ` · ${chosen.length}` : ''}</span>
+        {agent && (
+          <div className="nst-row">
+            <span className="nst-row-label">Модель</span>
+            <div className="nst-row-control">
+              {models.length > 1 ? (
+                <Select className="nst-model" label="Модель" value={model} onChange={pickModel} disabled={!agent.nodeOnline}
+                  groups={[{ options: models.map((m) => ({ value: m.id, label: m.label })) }]} />
+              ) : (
+                <span className="nst-row-value">{agent.label} · {models[0]?.label || agent.how}</span>
+              )}
+              {!agent.nodeOnline && <span className="nst-row-hint">Нода не на связи — запуск не пройдёт</span>}
+            </div>
+          </div>
+        )}
+        <div className="nst-row">
+          <span className="nst-row-label">Формат</span>
+          <div className="nx-segment nst-seg" role="radiogroup" aria-label="Соотношение сторон">
+            {ASPECTS.map((a) => (
+              <button key={a || 'auto'} type="button" role="radio" aria-checked={aspect === a} onClick={() => setAspect(a)}>{ASPECT_LABEL[a]}</button>
+            ))}
+          </div>
+        </div>
+        <div className="nst-row">
+          <span className="nst-row-label">Референсы{chosen.length ? ` · ${chosen.length}` : ''}</span>
           <div className="nst-refstrip">
             {chosen.map((r) => (
               <span key={r.id} className="nst-refchip" title={`${r.name} — ${r.kindLabel}`}>
@@ -191,26 +239,16 @@ function CreateTab({ state, seed, onDone, onOpen, onClearSeed }: {
             )}
           </div>
         </div>
-        <label className="nst-style">
-          <span className="nx-row-text">
-            <span className="nx-row-label">Учитывать мой вкус</span>
-            <span className="nx-row-hint">{state.insights.rated ? `По ${state.insights.rated} вашим оценкам: что нравилось, чего избегать` : 'Оцените несколько картинок — студия запомнит вкус'}</span>
-          </span>
-          <Switch checked={useStyle} label="Учитывать мой вкус" onChange={setUseStyle} disabled={!state.insights.rated} />
-        </label>
-        {state.agents.length > 0 && (
-          <div className="nst-agents" role="radiogroup" aria-label="Кто создаёт изображение">
-            <span className="nst-label">Рисует</span>
-            {state.agents.map((a) => (
-              <button key={a.id} type="button" role="radio" aria-checked={agent === a.id} className="nst-chip" title={`${a.label}: ${a.how}${a.nodeOnline ? '' : ' · нода не на связи'}`}
-                disabled={!a.nodeOnline} onClick={() => pickAgent(a.id)}>
-                {a.label}{a.id === 'codex' ? ' · генератор' : ' · SVG'}
-              </button>
-            ))}
+        <div className="nst-row">
+          <span className="nst-row-label">Учитывать мой вкус</span>
+          <div className="nst-row-control" data-inline="">
+            <span className="nst-row-hint">{state.insights.rated ? `По ${state.insights.rated} вашим оценкам: что нравилось, чего избегать` : 'Оцените несколько картинок — студия запомнит вкус'}</span>
+            <Switch checked={useStyle} label="Учитывать мой вкус" onChange={setUseStyle} disabled={!state.insights.rated} />
           </div>
-        )}
+        </div>
         <button type="button" className="nx-primary nst-go" disabled={starting || !prompt.trim() || !state.hasKey || !agent} onClick={() => void run()}>
-          {starting ? <Spinner size={16} /> : <Sparkles size={16} aria-hidden="true" />} {parent ? 'Доработать' : 'Создать'}
+          {starting && <Spinner size={16} />}
+          {parent ? 'Доработать' : 'Создать'}
         </button>
         {runs.length > 0 && (
           <ul className="nst-runs" aria-live="polite">
@@ -265,7 +303,7 @@ function Insights({ insights }: { insights: StudioInsights }) {
   if (!insights.rated) return null;
   return (
     <aside className="nst-insights" aria-label="Что студия знает о вашем вкусе">
-      <h2 className="nst-sub"><Sparkles size={14} aria-hidden="true" /> Что студия знает о вашем вкусе</h2>
+      <h2 className="nst-sub">Что студия знает о вашем вкусе</h2>
       <ul>
         {insights.aspect && <li>Чаще нравится формат <b>{insights.aspect}</b>.</li>}
         {insights.liked.slice(0, 3).map((x, n) => <li key={`l${n}`}>Нравилось: «{x.prompt}»</li>)}

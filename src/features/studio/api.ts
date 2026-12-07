@@ -45,7 +45,7 @@ export interface StudioInsights {
   rated: number;
 }
 
-/** Агент «Ядра», который может нарисовать: GPT — встроенным генератором, остальные — своим средством (обычно SVG). */
+/** Агент «Ядра», который рисует картинки: сейчас это GPT — встроенным генератором изображений. */
 export interface StudioAgent { id: string; label: string; model: string; nodeOnline: boolean; how: string }
 
 /** Запуск, который ещё рисуется (агент работает в чате «Ядра» «Студия: картинки»). */
@@ -81,9 +81,10 @@ async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> 
 
 export const studioApi = {
   load: () => call<StudioState>('/api/studio'),
-  /** Поручить картинку агенту. Ответ сразу — runId; картинка придёт событием studio_ready, когда агент закончит. */
+  /** Поручить картинку агенту. Ответ сразу — runId; картинка придёт событием studio_ready, когда агент закончит.
+   *  agent — «codex» или «codex:<модель>»: модель — из того же списка, что в композере «Ядра». */
   generate: (body: { prompt: string; agent: string; aspect: string; refs: string[]; parentId?: string; useStyle: boolean }) =>
-    call<{ runId: string; agent: string; threadId: string }>('/api/studio/generate', 'POST', body),
+    call<{ runId: string; agent: string; model: string; threadId: string }>('/api/studio/generate', 'POST', body),
   /** Своё фото для правки: файл, загруженный в Шар, становится картинкой галереи. */
   uploadPhoto: (key: string, name = '') => call<{ image: StudioImage }>('/api/studio/uploads', 'POST', { key, name }),
   patchImage: (id: string, patch: Partial<Pick<StudioImage, 'rating' | 'reason' | 'favorite' | 'note' | 'tags' | 'name' | 'marks'>>) =>

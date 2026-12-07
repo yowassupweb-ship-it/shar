@@ -1,8 +1,9 @@
 """Студия картинок: рисование, галерея, референсы и то, чему агент учится на оценках.
 
 Раздел открыт тем, у кого включено «Ядро» (как и сам чат с агентами): отдельной выдачи прав нет — «идёт из коробки».
-Рисует агент «Ядра» по подписке человека — тот, кого он выбрал (GPT встроенным image_gen, Claude и Kimi — своим средством,
-обычно SVG). Запуск идёт в чат «Ядра» «Студия» (там видно, как агент работает), готовая картинка возвращается сюда
+Рисует агент «Ядра» по подписке человека — GPT встроенным image_gen: только он делает настоящие картинки, остальные
+агенты пишут SVG или код, а студии нужна картинка, а не векторная заглушка. Запуск идёт в чат «Ядра» «Студия»
+(там видно, как агент работает), готовая картинка возвращается сюда
 (finished). Всё, что агент нарисовал и в обычном чате, тоже попадает в галерею — и наоборот: агент видит референсы
 человека и его оценки. Своего генератора у Шара нет (прежний Gemini по ключу удалён 18.11.2026).
 
@@ -351,18 +352,22 @@ def _studio_thread(user_id: str, provider: str) -> dict:
                                   (uuid.uuid4().hex[:24], user_id, STUDIO_THREAD, provider)))
 
 
+# Студия рисует картинки, а не векторные заглушки: встроенный генератор изображений есть только у GPT (Codex).
+# Claude, Kimi и DeepSeek пишут SVG или код — в выборе студии их не предлагаем, иначе человек получит «заглушку».
+IMAGE_PROVIDERS = ("codex",)
+
+
 def image_agents(user_id: str) -> list[dict]:
-    """Кто из подключённых агентов человека может нарисовать: GPT — встроенным генератором, остальные — своим средством."""
+    """Кто из подключённых агентов человека нарисует настоящую картинку: сейчас это только GPT встроенным генератором."""
     from app.modules.core_agents import store
 
     out = []
     for a in store.ready_agents(user_id):
-        if a["provider"] == "gemini":
-            continue  # Gemini по ключу картинок больше не рисует (запасной путь удалён)
-        native = a["provider"] == "codex"
-        out.append({"id": a["provider"], "label": a["label"], "model": a["model"], "nodeOnline": a["nodeOnline"],
-                    "how": "встроенный генератор картинок" if native else "своим средством: обычно SVG или код"})
-    return sorted(out, key=lambda x: x["id"] != "codex")
+        if a["provider"] not in IMAGE_PROVIDERS:
+            continue
+        out.append({"id": a["provider"], "label": a["label"], "model": a["model"], "models": a.get("models") or [],
+                    "nodeOnline": a["nodeOnline"], "how": "генератор изображений"})
+    return sorted(out, key=lambda x: IMAGE_PROVIDERS.index(x["id"]))
 
 
 def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_ids: Optional[list[str]] = None, parent_id: Optional[str] = None,
@@ -376,9 +381,14 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     if not prompt:
         raise StudioError("Опишите, что нарисовать")
     choices = image_agents(user_id)
-    chosen = next((a for a in choices if a["id"] == (agent or "").split(":")[0]), None) or (choices[0] if choices else None)
+    provider, _, wanted_model = (agent or "").partition(":")
+    chosen = next((a for a in choices if a["id"] == provider), None) or (choices[0] if choices else None)
     if chosen is None:
-        raise StudioError("Рисует агент «Ядра» по вашей подписке: подключите GPT, Claude или Kimi в настройках «Ядра»")
+        raise StudioError("Рисует агент «Ядра» по подписке: подключите GPT в настройках «Ядра»")
+    # Модель пришла из того же списка, что в «Ядре» («codex:gpt-6-luna»). Чужое имя не пропускаем: откатываемся
+    # на модель аккаунта — иначе нода запустит CLI с несуществующей моделью и картинка не выйдет.
+    known_models = [m["id"] for m in chosen.get("models") or [] if m.get("id")]
+    model = wanted_model if wanted_model in known_models else chosen["model"]
     refs = list_refs(user_id, list(dict.fromkeys(ref_ids or []))[:MAX_REFS_PER_RUN]) if ref_ids else []
     parent = None
     if parent_id:
@@ -412,13 +422,14 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
         style = style_text(user_id)
         if style:
             lines.append(f"Учитывайте вкус человека. {style}")
-    lines.append("Сделайте ровно одну картинку своим средством и отдайте её человеку как файл (у GPT — встроенный генератор картинок; "
-                 "у остальных — аккуратный SVG в папку готовых картинок). Вопросов не задавайте, ответьте одной строкой, что нарисовали.")
+    lines.append("Сделайте ровно одну картинку встроенным генератором изображений и отдайте её человеку как файл. "
+                 "Вопросов не задавайте, ответьте одной строкой, что нарисовали.")
 
     thread = _studio_thread(user_id, chosen["id"])
     user = db.get_user_by_id(user_id) or {}
     run_id = f"studio-{uuid.uuid4().hex[:20]}"
-    props = {"studioRun": {"prompt": prompt, "aspect": aspect, "refs": [r["id"] for r in refs], "parentId": parent_id or None, "agent": chosen["id"]},
+    props = {"studioRun": {"prompt": prompt, "aspect": aspect, "refs": [r["id"] for r in refs], "parentId": parent_id or None,
+                           "agent": chosen["id"], "model": model},
              "agentNote": "\n\n".join(lines), "attachments": attachments}
     created = db.conn.fetch_one(
         """INSERT INTO core_messages (id, thread_id, user_id, role, actor, body, props, status)
@@ -427,13 +438,13 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     _touch(thread["id"])
     message = present_message(created)
     _announce(user_id, message, thread["id"])
-    reply = dispatch.dispatch(user_id, thread, message, wanted=chosen["id"])
+    reply = dispatch.dispatch(user_id, thread, message, wanted=f"{chosen['id']}:{model}" if model else chosen["id"])
     if reply is None:
         raise StudioError("Не получилось запустить агента: проверьте подключение в настройках «Ядра»")
     if reply.get("status") == "failed":
         _mark_done(run_id, error=str(reply.get("body") or "Агент не запустился"))
         raise StudioError(str(reply.get("body") or "Агент не запустился"))
-    return {"runId": run_id, "agent": chosen["label"], "threadId": thread["id"]}
+    return {"runId": run_id, "agent": chosen["label"], "model": model, "threadId": thread["id"]}
 
 
 def _mark_done(run_id: str, *, error: str = "", image_id: str = "") -> None:
@@ -474,10 +485,11 @@ def finished(job: dict, kind: str, body: str) -> None:
         if existing:  # растровую картинку агента галерея уже записала как «из чата» — переписываем в запуск студии
             row = db.conn.fetch_one(
                 "UPDATE studio_images SET source = 'studio', prompt = %s, aspect = %s, refs = %s, parent_id = %s, model = %s WHERE id = %s RETURNING *",
-                (run.get("prompt") or "", run.get("aspect") or "", list(run.get("refs") or []), run.get("parentId"), run.get("agent") or "", existing["id"]))
+                (run.get("prompt") or "", run.get("aspect") or "", list(run.get("refs") or []), run.get("parentId"),
+                 run.get("model") or run.get("agent") or "", existing["id"]))
             saved = _image_view(dict(row)) if row else None
         else:
-            saved = record_image(user_id, {**f, "model": run.get("agent") or ""}, prompt=run.get("prompt") or "", aspect=run.get("aspect") or "",
+            saved = record_image(user_id, {**f, "model": run.get("model") or run.get("agent") or ""}, prompt=run.get("prompt") or "", aspect=run.get("aspect") or "",
                                  refs=list(run.get("refs") or []), parent_id=run.get("parentId"))
     if saved and run.get("refs"):
         db.conn.execute_query("UPDATE studio_refs SET uses = uses + 1 WHERE user_id = %s AND id = ANY(%s)", (user_id, list(run["refs"])))
@@ -490,7 +502,7 @@ def finished(job: dict, kind: str, body: str) -> None:
 
 class GenerateBody(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
-    agent: str = Field(default="", max_length=40)
+    agent: str = Field(default="", max_length=80)
     aspect: str = Field(default="", max_length=8)
     refs: list[str] = Field(default_factory=list, max_length=MAX_REFS_PER_RUN)
     parentId: Optional[str] = Field(default=None, max_length=64)
