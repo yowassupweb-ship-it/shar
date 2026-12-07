@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.2"; // 1.5.2 — выдача доступов к материалам и папкам; 1.5.1 — точечная правка текста задач; 1.5.0 — DeepSeek по ключу человека
+const VERSION = "1.5.3"; // 1.5.3 — быстрый старт DeepSeek с загрузкой инструментов по запросу; 1.5.2 — выдача доступов; 1.5.0 — DeepSeek по ключу человека
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -80,7 +80,9 @@ function reporter(job, onStop) {
   let queue = [];
   let timer = null;
   let sending = Promise.resolve();
+  let firstTextSent = false;
   const flush = () => {
+    if (timer) clearTimeout(timer);
     timer = null;
     if (!queue.length) return sending;
     const events = queue;
@@ -107,6 +109,10 @@ function reporter(job, onStop) {
       if (event.type === "progress" && last?.type === "progress") queue[queue.length - 1] = { ...last, ...event };
       else queue.push(event);
       if (event.type === "done" || event.type === "failed" || event.type === "login") return flush();
+      if (event.type === "progress" && event.body && !firstTextSent) {
+        firstTextSent = true;
+        return flush(); // первый видимый текст не ждёт 700 мс пачки
+      }
       if (!timer) timer = setTimeout(flush, 700);
       return sending;
     },
@@ -1473,7 +1479,7 @@ function runGemini(job, dirs, resumeId, report, entry) {
 // по-прежнему принимает сервер (permissions.reason), журнал вызовов — у ключа.
 // Ключ человека приходит в задаче (job.apiKey) и живёт только в памяти этого запроса: на диск не пишем, в журнал не печатаем.
 
-const DEEPSEEK_API = "https://api.deepseek.com";
+const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
 // Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. Предел — от
 // зацикливания: страж (trackRepeat) ловит только одинаковые вызовы, а разные по кругу он не остановит.
 const DEEPSEEK_ROUNDS = 24;
@@ -1487,10 +1493,17 @@ const DEEPSEEK_TOOL_CHARS = 40_000;
 
 // Что сказать модели про инструменты: схема у неё одна и та же, а причина отсутствия инструментов — разная.
 const DEEPSEEK_TOOLS = {
-  ready: "Схемы всех инструментов Шара уже загружены в этом запросе: отдельного поиска инструментов (ToolSearch) здесь нет — вызывайте нужный сразу.",
+  ready: "Частые инструменты уже доступны. Остальные найдите через tool_search(query=что нужно): после поиска их схемы станут доступны в следующем запросе. Если видите нужный инструмент сразу, вызывайте его без поиска.",
   none: "Инструменты Шара сейчас не подключились: отвечайте текстом, а если для задачи нужны «Офис», календарь или файлы — скажите, что доступ к ним сейчас недоступен, и не выдумывайте результат.",
   unsupported: "Выбранная модель не умеет вызывать инструменты: ответьте текстом и предложите DeepSeek Chat, если человеку нужна работа с «Офисом».",
 };
+// В каждом запросе DeepSeek платит временем за все схемы. У Шара их больше 90; для обычного разговора и первого
+// чтения хватает этих, остальные появляются после tool_search. Каталог Шара у запусков «Ядра» одинаковый и меняется
+// вместе с версией ноды, поэтому повторное получение по трём HTTP-запросам на каждом ходе не нужно.
+const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item",
+  "tasks_list", "files_list", "calendar_list"]);
+let sharToolCatalog = null;
+let sharToolCatalogAt = 0;
 
 /**
  * Минимальный MCP-клиент: JSON-RPC 2.0 поверх Streamable HTTP (MCP 2025-06-18). Именно так отвечает /api/mcp Шара —
@@ -1713,7 +1726,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
   const model = job.model || "deepseek-chat";
   const state = newState();
   state.model = model;
-  report.send({ type: "progress", phase: "запускается", model });
+  // Здесь нет запуска CLI: сервер уже показал «думает», а лишняя фаза «запускается» возвращала интерфейс назад.
   if (!job.apiKey) {
     state.failure = "Нет ключа DeepSeek — подключите его в Настройки → Ядро";
     return state;
@@ -1731,23 +1744,34 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
       servers.push(mcpServer("shar", absolute(job.mcp.url), { Authorization: `Bearer ${job.mcp.token}` }, controller.signal));
     }
     for (const m of extraMcp(job)) if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
-    const tools = []; // схемы для API
+    const tools = []; // схемы первого запроса к DeepSeek
+    const allTools = new Map(); // полный каталог — для добавления схем после tool_search
     const owners = new Map(); // имя функции в запросе → { server, tool }: у личных серверов имена с префиксом
-    for (const server of servers) {
+    const catalogs = await Promise.all(servers.map(async (server) => {
       try {
+        if (server.name === "shar" && sharToolCatalog && Date.now() - sharToolCatalogAt < 5 * 60_000) return { server, items: sharToolCatalog };
         await server.open();
-        for (const tool of await server.tools()) {
-          const name = (server.name === "shar" ? tool.name : `${server.name}__${tool.name}`).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
-          if (owners.has(name)) continue;
-          owners.set(name, { server, tool: tool.name });
-          tools.push({ type: "function", function: { name, description: String(tool.description || tool.name),
-            parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } });
-        }
+        const items = await server.tools();
+        if (server.name === "shar") { sharToolCatalog = items; sharToolCatalogAt = Date.now(); }
+        return { server, items };
       } catch (error) {
         log(`задача ${job.id}: MCP «${server.name}» не подключился — ${error.message || error}`);
+        return { server, items: [] };
+      }
+    }));
+    for (const { server, items } of catalogs) {
+      for (const tool of items) {
+        const name = (server.name === "shar" ? tool.name : `${server.name}__${tool.name}`).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+        if (owners.has(name)) continue;
+        owners.set(name, { server, tool: tool.name });
+        const schema = { type: "function", function: { name, description: String(tool.description || tool.name),
+          parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } };
+        allTools.set(name, schema);
+        if (server.name !== "shar" || DEEPSEEK_FIRST_TOOLS.has(name)) tools.push(schema);
       }
     }
     let toolsOn = tools.length > 0;
+    const setupMs = Date.now() - startedAt;
     const history = readDeepseekHistory(dirs, job.threadId);
     const prompt = deepseekPrompt(job);
     const note = history.length ? "" : deepseekHistoryNote(job);
@@ -1813,6 +1837,16 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
           const result = await owner.server.call(owner.tool, args);
           output = mcpResultText(result);
           failed = Boolean(result?.isError);
+          if (!failed && owner.server.name === "shar" && owner.tool === "tool_search") {
+            // Схемы найденного показываем модели уже на следующем раунде. Серверный поиск проверил права ключа;
+            // полный каталог держим только внутри ноды и не посылаем модели без нужды.
+            const found = result?.structuredContent?.tools || [];
+            const loaded = new Set(tools.map((item) => item.function.name));
+            for (const item of found) {
+              const schema = allTools.get(item.name);
+              if (schema && !loaded.has(item.name)) { tools.push(schema); loaded.add(item.name); }
+            }
+          }
         } catch (error) {
           // Ошибку инструмента модель должна увидеть и поправиться (как у CLI), а не получить оборванный ответ.
           output = `Не получилось: ${error?.message || error}`;
@@ -1831,7 +1865,8 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     if (!finished && !state.failure && !entry.stopped) state.failure = `DeepSeek не закончил ответ за ${DEEPSEEK_ROUNDS} раундов — остановлен`;
     state.contextTokens = totals.context;
     state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
-      thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds };
+      thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds,
+      setup_ms: setupMs, initial_tools: allTools.size ? [...allTools.keys()].filter((name) => DEEPSEEK_FIRST_TOOLS.has(name)).length : 0 };
     // Разговор продолжается: храним текст обеих сторон. Неудачный ход не запоминаем — его повторят как новый.
     if (!state.failure && state.text) {
       saveDeepseekHistory(dirs, job.threadId, [...history, { role: "user", content: prompt }, { role: "assistant", content: state.text }]);
@@ -2178,4 +2213,6 @@ async function main() {
   }
 }
 
-main();
+if (process.env.SHAR_NODE_TEST !== "1") main();
+
+export { runDeepSeek };
