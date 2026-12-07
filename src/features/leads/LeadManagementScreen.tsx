@@ -239,7 +239,7 @@ export default function LeadManagementScreen() {
           <div className="nx-state nled-state" data-tone="danger" role="alert">
             <AlertCircle size={24} aria-hidden="true" />
             <p>{listError}</p>
-            <button type="button" className="nx-ghost" onClick={() => setRevision(revision + 1)}>Повторить</button>
+            <button type="button" className="nx-ghost" onClick={() => setRevision((value) => value + 1)}>Повторить</button>
           </div>
         ) : (
           <div className="nled-calendar" data-loading={loading ? 'true' : undefined} aria-busy={loading}>
@@ -259,15 +259,15 @@ export default function LeadManagementScreen() {
         <LeadAssignmentEditor key={`${editor.start}:${editor.end || ''}:${editor.site || ''}`} management={management}
           initial={editor} onClose={() => setEditor(null)} onSaved={(count) => {
             setEditor(null);
-            setRevision(revision + 1);
-            showToast(count > 1 ? `Назначено: ${count} человека` : 'Назначение создано', 'success');
+            setRevision((value) => value + 1);
+            showToast(count > 1 ? `Назначено человек: ${count}` : 'Назначение создано', 'success');
           }} />
       )}
       {canceling && (
         <LeadAssignmentCancel key={`${canceling.from}:${canceling.to}:${canceling.site || ''}`} management={management}
           initial={canceling} onClose={() => setCanceling(null)} onCanceled={(total) => {
             setCanceling(null);
-            setRevision(revision + 1);
+            setRevision((value) => value + 1);
             showToast(total ? `Снято назначений: ${total}` : 'Назначений для отмены не было', total ? 'success' : 'info');
           }} />
       )}

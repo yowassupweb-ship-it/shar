@@ -120,7 +120,7 @@ export function LeadCalendarTab({ lead, sites }: { lead: Lead; sites: LeadSettin
       {error ? <p className="nld-error" role="alert">{error}</p> : loading ? <Spinner size={20} label="Загружаю назначения" /> : (
         <div className="nled-tab-calendar">
           <AssignmentCalendar assignments={assignments} view={view} anchor={anchor} selected={selected}
-            today={dayIso(new Date())} sites={sites} marks={marks} readOnly onSelect={pick} onActivate={pick} />
+            today={MOSCOW_DAY.format(new Date())} sites={sites} marks={marks} readOnly onSelect={pick} onActivate={pick} />
         </div>
       )}
       <ul className="nled-tab-marks" aria-label="Пометки на календаре">
