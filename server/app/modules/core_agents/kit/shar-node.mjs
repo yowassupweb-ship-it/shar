@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.1"; // 1.5.1 — точечная правка текста задач; 1.5.0 — DeepSeek по ключу человека (HTTP API, инструменты через MCP); 1.4.1 — окна подписок Claude, GPT и Kimi их же запросом /usage
+const VERSION = "1.5.2"; // 1.5.2 — выдача доступов к материалам и папкам; 1.5.1 — точечная правка текста задач; 1.5.0 — DeepSeek по ключу человека
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -260,6 +260,7 @@ const OFFICE_GUIDE = `Актуальные возможности Шара: list
 Для изменений с прошлого визита — changes_list(since=время прошлого визита), затем item_versions и diff_item; перед рискованной записью — dry_run (он показывает diff). Ответ записи содержит updatedAt.
 edit_note и edit_document сначала ищут точное совпадение, затем безопасно учитывают типографские пробелы, тире и кавычки; если совпадений несколько — уточните фрагмент.
 Задачи: tasks_list → task_read; task_edit меняет один точный фрагмент описания без замены всей задачи, task_update меняет поля или всё описание. Для старого HTML-описания используйте task_update.
+Доступы: people_search даёт id человека/отдела; item_access, office_folder_access, task_folder_access, file_access, file_folder_access без role показывают текущие права. role=view/edit выдаёт доступ, role=null снимает прямой; у папки «Офиса» role=move позволяет перемещать и добавлять. В «Осторожно» перед изменением прав запросите разрешение человека.
 Файлы: files_list → file_read (в ответе rights, canEdit, editable, editWith, encoding); file_write создаёт новый или заменяет байты по id + base_updated_at; file_edit правит на месте: текст и код (replace, lines по номерам строк из file_read from_line, append; кодировка и CRLF сохраняются), docx/pptx (replace внутри абзаца, оформление остаётся; docx ещё append), xlsx (cells и append_rows). Править можно свой файл и файл, где вам дано право редактирования (в том числе через папку). Каждая замена оставляет версию: file_versions, file_restore_version. file_update меняет имя/папку своего файла, file_delete удаляет свой после подтверждения.
 Картинки рисуйте сами, своим средством: проще всего SVG-файл, записанный прямо в папку «Готовые картинки» из сообщения, — Шар сам покажет его в чате, без рендера и base64. image_attach (base64) — только если папки нет; image_generate (Gemini) — запасной путь при подключённом ключе.
 Одобренный approval_id действует 15 минут для повторных вызовов того же инструмента; request_permission(tools=[...], summary=конкретный план) позволяет одним согласием открыть несколько перечисленных инструментов.`;
@@ -535,6 +536,8 @@ const HINTS = {
   create_note: "Создаёт заметку", create_table: "Создаёт таблицу", calendar_list: "Смотрит календарь", calendar_create: "Создаёт событие",
   calendar_update: "Меняет событие", calendar_delete: "Удаляет событие", tasks_list: "Смотрит задачи", task_read: "Читает задачу",
   task_create: "Ставит задачу", task_update: "Меняет задачу", task_edit: "Правит текст задачи", task_delete: "Удаляет задачу", files_list: "Смотрит «Файлы»",
+  item_access: "Меняет доступ к материалу", office_folder_access: "Меняет доступ к папке", task_folder_access: "Меняет доступ к задачам",
+  file_access: "Меняет доступ к файлу", file_folder_access: "Меняет доступ к папке файлов",
   file_read: "Читает файл", file_write: "Кладёт файл", file_edit: "Правит файл", file_versions: "Смотрит версии файла", file_restore_version: "Возвращает версию файла", image_attach: "Отдаёт картинку", file_update: "Меняет файл", file_delete: "Удаляет файл", people_search: "Ищет сотрудника", memory_search: "Вспоминает",
   memory_add: "Запоминает", profile_note: "Учится у вас", skill_read: "Читает навык", skill_write: "Записывает навык",
   ask_user: "Спрашивает вас", WebSearch: "Ищет в интернете", WebFetch: "Читает страницу", web_search: "Ищет в интернете",

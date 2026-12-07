@@ -33,6 +33,40 @@ def _key(user, scope=None, **extra):
     return r.json()["token"], r.json()["key"]
 
 
+def test_agent_can_share_existing_materials_and_folders(client, anna, boris, clara, users):
+    from app.modules.core_agents import permissions
+    from app.modules.mcp.tools import BY_NAME
+
+    assert permissions.reason("careful", BY_NAME["item_access"], {"id": "1"}, users.ids["anna"]) is None
+    assert permissions.reason("careful", BY_NAME["item_access"], {"id": "1", "user_id": users.ids["boris"], "role": "view"}, users.ids["anna"])
+    scope = {**FULL, "apps": ["tasks", "files", "people"]}
+    token, _ = _key(anna, scope)
+    uid, other = users.ids["boris"], users.ids["clara"]
+    note = _ok(client, token, "create_note", title="Для коллег", markdown="План")
+    assert _ok(client, token, "item_access", id=note["id"])["shares"] == []
+    assert _ok(client, token, "item_access", id=note["id"], user_id=uid, role="view")["shares"][0]["role"] == "view"
+    assert boris.get(f"/api/workspace/items/{note['id']}").status_code == 200
+    assert _call(client, token, "item_access", id=note["id"], user_id="missing", role="edit")["isError"]
+    _ok(client, token, "item_access", id=note["id"], user_id=uid, role=None)
+    assert boris.get(f"/api/workspace/items/{note['id']}").status_code == 404
+
+    office_folder = anna.post("/api/workspace/folders", json={"title": "Команда"}).json()["folder"]
+    _ok(client, token, "office_folder_access", id=office_folder["id"], user_id=uid, role="edit")
+    assert boris.get(f"/api/workspace/folders/{office_folder['id']}/shares").status_code == 403
+    assert _ok(client, token, "office_folder_access", id=office_folder["id"])["shares"][0]["userId"] == uid
+
+    task_folder = anna.post("/api/todos", json={"type": "list", "name": "План", "color": "#3b82f6"}).json()["id"]
+    _ok(client, token, "task_folder_access", id=task_folder, user_id=other, role="view")
+    shares = _ok(client, token, "task_folder_access", id=task_folder, user_id=uid, role="edit")["shares"]
+    assert {s["userId"]: s["level"] for s in shares} == {other: "view", uid: "edit"}
+
+    file_folder = anna.post("/api/cloud/folders", json={"name": "Отчёты"}).json()["id"]
+    assert _ok(client, token, "file_folder_access", id=file_folder, user_id=uid, role="edit")["shares"][0]["role"] == "edit"
+    file = anna.post("/api/cloud/files", json={"name": "отчёт.txt", "url": "/api/uploads/test.txt", "folderId": file_folder}).json()
+    _ok(client, token, "file_access", id=file["id"], user_id=uid, role="view")
+    assert _ok(client, token, "file_access", id=file["id"])["shares"] == [{"recipient": uid, "role": "view"}]
+
+
 def test_markdown_roundtrip_append_and_replace():
     snap = docformat.markdown_to_snapshot("Т", "# План\n\nТекст с **жирным** и *курсивом* и [ссылкой](https://x.ru)\n- пункт")
     body = snap["body"]

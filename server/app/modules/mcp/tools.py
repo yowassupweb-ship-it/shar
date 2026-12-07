@@ -1396,10 +1396,11 @@ TOOLS: list[dict[str, Any]] = [
 
 from app.modules.mcp import apps as _apps  # noqa: E402 — им нужен ToolError выше
 from app.modules.mcp import files as _files  # noqa: E402
+from app.modules.mcp import sharing as _sharing  # noqa: E402
 
 from app.modules.computer import router as _computer  # noqa: E402
 
-TOOLS += _apps.TOOLS + _files.TOOLS + _computer.TOOLS
+TOOLS += _apps.TOOLS + _files.TOOLS + _sharing.TOOLS + _computer.TOOLS
 BY_NAME = {t["name"]: t for t in TOOLS}
 # Служебные инструменты, полезные любому ключу; остальные без app — инструменты «Офиса».
 GENERIC_TOOLS = {"capabilities", "tool_search", "batch"}

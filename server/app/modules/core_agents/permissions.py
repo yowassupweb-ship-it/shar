@@ -33,7 +33,8 @@ DEFAULT = "careful"
 # Удаление и необратимое — с разрешением в любом режиме, «под ключ» тоже (так обещает его подпись в настройках).
 ALWAYS_ASK = {"delete_item", "calendar_delete", "task_delete", "file_delete", "integration_delete", "agent_disconnect", "mcp_remove"}
 # Касается других людей или внешних систем.
-SOCIAL = {"integration_save", "mcp_install"}
+SOCIAL = {"integration_save", "mcp_install", "item_access", "office_folder_access", "task_folder_access",
+          "file_access", "file_folder_access"}
 # Не изменения: чтение, память и навыки агента, вопросы человеку, открыть окно.
 FREE = {"request_permission", "ask_user", "open_in_shar", "profile_note", "profile_write", "memory_add", "skill_write"}
 
@@ -77,6 +78,8 @@ def reason(mode: str, tool: dict[str, Any], args: dict[str, Any], me: str) -> Op
     name = tool["name"]
     if name in FREE:
         return None
+    if name in SOCIAL and name.endswith("_access") and "role" not in args:
+        return None  # посмотреть, кому открыто, — не изменение доступа
     writes = tool["level"] != "read" or (name == "integration_call" and str(args.get("method") or "GET").upper() != "GET")
     if not writes and name not in ALWAYS_ASK:
         return None
@@ -87,6 +90,8 @@ def reason(mode: str, tool: dict[str, Any], args: dict[str, Any], me: str) -> Op
     if mode == "ask":
         return "любое изменение в режиме «Спрашивать всегда»"
     if name in SOCIAL:
+        if name.endswith("_access"):
+            return "выдача или изменение доступа другим людям"
         return "подключение MCP-сервера" if name == "mcp_install" else "подключение API компании"
     if name == "integration_call":
         return "запись во внешний сервис"
