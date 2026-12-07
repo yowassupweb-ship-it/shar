@@ -269,9 +269,13 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                 onClick={t.onToggle ? (e) => { e.preventDefault(); t.onToggle?.(); } : undefined}
                 onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } }); }}
               >
-                {/* Закреплённый инструмент — контурный значок без подкладки: цветную плитку рисовал только
-                    объёмным картинкам, а контур рядом с остальными пунктами меню смотрелся чужим. */}
-                <span className="nx-nav-icon nx-nav-tool" data-image aria-hidden="true"><t.icon size={isImageIcon(t.icon) ? 22 : 18} /></span>
+                {/* Закреплённый инструмент выглядит как пункт раздела: тот же размер значка и цвет, без плитки
+                    и приглушения. Цветную подложку оставляем только объёмным картинкам. */}
+                {isImageIcon(t.icon) ? (
+                  <span className="nx-nav-icon nx-nav-tool" data-image aria-hidden="true"><t.icon size={22} /></span>
+                ) : (
+                  <span className="nx-nav-icon" aria-hidden="true"><t.icon size={22} /></span>
+                )}
                 <span className="nx-nav-label">{t.label}</span>
                 {t.count > 0 && (
                   <span className="nx-count nx-nav-badge" aria-label={`Ждут внимания: ${t.count}`}>{t.count > 99 ? '99+' : t.count}</span>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import SharMark from '@/shared/ui/SharMark';
 import { useNavigate } from 'react-router';
 import { BellRing, Check, Copy, Minus, MoreVertical, PhoneCall, RefreshCw, RotateCw, Square, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
@@ -123,7 +124,7 @@ export default function ElectronTitlebar() {
   return (
     <header id="shar-titlebar" className="electron-header-pill ntb">
       <div className="ntb-brand" role="status" aria-live="polite">
-        <img className="ntb-logo" data-spin={connection ? 'true' : undefined} src="/logo-shar-120.png" alt="" width={22} height={22} />
+        <SharMark size={20} />
         <span className="ntb-name">ШАР</span>
         {connection && <span className="ntb-conn" data-state={status}>{connection}</span>}
       </div>

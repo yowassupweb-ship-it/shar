@@ -702,6 +702,14 @@ html.nx-locked body {
 
 /* Знак ШАР (SharMark) */
 .nx-mark { position: relative; display: inline-block; flex: none; }
+/* Лого — через маску: цвет берётся из текста (тема, акцент), форма — из одного SVG. */
+.nx-mark-glyph {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  -webkit-mask: url(/icons/shar-logo.svg) center / contain no-repeat;
+  mask: url(/icons/shar-logo.svg) center / contain no-repeat;
+}
 .nx-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 
 /* Слово «ШАР» рядом со знаком — набрано Inter Bold, не картинкой. */
