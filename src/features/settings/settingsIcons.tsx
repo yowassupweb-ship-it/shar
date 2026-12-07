@@ -1,4 +1,5 @@
 import type { SVGProps } from 'react';
+import { BellIcon } from '@/shared/ui/BellIcon';
 
 /**
  * Значки разделов настроек — набор художника SHAR (SHAR-settings): контурная линия 1,65 на currentColor.
