@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.0"; // 1.5.0 — DeepSeek по ключу человека (HTTP API, инструменты через MCP); 1.4.1 — окна подписок Claude, GPT и Kimi их же запросом /usage; 1.4.0 — тёплые процессы Claude (caps: warm)
+const VERSION = "1.5.1"; // 1.5.1 — точечная правка текста задач; 1.5.0 — DeepSeek по ключу человека (HTTP API, инструменты через MCP); 1.4.1 — окна подписок Claude, GPT и Kimi их же запросом /usage
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
