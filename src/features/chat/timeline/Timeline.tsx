@@ -3,11 +3,11 @@ import { plainFromMarkdown } from '@/features/chat/store';
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  BellPlus,
-  AlertCircle, ArrowDown, CheckCheck, Copy, CornerUpLeft, Forward, ImageDown, Pencil,
-  Pin, PinOff, Plus, RotateCw, Trash2,
+  AlertCircle, ArrowDown, Plus, RotateCw, Pin,
 } from 'lucide-react';
-import { CoreMini } from '@/shared/ui/CoreIcon';
+import {
+  CopyIcon, DeleteIcon, EditIcon, ForwardAgentIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,
+} from '../messageIcons';
 import type { Message, User } from '@/shared/types/chat';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -883,29 +883,29 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         </div>
       )}
       {!notificationsChat && (
-        <MenuItem icon={<CornerUpLeft size={16} />} onSelect={() => { setCompose(chatId, { replyToId: String(menuMsg.id) }); setMenu(null); }}>Ответить</MenuItem>
+        <MenuItem icon={<ReplyIcon size={16} />} onSelect={() => { setCompose(chatId, { replyToId: String(menuMsg.id) }); setMenu(null); }}>Ответить</MenuItem>
       )}
       {!menuPoll && (
-        <MenuItem icon={<CheckCheck size={16} />} onSelect={() => { setSelection({ chatId, ids: [String(menuMsg.id)] }); setMenu(null); }}>Выбрать</MenuItem>
+        <MenuItem icon={<SelectIcon size={16} />} onSelect={() => { setSelection({ chatId, ids: [String(menuMsg.id)] }); setMenu(null); }}>Выбрать</MenuItem>
       )}
       {!menuPoll && (
-        <MenuItem icon={<Forward size={16} />} onSelect={() => { setForwarding([menuMsg]); setMenu(null); }}>Переслать</MenuItem>
+        <MenuItem icon={<ForwardIcon size={16} />} onSelect={() => { setForwarding([menuMsg]); setMenu(null); }}>Переслать</MenuItem>
       )}
       {!menuPoll && agentOn && (
-        <MenuItem icon={<CoreMini size={16} />} onSelect={() => { forwardToAgentFrom([menuMsg], (m) => readerName(users[String(m.authorId)])); setMenu(null); }}>Переслать агенту</MenuItem>
+        <MenuItem icon={<ForwardAgentIcon size={16} />} onSelect={() => { forwardToAgentFrom([menuMsg], (m) => readerName(users[String(m.authorId)])); setMenu(null); }}>Переслать агенту</MenuItem>
       )}
       {!menuPoll && menuMsg.content && (
-        <MenuItem icon={<Copy size={16} />} onSelect={() => { void copySelectionOr(menuMsg); setMenu(null); }}>Копировать</MenuItem>
+        <MenuItem icon={<CopyIcon size={16} />} onSelect={() => { void copySelectionOr(menuMsg); setMenu(null); }}>Копировать</MenuItem>
       )}
       {!menuPoll && menuMsg.content && (
-        <MenuItem icon={<BellPlus size={16} />} onSelect={() => { openReminderFromText(plainFromMarkdown(String(menuMsg.content || ''))); setMenu(null); }}>Напоминание…</MenuItem>
+        <MenuItem icon={<ReminderIcon size={16} />} onSelect={() => { openReminderFromText(plainFromMarkdown(String(menuMsg.content || ''))); setMenu(null); }}>Напоминание…</MenuItem>
       )}
       {menu.image && (
-        <MenuItem icon={<ImageDown size={16} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>
+        <MenuItem icon={<CopyIcon size={16} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>
       )}
       {menuMine && ((menuMsg.content && !menuPoll) || (menuPoll && !pollHasVotes)) && (
         <MenuItem
-          icon={<Pencil size={16} />}
+          icon={<EditIcon size={16} />}
           onSelect={() => {
             if (menuPoll) setPollEdit(menuMsg);
             else setCompose(chatId, { editingId: String(menuMsg.id) });
@@ -917,7 +917,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       )}
       {!notificationsChat && (
         <MenuItem
-          icon={menuMsg.metadata?.isPinned ? <PinOff size={16} /> : <Pin size={16} />}
+          icon={menuMsg.metadata?.isPinned ? <PinOffIcon size={16} /> : <PinIcon size={16} />}
           onSelect={() => { void togglePin(chatId, String(menuMsg.id)); setMenu(null); }}
         >
           {menuMsg.metadata?.isPinned ? 'Открепить' : 'Закрепить'}
@@ -927,7 +927,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         <>
           <div className="nx-menu-sep" />
           <MenuItem
-            icon={<Trash2 size={16} />}
+            icon={<DeleteIcon size={16} />}
             tone="danger"
             onSelect={() => {
               setMenu(null);

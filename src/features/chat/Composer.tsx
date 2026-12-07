@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  ArrowUp, BarChart3, CornerUpLeft, FileText, Forward, Keyboard, Mic, Paperclip, Pencil, Plus, Smile, Trash2, X,
+  ArrowUp, BarChart3, CornerUpLeft, FileText, Forward, Keyboard, Mic, Paperclip, Pencil, Plus, Smile, X,
 } from 'lucide-react';
-import { CoreMini } from '@/shared/ui/CoreIcon';
+import { DeleteIcon, ForwardAgentIcon, ForwardIcon } from './messageIcons';
 import { plural } from '@/shared/ui/format';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -268,12 +268,12 @@ ${d.text}` : d.text));
           <button type="button" className="nx-ghost" onClick={() => setSelection(null)}>Отмена</button>
           <span className="cxc-select-count">Выбрано: {msgs.length}</span>
           <button type="button" className="nx-icon-btn" disabled={!msgs.length} onClick={() => setForwarding(msgs)} aria-label="Переслать выбранные">
-            <Forward size={18} aria-hidden="true" />
+            <ForwardIcon size={18} aria-hidden="true" />
           </button>
           {agentOn && (
             <button type="button" className="nx-icon-btn" disabled={!msgs.length} title="Переслать агенту — он увидит только эти сообщения"
               onClick={() => { forwardToAgentFrom(msgs, (m) => displayName(users[String(m.authorId)])); setSelection(null); }} aria-label="Переслать выбранные агенту">
-              <CoreMini size={18} aria-hidden="true" />
+              <ForwardAgentIcon size={18} aria-hidden="true" />
             </button>
           )}
           <button
@@ -295,7 +295,7 @@ ${d.text}` : d.text));
             }}
             aria-label="Удалить выбранные"
           >
-            <Trash2 size={18} aria-hidden="true" />
+            <DeleteIcon size={18} aria-hidden="true" />
           </button>
         </div>
         {forwarding && <ForwardSheet messages={forwarding} onClose={() => setForwarding(null)} onDone={() => setSelection(null)} />}
