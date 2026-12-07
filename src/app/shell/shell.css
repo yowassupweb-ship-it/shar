@@ -59,7 +59,8 @@
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) { .nx-nav-item:hover { background: var(--surface-hover); color: var(--text-main); } }
-.nx-nav-item:active { transform: translateY(1px); }
+/* Нажатие на пункт меню не «вдавливает» его: отклик даёт только значок (сдвиг детали, NavIcons.tsx),
+   иначе капсула целиком дёргалась бы на каждой смене раздела. */
 .nx-nav-item[aria-current="page"] {
   background: var(--surface-selected);
   color: var(--accent-color);
@@ -72,16 +73,19 @@
   width: 22px;
   height: 22px;
 }
+/* Раздел — контурный значок (NavIcons.tsx): свой цвет ему не нужен, линия идёт на currentColor
+   пункта меню — неактивный `--text-2`, открытый `--accent-color`. */
+.nx-nav-glyph { display: block; width: 100%; height: 100%; }
 .nx-nav-icon img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   -webkit-user-drag: none;
 }
-/* Иконки объёмные и цветные — одна картинка на все темы. Неактивные чуть
-   приглушены, чтобы выбранный раздел читался сразу. */
+/* Объёмные картинки остались у инструментов в меню (CoreIcon, tool-icons). Неактивные чуть
+   приглушены, чтобы выбранный пункт читался сразу. */
 .nx-nav-item:not([aria-current="page"]) .nx-nav-icon img { opacity: .82; }
-/* Светлая тема: объёмные иконки на светлом фоне терялись по краям — лёгкая
+/* Светлая тема: объёмные картинки на светлом фоне терялись по краям — лёгкая
    тень отделяет их от подложки. В тёмной не нужна: там их держит контраст. */
 .nx-nav-icon img { filter: var(--icon-shadow); }
 

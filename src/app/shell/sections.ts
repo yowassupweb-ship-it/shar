@@ -12,19 +12,17 @@ export interface Section {
   id: SectionId;
   label: string;
   href: string;
-  /** Иконка из public/icons/nav-v2 — цветная, одна на обе темы. */
-  icon: string;
 }
 
 export const SECTIONS: Section[] = [
-  { id: 'chats', label: 'Чаты', href: paths.chats, icon: 'chats' },
-  { id: 'tasks', label: 'Задачи', href: paths.tasks, icon: 'todo' },
-  { id: 'calendar', label: 'Календарь', href: paths.calendar, icon: 'calendar' },
-  { id: 'contacts', label: 'Контакты', href: paths.contacts, icon: 'contacts' },
-  { id: 'files', label: 'Файлы', href: paths.files, icon: 'files' },
-  { id: 'mail', label: 'Почта', href: paths.mail, icon: 'mail' },
-  { id: 'office', label: 'Офис', href: paths.office, icon: 'office' },
-  { id: 'more', label: 'Ещё', href: paths.more, icon: 'menu' },
+  { id: 'chats', label: 'Чаты', href: paths.chats },
+  { id: 'tasks', label: 'Задачи', href: paths.tasks },
+  { id: 'calendar', label: 'Календарь', href: paths.calendar },
+  { id: 'contacts', label: 'Контакты', href: paths.contacts },
+  { id: 'files', label: 'Файлы', href: paths.files },
+  { id: 'mail', label: 'Почта', href: paths.mail },
+  { id: 'office', label: 'Офис', href: paths.office },
+  { id: 'more', label: 'Ещё', href: paths.more },
 ];
 
 /** Страницы вне меню и раздел, пункт которого они подсвечивают. */

@@ -14,6 +14,7 @@ import ToastContainer from '@/shared/ui/Toast';
 import { toggleChatFrame } from '@/features/chat';
 import SectionMenu from './SectionMenu';
 import { SECTIONS, type SectionId } from './sections';
+import { NavIcon } from './NavIcons';
 import './shell.css';
 
 /**
@@ -108,14 +109,6 @@ function AccountButton({ account }: { account: NonNullable<AppShellProps['accoun
         </Menu>
       )}
     </>
-  );
-}
-
-function NavIcon({ icon }: { icon: string }) {
-  return (
-    <span className="nx-nav-icon" aria-hidden="true">
-      <img src={`/icons/nav-v2/${icon}.png?v=6`} alt="" draggable={false} />
-    </span>
   );
 }
 
@@ -239,7 +232,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                   onReselect?.();
                 }}
               >
-                <NavIcon icon={s.icon} />
+                <NavIcon id={s.id} />
                 <span className="nx-nav-label">{s.label}</span>
                 {/* Тревога важнее счётчика: её нужно разобрать, а не просто прочитать. */}
                 {alerts?.[s.id] ? (
