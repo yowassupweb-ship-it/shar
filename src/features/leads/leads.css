@@ -172,6 +172,7 @@
 .nled-cell-list{gap:1px;pointer-events:none}
 .nled-chip{display:flex;align-items:baseline;gap:var(--space-1);min-width:0;padding:1px var(--space-1);border-radius:var(--radius-xs);background:color-mix(in srgb,var(--who) 18%,transparent);box-shadow:inset 2px 0 0 var(--who);font-size:var(--text-2xs);line-height:var(--leading-tight)}
 .nled-chip-time{flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.nled-chip-time:empty{display:none}
 .nled-chip-name{min-width:0;font-weight:var(--weight-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nled-chip-site{min-width:0;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nled-more{justify-self:start;font-size:var(--text-2xs);color:var(--text-muted)}

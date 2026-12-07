@@ -181,7 +181,7 @@ export function AssignmentCalendar({
               <span className="ncal-cell-events nled-cell-list">
                 {list.slice(0, 3).map((item) => (
                   <span key={item.id} className="nled-chip" style={{ '--who': assignmentColor(item.userId) } as CSSProperties}>
-                    <span className="nled-chip-time">{item.startTime || '—'}</span>
+                    <span className="nled-chip-time">{item.startTime || ''}</span>
                     <span className="nled-chip-name">{item.userName}</span>
                     <span className="nled-chip-site">{assignmentSiteLabel(sites, item.site)}</span>
                   </span>

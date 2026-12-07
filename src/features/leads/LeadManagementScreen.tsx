@@ -206,7 +206,7 @@ export default function LeadManagementScreen() {
         </aside>
       )}
 
-      <main className="ncal-main">
+      <main className="ncal-main" aria-label="Управление заявками: календарь назначений">
         <header className="ncal-bar nled-bar">
           <Link className="nx-icon-btn nled-back" to={paths.leads} aria-label="Назад к заявкам"><ChevronLeft size={20} /></Link>
           <h2 className="ncal-bar-title"><b>{title.main}</b><span>{title.sub}</span></h2>
