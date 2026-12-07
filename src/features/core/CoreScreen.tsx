@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate, useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowDown, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
-import { CoreContour, CoreIcon } from '@/shared/ui/CoreIcon';
+import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
 import { paths } from '@/shared/navigation/routes';
@@ -428,7 +428,7 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
           {threadId && !log?.loaded && <div className="ncore-loading"><Spinner size={22} label="Загружаю" /></div>}
           {(!threadId || (log?.loaded && !messages.length)) && (
             <div className="ncore-empty">
-              <span className="ncore-empty-mark" aria-hidden="true"><CoreIcon size={34} strokeWidth={1.6} /></span>
+              <span className="ncore-empty-mark" aria-hidden="true"><CoreContour size={34} /></span>
               <h2>{threadId ? 'Новый чат' : 'Ядро'}</h2>
               {catalog?.agents.length ? (
                 <>
