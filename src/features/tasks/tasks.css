@@ -624,12 +624,14 @@
    Цвет — как в макете (#62646A) на светлой панели; в тёмных темах ту же «силу» линии даёт доля text-main:
    сам #62646A на тёмном фоне почти не виден. */
 .ntl {
-  --ntl-branch: color-mix(in srgb, var(--text-main) 70%, var(--surface-panel));
+  --ntl-branch: color-mix(in srgb, var(--text-main) 34%, transparent);
   --ntl-tree-line: 1.6px;
   --ntl-tree-radius: 6px;
+  /* Лента цепочки остаётся прежней: у этапов свои цветовые состояния, и контраст дерева с ними спорит. */
+  --ntl-chain-line: color-mix(in srgb, var(--text-muted) 40%, var(--surface-panel));
 }
-html.dark .ntl { --ntl-branch: color-mix(in srgb, var(--text-main) 40%, var(--surface-panel)); }
-html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main) 38%, var(--surface-panel)); }
+html.dark .ntl { --ntl-branch: color-mix(in srgb, var(--text-main) 26%, transparent); }
+html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main) 24%, transparent); }
 /* Полоса уровня: 36px отвода, линия — в 2px от его начала, ровно под центром стрелки раскрытия. */
 .ntl-group > .ntl-group-items { position: relative; margin: 0 0 6px 9px; padding-left: 36px; }
 .ntl-group-items > :not(.ntl-folder-empty) { position: relative; }
@@ -737,7 +739,7 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 /* Линия цепочки — сквозь центры узлов; пройденная часть закрашена (до текущего этапа). */
 .ntl-chain-stages { position: relative; margin: 0; padding: 0 0 0 30px; list-style: none; }
 .ntl-chain-stages::before, .ntl-chain-stages::after {
-  content: ''; position: absolute; left: 19px; top: 22px; bottom: 22px; width: 2px; border-radius: 1px; background: var(--ntl-branch); pointer-events: none;
+  content: ''; position: absolute; left: 19px; top: 22px; bottom: 22px; width: 2px; border-radius: 1px; background: var(--ntl-chain-line); pointer-events: none;
 }
 .ntl-chain-stages::after { bottom: auto; height: calc((100% - 44px) * var(--chain-progress, 0)); background: var(--state-ok); }
 .ntl-chain-stage { position: relative; }
@@ -747,7 +749,7 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 .ntl-chain-stage .ntl-row { padding-left: 10px; }
 .ntl-chain-node {
   position: absolute; left: -21px; top: 50%; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; margin-top: -10px;
-  border: 2px solid var(--ntl-branch); border-radius: 50%; background: var(--surface-panel); color: var(--text-muted);
+  border: 2px solid var(--ntl-chain-line); border-radius: 50%; background: var(--surface-panel); color: var(--text-muted);
   padding: 0; font: inherit; font-size: 10px; font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; cursor: pointer;
   transition: background var(--duration-base) ease, border-color var(--duration-base) ease, transform var(--duration-base) var(--ease-spring);
 }
