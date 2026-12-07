@@ -13,6 +13,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { listLeadAssignments, loadLeadSettings, type LeadAssignment, type LeadManagement } from './api';
 import { LeadAssignmentCancel } from './LeadAssignmentCancel';
 import { LeadAssignmentEditor } from './LeadAssignmentEditor';
+import { LeadDaySheet } from './LeadDaySheet';
 import { assignmentColor, assignmentEvents, AssignmentCalendar, assignmentSiteLabel } from './AssignmentCalendar';
 import './leads.css';
 
@@ -63,6 +64,7 @@ export default function LeadManagementScreen() {
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<{ start: string; end?: string; site?: string } | null>(null);
   const [canceling, setCanceling] = useState<{ from: string; to: string; site?: string } | null>(null);
+  const [daySheet, setDaySheet] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -242,7 +244,7 @@ export default function LeadManagementScreen() {
         ) : (
           <div className="nled-calendar" data-loading={loading ? 'true' : undefined} aria-busy={loading}>
             <AssignmentCalendar assignments={assignments} view={view} anchor={anchor} selected={selected} today={today}
-              sites={sites} compact={narrow} onSelect={pick} onActivate={(day) => openEditor(day)} onCreate={(day) => openEditor(day)} />
+              sites={sites} compact={narrow} onSelect={pick} onActivate={(day) => setDaySheet(dayIso(day))} onCreate={(day) => openEditor(day)} />
           </div>
         )}
 
@@ -268,6 +270,10 @@ export default function LeadManagementScreen() {
             setRevision(revision + 1);
             showToast(total ? `Снято назначений: ${total}` : 'Назначений для отмены не было', total ? 'success' : 'info');
           }} />
+      )}
+      {daySheet && (
+        <LeadDaySheet day={daySheet} assignments={assignments} sites={sites} onClose={() => setDaySheet(null)}
+          onCreate={(day) => { setDaySheet(null); openEditor(day); }} />
       )}
     </div>
   );

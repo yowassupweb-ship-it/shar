@@ -223,6 +223,7 @@
 .nled-preview{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:var(--space-3);border-radius:var(--radius-md);background:var(--bg-sunken);color:var(--text-main);font-size:var(--text-sm)}
 .nled-preview strong{font-size:var(--text-lg);font-variant-numeric:tabular-nums}
 .nled-preview span{color:var(--text-muted)}
+.nled-day-list{display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
 
 /* Календарь внутри карточки заявки — только чтение */
 .nld-detail-tabs{justify-self:start;margin-block:var(--space-1)}
