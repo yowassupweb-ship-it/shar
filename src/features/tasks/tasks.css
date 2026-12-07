@@ -620,9 +620,9 @@
    телефон), и только линия, привязанная к центру строки, остаётся непрерывной на любой высоте. */
 .ntl-group > .ntl-group-head { min-height: 36px; font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--text-main); }
 .ntl-group + .ntl-group { margin-top: 4px; }
-/* Ветки — непрозрачным серым: полупрозрачная линия на стыке ложилась сама на себя и давала яркую точку.
-   Цвет — как в макете (#62646A) на светлой панели; в тёмных темах ту же «силу» линии даёт доля text-main:
-   сам #62646A на тёмном фоне почти не виден. */
+/* Ветки — полупрозрачным text-main: тише макетного #62646A, но заметны в обеих темах.
+   Отрезки соседей не накладываются друг на друга (см. ниже), иначе стык темнел бы вдвое; скругление и
+   отводы стыкуются впритык. */
 .ntl {
   --ntl-branch: color-mix(in srgb, var(--text-main) 34%, transparent);
   --ntl-tree-line: 1.6px;
@@ -635,17 +635,16 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 /* Полоса уровня: 36px отвода, линия — в 2px от его начала, ровно под центром стрелки раскрытия. */
 .ntl-group > .ntl-group-items { position: relative; margin: 0 0 6px 9px; padding-left: 36px; }
 .ntl-group-items > :not(.ntl-folder-empty) { position: relative; }
-/* Отрезок ствола: перекрываем соседей и вертикальные отступы цепочек на 8px, чтобы стык не белел. */
+/* Отрезок ствола ровно по высоте ребёнка: соседние отрезки стыкуются без наложения. */
 .ntl-group-items > :not(.ntl-folder-empty)::before {
   content: ''; position: absolute; z-index: 0; box-sizing: border-box;
-  left: -34px; top: -8px; bottom: -8px; width: var(--ntl-tree-line);
+  left: -34px; top: 0; bottom: 0; width: var(--ntl-tree-line);
   background: var(--ntl-branch); pointer-events: none;
 }
-.ntl-group-items > :not(.ntl-folder-empty):first-child::before { top: 0; }
-/* Отвод к строке — от ствола до контента, не доходя 2px. */
+/* Отвод к строке — от правого края ствола до контента, не доходя 2px (впритык, без тёмного стыка). */
 .ntl-group-items > :not(.ntl-folder-empty)::after {
   content: ''; position: absolute; z-index: 0; box-sizing: border-box;
-  left: -34px; top: 50%; width: 32px; height: 0;
+  left: calc(-34px + var(--ntl-tree-line)); top: 50%; width: calc(32px - var(--ntl-tree-line)); height: 0;
   border-top: var(--ntl-tree-line) solid var(--ntl-branch); pointer-events: none;
 }
 /* Последний на уровне: ствол заканчивается скруглением на центре строки (как в макете, r=6). */
@@ -662,8 +661,9 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 .ntl-group-items > .ntl-subgroup::after { top: 16px; }
 .ntl-group-items > .ntl-chain:last-child::before { height: calc(19px + var(--ntl-tree-line)); }
 .ntl-group-items > .ntl-subgroup:last-child::before { height: calc(16px + var(--ntl-tree-line)); }
-/* Первая цепочка без верхнего отступа: иначе ствол начинается на 2px ниже шапки. */
-.ntl-group-items > .ntl-chain:first-child { margin-top: 0; }
+/* Цепочка: нижний отступ 6px закрывает её же отрезок ствола; верхний убран — иначе разрыв над карточкой. */
+.ntl-group-items > .ntl-chain { margin-top: 0; }
+.ntl-group-items > .ntl-chain::before { bottom: -6px; }
 .ntl-group-items .ntl-name { font-weight: var(--weight-regular, 400); }
 .ntl-group-items .ntl-folder-empty { position: relative; }
 .ntl[data-density="compact"] .ntl-group > .ntl-group-head { min-height: 28px; font-size: var(--text-sm); }
