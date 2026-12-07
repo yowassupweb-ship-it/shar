@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Palette as PaletteIcon, PinOff, Settings, type LucideIcon } from 'lucide-react';
 import { CoreContour, isImageIcon } from '@/shared/ui/CoreIcon';
@@ -264,7 +264,9 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                 onClick={t.onToggle ? (e) => { e.preventDefault(); t.onToggle?.(); } : undefined}
                 onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } }); }}
               >
-                <span className="nx-nav-icon nx-nav-tool" data-image={isImageIcon(t.icon) || undefined} style={{ '--a': t.tint[0], '--b': t.tint[1] } as CSSProperties} aria-hidden="true"><t.icon size={isImageIcon(t.icon) ? 22 : 13} /></span>
+                {/* Закреплённый инструмент — контурный значок без подкладки: цветную плитку рисовал только
+                    объёмным картинкам, а контур рядом с остальными пунктами меню смотрелся чужим. */}
+                <span className="nx-nav-icon nx-nav-tool" data-image aria-hidden="true"><t.icon size={isImageIcon(t.icon) ? 22 : 18} /></span>
                 <span className="nx-nav-label">{t.label}</span>
                 {t.count > 0 && (
                   <span className="nx-count nx-nav-badge" aria-label={`Ждут внимания: ${t.count}`}>{t.count > 99 ? '99+' : t.count}</span>

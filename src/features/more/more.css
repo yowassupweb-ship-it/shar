@@ -52,7 +52,9 @@
   border-radius: 15px;
   background: none;
   box-shadow: none;
-  color: var(--text-main);
+  /* Заливка плотная, но не чёрная: смешиваем с фоном, а не делаем полупрозрачной — в светлой теме
+     `--text-main` выглядел слишком чёрным, а `--text-2` с альфой — «просвечивающим». */
+  color: color-mix(in srgb, var(--text-main) 72%, var(--bg-color));
   transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) { .nmo-tile:hover .nmo-icon { color: var(--text-main); } }
