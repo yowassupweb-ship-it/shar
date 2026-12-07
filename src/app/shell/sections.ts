@@ -28,7 +28,7 @@ export const SECTIONS: Section[] = [
 /** Страницы вне меню и раздел, пункт которого они подсвечивают. */
 const NESTED: Record<string, SectionId> = {
   [paths.settings]: 'more', [paths.admin]: 'more', [paths.utm]: 'more', [paths.leads]: 'more', [paths.social]: 'more', [paths.core]: 'more', [paths.studio]: 'more', [paths.guide]: 'more',
-  [paths.leadManagement]: 'more',
+  [paths.leadManagement]: 'more', [paths.leadSettings]: 'more',
 };
 
 export function sectionFor(pathname: string | null): Section {

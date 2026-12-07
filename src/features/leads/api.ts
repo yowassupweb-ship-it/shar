@@ -128,3 +128,34 @@ export const getLead = (id: string, signal?: AbortSignal) =>
 export const loadLeadSettings = (signal?: AbortSignal) =>
   call<LeadSettings | LeadManagement>('/api/leads/settings', 'GET', undefined, signal);
 export const saveLeadSettings = (rules: LeadRules) => call<LeadManagement>('/api/leads/settings', 'PUT', rules);
+
+// ── Календарь назначений ─────────────────────────────────────────────────────
+
+export type AssignmentKind = 'duty' | 'lead';
+
+/** Назначение: человек отвечает за заявки сайта в дни [start..end], время — по желанию. */
+export interface LeadAssignment {
+  id: string;
+  site: string;
+  userId: string;
+  userName: string;
+  /** «2026-12-07» */
+  start: string;
+  end: string;
+  /** «09:00» или null, если назначено на день без времени. */
+  startTime: string | null;
+  endTime: string | null;
+  kind: AssignmentKind;
+  leadId: string | null;
+  createdBy: string | null;
+  /** Старый недельный график дежурств — только чтение, в таблицу назначений не переехал. */
+  legacy: boolean;
+}
+
+export interface AssignmentRange { from: string; to: string; site?: string }
+
+export const listLeadAssignments = (range: AssignmentRange, signal?: AbortSignal) => {
+  const qs = new URLSearchParams({ from: range.from, to: range.to });
+  if (range.site) qs.set('site', range.site);
+  return call<{ assignments: LeadAssignment[]; revision: number }>(`/api/leads/assignments?${qs}`, 'GET', undefined, signal);
+};

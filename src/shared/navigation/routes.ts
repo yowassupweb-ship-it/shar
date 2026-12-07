@@ -18,6 +18,7 @@ export const paths = {
   utm: '/utm-generator',
   leads: '/site-leads',
   leadManagement: '/lead-management',
+  leadSettings: '/lead-settings',
   social: '/social',
   core: '/core',
   studio: '/studio',

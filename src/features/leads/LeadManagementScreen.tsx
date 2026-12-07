@@ -1,275 +1,241 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleDot, Globe2, Plus, Trash2 } from 'lucide-react';
-import { chatTitle, isGroupChat, useChatStore } from '@/features/chat';
+import { AlertCircle, ChevronLeft, ChevronRight, Inbox, SlidersHorizontal } from 'lucide-react';
+import { addDays, dayIso, MiniMonth, MONTHS, MONTHS_GEN, monthGrid, startOfMonth, startOfWeek, WEEKDAYS_FULL, weekdayIndex } from '@/features/calendar';
+import { useChatStore } from '@/features/chat';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
-import { showToast } from '@/shared/ui/Toast';
-import { formatLeadDate, loadLeadSettings, saveLeadSettings, type DistributionMode, type LeadManagement, type LeadRules, type SourceRule } from './api';
-import { LeadDutyCalendar } from './LeadDutyCalendar';
-import { LeadPersonSelect } from './LeadPersonSelect';
+import { listLeadAssignments, loadLeadSettings, type LeadAssignment, type LeadManagement } from './api';
+import { assignmentColor, assignmentEvents, AssignmentCalendar, assignmentSiteLabel } from './AssignmentCalendar';
 import './leads.css';
 
-const MODES: { id: DistributionMode; label: string }[] = [
-  { id: 'manual', label: 'Вручную' }, { id: 'queue', label: 'По очереди' }, { id: 'duty', label: 'По дежурству' },
-];
+/**
+ * Управление заявками — полноэкранный календарь назначений.
+ *
+ * Здесь видно, кто отвечает за заявки каждого сайта в какой день; старый недельный
+ * график дежурств показывается теми же строками. Правила распределения и источники
+ * переехали в «Настройки заявок»: календарь — основной экран, а не вкладка в форме.
+ */
 
-const SECTIONS = ['Распределение', 'Календарь', 'Источники'] as const;
-const EMPTY_RULE: SourceRule = { mode: 'manual', queue: [], duty: {} };
+type View = 'week' | 'month';
 
-function domain(url: string) {
-  try { return new URL(url).hostname; } catch { return ''; }
-}
+const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+const RANGE_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
+
+const rangeOf = (view: View, anchor: Date) => {
+  if (view === 'week') {
+    const start = startOfWeek(anchor);
+    return { from: start, to: addDays(start, 6) };
+  }
+  const grid = monthGrid(anchor);
+  return { from: grid[0], to: grid[grid.length - 1] };
+};
+
+const titleOf = (view: View, anchor: Date) => {
+  if (view === 'month') return { main: MONTHS[anchor.getMonth()], sub: String(anchor.getFullYear()) };
+  const start = startOfWeek(anchor);
+  const end = addDays(start, 6);
+  const main = start.getMonth() === end.getMonth() ? MONTHS[start.getMonth()]
+    : `${MONTHS[start.getMonth()].slice(0, 3)} – ${MONTHS[end.getMonth()].slice(0, 3)}`;
+  return { main, sub: RANGE_FORMAT.formatRange(start, end) };
+};
 
 export default function LeadManagementScreen() {
-  const chats = useChatStore((s) => s.chats);
-  const users = useChatStore((s) => s.users);
-  const me = useChatStore((s) => s.me);
-  const [original, setOriginal] = useState<LeadManagement | null>(null);
-  const [live, setLive] = useState<LeadManagement | null>(null);
-  const [draft, setDraft] = useState<LeadRules | null>(null);
-  const [section, setSection] = useState<typeof SECTIONS[number]>('Распределение');
-  const [employee, setEmployee] = useState('');
-  const [sourceId, setSourceId] = useState('');
-  const [selectedSource, setSelectedSource] = useState('corp');
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
-  const [reload, setReload] = useState(0);
+  const narrow = useCompactLayout();
+  const users = useChatStore((state) => state.users);
+  const [management, setManagement] = useState<LeadManagement | null>(null);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsReload, setSettingsReload] = useState(0);
+  const [view, setView] = useState<View>('month');
+  const [anchor, setAnchor] = useState(() => startOfMonth(new Date()));
+  const [selected, setSelected] = useState(() => new Date());
+  const [site, setSite] = useState('');
+  const [assignments, setAssignments] = useState<LeadAssignment[]>([]);
+  const [listError, setListError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    setSettingsError('');
     loadLeadSettings(controller.signal).then((settings) => {
       if (!settings.canManage || !('managers' in settings)) throw new Error('У вашей учётной записи нет доступа к управлению заявками.');
-      setOriginal(settings);
-      setLive(settings);
-      setDraft(settings);
-      setError('');
-    }).catch((e: Error) => { if (!controller.signal.aborted) setError(e.message); });
+      setManagement(settings);
+    }).catch((error: Error) => { if (!controller.signal.aborted) setSettingsError(error.message); });
     return () => controller.abort();
-  }, [reload]);
+  }, [settingsReload]);
+
+  useEffect(() => realtime.subscribe((event) => {
+    if ((event as { type?: string }).type === 'leads_changed') setRevision((value) => value + 1);
+  }), []);
+
+  const range = useMemo(() => rangeOf(view, anchor), [view, anchor]);
+  const from = dayIso(range.from);
+  const to = dayIso(range.to);
 
   useEffect(() => {
-    let request: AbortController | undefined;
-    const unsubscribe = realtime.subscribe((event) => {
-      if ((event as { type?: string }).type !== 'leads_changed') return;
-      request?.abort();
-      request = new AbortController();
-      loadLeadSettings(request.signal).then((settings) => { if ('managers' in settings) setLive(settings); }).catch(() => {});
-    });
-    return () => { unsubscribe(); request?.abort(); };
-  }, []);
+    const controller = new AbortController();
+    setLoading(true);
+    setListError('');
+    listLeadAssignments({ from, to, site: site || undefined }, controller.signal)
+      .then((data) => setAssignments(data.assignments))
+      .catch((error: Error) => { if (!controller.signal.aborted) setListError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [from, to, site, revision]);
 
-  const options = useMemo(() => Object.values(chats).filter(isGroupChat)
-    .map((chat) => ({ id: chat.id, title: chatTitle(chat, me, users) }))
-    .sort((a, b) => a.title.localeCompare(b.title, 'ru')), [chats, me, users]);
+  const today = management?.currentDay || dayIso(new Date());
+  const sites = useMemo(() => management?.sources || {}, [management]);
+  const events = useMemo(() => assignmentEvents(assignments, sites), [assignments, sites]);
+  const selectedKey = dayIso(selected);
+  const selectedList = useMemo(
+    () => assignments.filter((item) => item.start <= selectedKey && selectedKey <= item.end)
+      .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '') || a.userName.localeCompare(b.userName, 'ru')),
+    [assignments, selectedKey],
+  );
 
-  const dirty = draft !== original;
-  const patch = (change: Partial<LeadRules>) => setDraft((previous) => previous ? { ...previous, ...change } : previous);
-
-  function save() {
-    if (!draft || pending) return;
-    const { routes, sources, revision, absences } = draft;
-    const rules = Object.fromEntries(Object.entries(draft.rules).filter(([id, rule]) => rule !== original?.rules[id]));
-    setError('');
-    setPending(true);
-    saveLeadSettings({ rules, routes, sources, revision, absences }).then((saved) => {
-      setOriginal(saved);
-      setLive(saved);
-      setDraft(saved);
-      showToast('Настройки заявок сохранены', 'success');
-    }).catch((e: Error) => setError(e.message)).finally(() => setPending(false));
+  function step(direction: number) {
+    if (view === 'week') {
+      const next = addDays(startOfWeek(anchor), direction * 7);
+      setAnchor(next);
+      setSelected(next);
+      return;
+    }
+    const next = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+    setAnchor(next);
+    setSelected(next);
   }
 
-  function move(queue: string[], index: number, step: number) {
-    const changed = [...queue];
-    [changed[index], changed[index + step]] = [changed[index + step], changed[index]];
-    patchRule({ queue: changed });
+  function goToday() {
+    const now = new Date();
+    setAnchor(startOfMonth(now));
+    setSelected(now);
   }
 
-  function addSource() {
-    if (!draft) return;
-    const id = sourceId.trim().toLowerCase();
-    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(id) || Object.hasOwn(draft.sources, id)) return;
-    patch({ sources: { ...draft.sources, [id]: { label: '', url: '', enabled: true } } });
-    setSourceId('');
+  function pick(day: Date) {
+    setSelected(day);
+    if (view === 'month' && (day.getMonth() !== anchor.getMonth() || day.getFullYear() !== anchor.getFullYear())) setAnchor(startOfMonth(day));
+    if (view === 'week') setAnchor(startOfWeek(day));
   }
 
-  const source = draft?.sources[selectedSource];
-  const rule = draft?.rules[selectedSource] || EMPTY_RULE;
-  const savedRule = live?.rules[selectedSource] || original?.rules[selectedSource] || EMPTY_RULE;
-  const activeWeek = live?.currentWeek || original?.currentWeek || '';
-  const unassigned = live?.overview[selectedSource]?.unassigned || 0;
-  const patchRule = (change: Partial<SourceRule>) => {
-    if (draft) patch({ rules: { ...draft.rules, [selectedSource]: { ...rule, ...change } } });
-  };
-  const activeEmployee = employee && !rule.queue.includes(employee) ? employee : '';
-  const validSource = Boolean(draft && /^[a-z][a-z0-9_-]{0,31}$/.test(sourceId.trim().toLowerCase()) && !Object.hasOwn(draft.sources, sourceId.trim().toLowerCase()));
-  const managers = original?.managers || [];
-  const available = managers.filter((person) => !rule.queue.includes(person.id));
-  const memberName = (id?: string | null) => managers.find((person) => person.id === id)?.name;
-  const valid = draft && Object.values(draft.sources).every((source) => source.label.trim()) &&
-    Object.entries(draft.rules).every(([id, item]) => item === original?.rules[id] || item.mode !== 'queue' || item.queue.some((uid) => memberName(uid)));
-  const ownerLabel = (item: SourceRule) => {
-    if (item.mode === 'queue') return memberName(item.nextId) || 'Очередь пуста';
-    if (item.mode === 'duty') return memberName(item.currentDutyId) || 'Дежурный не назначен';
-    return 'Назначаются вручную';
-  };
-  const chooseSource = (id: string) => { setSelectedSource(id); setEmployee(''); };
+  function pickMiniMonth(month: Date) {
+    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    const next = new Date(month.getFullYear(), month.getMonth(), Math.min(selected.getDate(), last));
+    setAnchor(view === 'month' ? startOfMonth(month) : next);
+    setSelected(next);
+  }
 
-  function removeDraftSource(id: string) {
-    if (!draft || original?.sources[id]) return;
-    const sources = { ...draft.sources };
-    const routes = { ...draft.routes };
-    const rules = { ...draft.rules };
-    delete sources[id];
-    delete routes[id];
-    delete rules[id];
-    if (selectedSource === id) chooseSource('corp');
-    patch({ sources, routes, rules });
+  const title = titleOf(view, anchor);
+  const siteOptions = [{ value: '', label: 'Все сайты' },
+    ...Object.entries(sites).map(([id, source]) => ({ value: id, label: source.url.replace(/^https:\/\//, '') || source.label }))];
+
+  if (settingsError) {
+    return (
+      <div className="nx-page nx-scroll-y">
+        <div className="nx-page-inner">
+          <div className="nx-state" data-tone="danger" role="alert">
+            <AlertCircle size={24} aria-hidden="true" />
+            <p>{settingsError}</p>
+            <button type="button" className="nx-ghost" onClick={() => setSettingsReload(settingsReload + 1)}>Повторить</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!management) {
+    return <div className="nx-state nled-loading"><Spinner size={22} label="Загружаю календарь назначений" /></div>;
   }
 
   return (
-    <div className="nx-page nx-scroll-y">
-      <div className="nx-page-inner nld-management-page" data-wide="" data-calendar={section === 'Календарь' || undefined}>
-        <header className="nx-page-head">
-          <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
-          <h1>Управление заявками</h1>
-          <Link className="nx-ghost nx-page-tools" to={paths.leads}>Открыть заявки</Link>
-        </header>
-        {!draft || !original ? (error ?
-          <div className="nx-state" role="alert"><p>{error}</p><button className="nx-ghost" onClick={() => setReload(reload + 1)}>Повторить</button></div> :
-          <div className="nx-state"><Spinner size={22} label="Загружаю настройки заявок" /></div>) : (
-          <form className="nld-management" aria-busy={pending} onSubmit={(e) => { e.preventDefault(); save(); }}>
-            <div className="nld-management-bar">
-              <nav className="nx-segment" aria-label="Раздел управления заявками">
-                {SECTIONS.map((item) => <button key={item} type="button" aria-pressed={section === item} onClick={() => setSection(item)}>{item}</button>)}
-              </nav>
-              {dirty && <div className="nld-inline">
-                <button className="nx-ghost" type="button" disabled={pending} onClick={() => {
-                  if (!original.sources[selectedSource]) chooseSource('corp');
-                  setDraft(original); setError('');
-                }}>Отменить правки</button>
-                <button className="nx-primary" type="submit" disabled={!valid || pending}>{pending ? 'Сохраняю…' : 'Сохранить настройки'}</button>
-              </div>}
-            </div>
-            {error && <div className="nld-error" role="alert">{error}</div>}
-            {section !== 'Источники' ? (
-              <div className="nld-rule-layout" data-calendar={section === 'Календарь' || undefined}>
-                <div className="nx-label nld-source-select">Сайт или источник
-                  <Select label="Сайт или источник" value={selectedSource} onChange={chooseSource}
-                    groups={[{ options: Object.entries(draft.sources).map(([id, entry]) => ({ value: id, label: domain(entry.url) || entry.label || id })) }]} />
-                </div>
-                <aside className="nld-source-rail" aria-label="Выберите сайт для распределения">
-                  <h2>Сайты и источники</h2>
-                  {Object.entries(draft.sources).map(([id, entry]) => {
-                    const config = live?.rules[id] || EMPTY_RULE;
-                    const title = domain(entry.url) || entry.label || id;
-                    const waiting = live?.overview[id]?.waiting || 0;
-                    const currentOwner = ownerLabel(config);
-                    const summary = config.mode === 'queue' && config.nextId ? `Следующий · ${currentOwner}` :
-                      config.mode === 'duty' && config.currentDutyId ? `Дежурный · ${currentOwner}` : currentOwner;
-                    return <button key={id} type="button" aria-pressed={selectedSource === id} className="nld-source-button"
-                      onClick={() => chooseSource(id)}>
-                      <Globe2 size={18} aria-hidden="true" />
-                      <span><strong>{title}</strong><small>{entry.enabled ? summary : 'Приём выключен'}</small></span>
-                      {waiting > 0 ? <span className="nld-source-count" aria-label={`Новые заявки: ${waiting}`}>{waiting > 99 ? '99+' : waiting}</span> : <ChevronRight size={15} aria-hidden="true" />}
-                    </button>;
-                  })}
-                </aside>
-                <div className="nld-rule-content">
-                {section === 'Распределение' && <section className="nld-panel" aria-labelledby="distribution-heading">
-                  <div className="nld-rule-header">
-                    <div>
-                      <p className="nld-meta">{source?.label || selectedSource}</p>
-                      <h2 id="distribution-heading">{domain(source?.url || '') || source?.label || selectedSource}</h2>
-                    </div>
-                    <Link className="nld-chatlink" to={`${paths.leads}?site=${encodeURIComponent(selectedSource)}&scope=unassigned`}>Без ответственного{unassigned > 0 ? ` · ${unassigned}` : ''} <ChevronRight size={14} aria-hidden="true" /></Link>
-                  </div>
-                  <div className="nld-current">
-                    <CircleDot size={17} aria-hidden="true" />
-                    <div><span>{savedRule.mode === 'queue' ? 'Следующая заявка' : savedRule.mode === 'duty' ? 'Дежурный на этой неделе' : 'Действующее распределение'}</span>
-                    <strong>{source?.enabled ? ownerLabel(savedRule) : 'Приём выключен'}</strong></div>
-                  </div>
-                  <div className="nld-rule-label">Как назначать заявки с этого сайта</div>
-                  <div className="nx-segment" role="group" aria-label="Способ распределения">
-                    {MODES.map((mode) => <button type="button" key={mode.id} aria-pressed={rule.mode === mode.id} disabled={pending} onClick={() => patchRule({ mode: mode.id })}>{mode.label}</button>)}
-                  </div>
-                  <p className="nld-hint">{rule.mode === 'queue' ? 'Каждая новая заявка передаётся следующему менеджеру. После последнего очередь начинается снова.' :
-                    rule.mode === 'duty' ? 'Неделя начинается в понедельник по Москве. При повторном обращении клиента прошлой недели заявку видит и текущий дежурный.' :
-                      'Заявки остаются без ответственного, пока сотрудник не возьмёт их или руководитель не назначит менеджера.'}</p>
-                </section>}
-                {section === 'Распределение' && rule.mode === 'queue' && (
-                  <section className="nld-panel" aria-labelledby="queue-heading">
-                    <h2 id="queue-heading">Очередь менеджеров</h2>
-                    <p className="nld-hint">{rule.queue !== original.rules[selectedSource]?.queue ? 'После изменения состава очередь начнётся с первого в списке.' :
-                      savedRule.nextId && memberName(savedRule.nextId) ? `Следующий · ${memberName(savedRule.nextId)}` : 'Добавьте сотрудников с доступом к «Заявкам».'}</p>
-                    <ol className="nld-roster">
-                      {rule.queue.map((id, index) => {
-                        const name = memberName(id) || 'Сотрудник без доступа';
-                        return <li key={id}><div className="nld-roster-entry"><span className="nld-inline">
-                          <Avatar name={name} seed={id} src={users[id]?.avatar} person size={24} />{name}
-                        </span><div className="nld-inline">
-                          <button type="button" className="nx-icon-btn" aria-label={`Поднять: ${name}`} disabled={pending || index === 0} onClick={() => move(rule.queue, index, -1)}><ArrowUp size={16} /></button>
-                          <button type="button" className="nx-icon-btn" aria-label={`Опустить: ${name}`} disabled={pending || index === rule.queue.length - 1} onClick={() => move(rule.queue, index, 1)}><ArrowDown size={16} /></button>
-                          <button type="button" className="nx-icon-btn nld-remove" aria-label={`Убрать из очереди: ${name}`} disabled={pending} onClick={() => patchRule({ queue: rule.queue.filter((uid) => uid !== id) })}><Trash2 size={16} /></button>
-                        </div></div></li>;
-                      })}
-                    </ol>
-                    <div className="nld-inline">
-                      <LeadPersonSelect label="Сотрудник для очереди" value={activeEmployee} onChange={setEmployee}
-                        placeholder={available.length ? 'Выберите сотрудника' : 'Нет доступных сотрудников'} people={available} disabled={pending} />
-                      <button type="button" className="nx-ghost" disabled={pending || !activeEmployee} onClick={() => { patchRule({ queue: [...rule.queue, activeEmployee] }); setEmployee(''); }}><Plus size={16} aria-hidden="true" /> Добавить</button>
-                    </div>
-                  </section>
-                )}
-                {(section === 'Календарь' || rule.mode === 'duty') && (
-                  <LeadDutyCalendar key={selectedSource} duty={rule.duty} absences={draft.absences || []}
-                    today={live?.currentDay || original.currentDay || activeWeek} managers={managers} disabled={pending}
-                    onDutyChange={(duty) => patchRule({ duty })} onAbsencesChange={(absences) => patch({ absences })} />
-                )}
-                </div>
-              </div>
-            ) : (
-              <section className="nld-panel" aria-labelledby="sources-heading">
-                <div className="nld-panel-head"><h2 id="sources-heading">Источники заявок</h2></div>
-                <p className="nld-hint">Внешняя система передаёт код источника в поле site запроса POST /api/integrations/leads. Чат для карточек можно выбрать отдельно.</p>
-                {Object.entries(draft.sources).map(([id, source]) => {
-                  const chatId = draft.routes[id];
-                  const at = original.lastReceived[id];
-                  const edit = (diff: Partial<typeof source>) => patch({ sources: { ...draft.sources, [id]: { ...source, ...diff } } });
-                  return <details className="nld-source" key={id} open={original.sources[id] === undefined || undefined}>
-                    <summary><strong>{domain(source.url) || source.label || id}</strong><code>{id}</code><span>{source.enabled ? 'Приём включён' : 'Приём выключен'}</span></summary>
-                    <div className="nld-source-fields">
-                      <label className="nx-label">Название<input className="nx-field" maxLength={80} required value={source.label} disabled={pending} onChange={(e) => edit({ label: e.target.value })} /></label>
-                      <label className="nx-label">Адрес сайта<input className="nx-field" type="url" placeholder="https://example.ru" value={source.url} disabled={pending} onChange={(e) => edit({ url: e.target.value })} /></label>
-                      <div className="nx-label">Чат для карточек
-                        <Select label={`Чат для карточек · ${source.label || id}`} value={chatId || ''} disabled={pending}
-                          onChange={(value) => patch({ routes: { ...draft.routes, [id]: value || null } })}
-                          groups={[{ options: [
-                            { value: '', label: 'Без публикации в чат' },
-                            ...(chatId && !options.some((chat) => chat.id === chatId) ? [{ value: chatId, label: original.chats[id]?.title || 'Текущий чат' }] : []),
-                            ...options.map((chat) => ({ value: chat.id, label: chat.title })),
-                          ] }]} />
+    <div className="ncal nled" data-narrow={narrow ? 'true' : undefined}>
+      {!narrow && (
+        <aside className="ncal-side" aria-label="Обзор назначений">
+          <div className="ncal-side-head">
+            <h1>Заявки</h1>
+            <Link className="nx-ghost nled-side-link" to={paths.leads}><Inbox size={15} aria-hidden="true" /> Лента</Link>
+            <Link className="nx-icon-btn" to={paths.leadSettings} aria-label="Настройки распределения и источников" title="Настройки">
+              <SlidersHorizontal size={17} />
+            </Link>
+          </div>
+          <div className="nx-label nled-site-filter">Сайт
+            <Select label="Сайт назначений" value={site} onChange={setSite} groups={[{ options: siteOptions }]} />
+          </div>
+          <MiniMonth month={anchor} selected={selected} events={events} onMonth={pickMiniMonth} onPick={pick} />
+          <div className="ncal-side-agenda nx-scroll-y">
+            <section className="ncal-agenda" aria-label={`Назначения на ${DATE_FORMAT.format(selected)}`}>
+              <h3 className="ncal-agenda-head">{DATE_FORMAT.format(selected)}</h3>
+              {selectedList.length === 0 ? (
+                <p className="nled-side-empty">На этот день назначений нет.</p>
+              ) : (
+                <ul>
+                  {selectedList.map((item) => (
+                    <li key={item.id}>
+                      <div className="nled-side-row" style={{ '--who': assignmentColor(item.userId) } as React.CSSProperties}>
+                        <span className="nled-side-time">{item.startTime || 'весь день'}</span>
+                        <span className="nled-side-main">
+                          <span className="nled-side-name">
+                            <Avatar name={item.userName} seed={item.userId} src={users[item.userId]?.avatar} person size={20} />
+                            {item.userName}
+                          </span>
+                          <span className="nled-side-meta">{assignmentSiteLabel(sites, item.site)} · {item.startTime ? `${item.startTime}${item.endTime ? `–${item.endTime}` : ''}` : 'без времени'}</span>
+                        </span>
                       </div>
-                      <label className="nld-inline"><input type="checkbox" checked={source.enabled} disabled={pending} onChange={(e) => edit({ enabled: e.target.checked })} /> Принимать заявки</label>
-                      <p className="nld-hint">{at ? `Последняя заявка · ${formatLeadDate(at)} МСК` : 'Заявок от источника пока нет.'}</p>
-                      {!original.sources[id] && <div><button className="nx-ghost nld-remove" type="button" disabled={pending} onClick={() => removeDraftSource(id)}>Убрать новый источник</button></div>}
-                    </div>
-                  </details>;
-                })}
-                <div className="nld-inline">
-                  <input aria-label="Код нового источника" className="nx-field" maxLength={32} value={sourceId} disabled={pending} placeholder="Код, например partner-site"
-                    onChange={(e) => setSourceId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (validSource) addSource(); } }} />
-                  <button type="button" className="nx-ghost" disabled={pending || !validSource} onClick={addSource}><Plus size={16} aria-hidden="true" /> Добавить источник</button>
-                </div>
-              </section>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </aside>
+      )}
+
+      <main className="ncal-main">
+        <header className="ncal-bar nled-bar">
+          <Link className="nx-icon-btn nled-back" to={paths.leads} aria-label="Назад к заявкам"><ChevronLeft size={20} /></Link>
+          <h2 className="ncal-bar-title"><b>{title.main}</b><span>{title.sub}</span></h2>
+          <div className="ncal-nav" aria-label="Навигация по календарю">
+            <button type="button" className="nx-icon-btn" onClick={() => step(-1)} aria-label="Предыдущий период"><ChevronLeft size={17} /></button>
+            <button type="button" className="nx-ghost ncal-today" onClick={goToday}>Сегодня</button>
+            <button type="button" className="nx-icon-btn" onClick={() => step(1)} aria-label="Следующий период"><ChevronRight size={17} /></button>
+          </div>
+          <div className="nx-segment ncal-views" role="group" aria-label="Вид календаря">
+            <button type="button" aria-pressed={view === 'week'} onClick={() => setView('week')}>Неделя</button>
+            <button type="button" aria-pressed={view === 'month'} onClick={() => setView('month')}>Месяц</button>
+          </div>
+          <div className="nled-actions">
+            {narrow && (
+              <Select label="Сайт назначений" value={site} onChange={setSite} groups={[{ options: siteOptions }]} />
             )}
-          </form>
+            <Link className="nx-icon-btn nled-settings" to={paths.leadSettings} aria-label="Настройки распределения и источников" title="Настройки">
+              <SlidersHorizontal size={17} />
+            </Link>
+          </div>
+        </header>
+
+        {listError ? (
+          <div className="nx-state nled-state" data-tone="danger" role="alert">
+            <AlertCircle size={24} aria-hidden="true" />
+            <p>{listError}</p>
+            <button type="button" className="nx-ghost" onClick={() => setRevision(revision + 1)}>Повторить</button>
+          </div>
+        ) : (
+          <div className="nled-calendar" data-loading={loading ? 'true' : undefined} aria-busy={loading}>
+            <AssignmentCalendar assignments={assignments} view={view} anchor={anchor} selected={selected} today={today}
+              sites={sites} compact={narrow} onSelect={pick} onActivate={pick} />
+          </div>
         )}
-      </div>
+
+        <p className="nled-legend">
+          <span>{WEEKDAYS_FULL[weekdayIndex(selected)]}, {DATE_FORMAT.format(selected)}</span>
+          <span>Назначений за период: {assignments.length}</span>
+          <span>{MONTHS_GEN[anchor.getMonth()]} {anchor.getFullYear()}</span>
+        </p>
+      </main>
     </div>
   );
 }

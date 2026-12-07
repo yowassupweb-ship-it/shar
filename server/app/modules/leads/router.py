@@ -6,10 +6,10 @@ import json
 import logging
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from app.core import kv, schema
 from app.core.db import db
@@ -21,6 +21,7 @@ from app.modules.chats.cache import _get_chat_cached
 from app.modules.chats.chat_notifications import send_notification_message
 from app.modules.integrations.cards import post_card, update_card
 from app.modules.integrations.router import _require_integration_key
+from app.modules.workspace.store import table_ready
 
 from .routing import (
     BUILTIN, MODES, MOSCOW, SETTINGS_KEY, absent_on, assign, can_manage, can_work, clean_absences, clean_sources,
@@ -50,6 +51,27 @@ CREATE TABLE IF NOT EXISTS site_leads (
     updated_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_site_leads_created ON site_leads (created_at DESC);
+""")
+
+# Календарь назначений: кто отвечает за сайт в какие дни. Недельный график дежурств
+# (routing.settings → rules[site].duty) остаётся совместимым: читаем его как «старые»
+# назначения, а назначение на целую неделю для одного человека пишем и туда.
+schema.register("lead_assignments", """
+CREATE TABLE IF NOT EXISTS lead_assignments (
+    id TEXT PRIMARY KEY,
+    site TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    start_time TEXT,
+    end_time TEXT,
+    kind TEXT NOT NULL DEFAULT 'duty',
+    lead_id TEXT,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_lead_assignments_range ON lead_assignments (site, start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_lead_assignments_user ON lead_assignments (user_id, start_date, end_date);
 """)
 
 # Поля формы → подпись в карточке, в порядке показа (как в письме менеджерам).
@@ -190,6 +212,105 @@ def put_settings(body: dict = Body(...), me: Identity = Depends(require_manageme
     kv.update(SETTINGS_KEY, {}, save)
     _changed(None)
     return get_settings(me)
+
+
+# ─── Календарь назначений ────────────────────────────────────────────────────
+
+ASSIGNMENT_KINDS = ("duty", "lead")
+WEEK = timedelta(days=6)
+ASSIGNMENT_LIMIT_DAYS = 366
+
+
+def _day(value: str, title: str) -> date:
+    try:
+        day = date.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"Укажите {title} в формате ГГГГ-ММ-ДД") from None
+    if day.isoformat() != str(value):
+        raise HTTPException(400, f"Укажите {title} в формате ГГГГ-ММ-ДД")
+    return day
+
+
+def _assignment_range(start_raw: str, end_raw: str) -> tuple[date, date]:
+    start, end = _day(start_raw, "начало периода"), _day(end_raw, "конец периода")
+    if end < start:
+        raise HTTPException(400, "Конец периода не может быть раньше начала")
+    if (end - start).days > ASSIGNMENT_LIMIT_DAYS:
+        raise HTTPException(400, "Период не может быть длиннее года")
+    return start, end
+
+
+def _dt(value: Any) -> str:
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _assignment_view(row: dict, users: Dict[str, dict]) -> dict:
+    user = users.get(str(row["user_id"])) or {}
+    return {
+        "id": str(row["id"]), "site": row["site"], "userId": str(row["user_id"]),
+        "userName": user.get("name") or user.get("username") or str(row["user_id"]),
+        "start": _dt(row["start_date"]), "end": _dt(row["end_date"]),
+        "startTime": row.get("start_time") or None, "endTime": row.get("end_time") or None,
+        "kind": row.get("kind") or "duty", "leadId": row.get("lead_id") or None,
+        "createdBy": row.get("created_by") or None, "legacy": False,
+    }
+
+
+def _legacy_assignments(state: dict, start: date, end: date, site: str = "") -> list:
+    """Недельный график дежурств старого вида — те же назначения, только на всю неделю.
+
+    Новое назначение на ту же неделю и того же человека важнее: старую запись не показываем,
+    чтобы в календаре не было двух одинаковых строк.
+    """
+    result = []
+    for site_id, rule in state["rules"].items():
+        if site and site_id != site:
+            continue
+        for week, uid in (rule.get("duty") or {}).items():
+            if not uid:
+                continue
+            monday = _day(week, "понедельник дежурства")
+            sunday = monday + WEEK
+            if sunday < start or monday > end:
+                continue
+            result.append((site_id, str(uid), monday, sunday))
+    return result
+
+
+@router.get("/api/leads/assignments")
+def list_assignments(
+    from_: str = Query("", alias="from"), to: str = Query("", alias="to"), site: str = "",
+    me: Identity = Depends(require_tool),
+):
+    """Назначения на диапазон дат: новые из таблицы плюс старый недельный график дежурств."""
+    state = settings()
+    if site and site not in state["sources"]:
+        raise HTTPException(400, "Неизвестный сайт")
+    start, end = _assignment_range(from_, to)
+    users = _users_by_id()
+    items = []
+    if table_ready("lead_assignments"):
+        sql = "SELECT * FROM lead_assignments WHERE start_date <= %s AND end_date >= %s"
+        params: list = [end, start]
+        if site:
+            sql += " AND site = %s"
+            params.append(site)
+        sql += " ORDER BY start_date, start_time NULLS FIRST, user_id"
+        for row in db.conn.fetch_all(sql, tuple(params)) or []:
+            items.append(_assignment_view(dict(row), users))
+    covered = {(item["site"], item["userId"]) for item in items}
+    for site_id, uid, monday, sunday in _legacy_assignments(state, start, end, site):
+        if (site_id, uid) in covered:
+            continue
+        user = users.get(uid) or {}
+        items.append({
+            "id": f"legacy:{site_id}:{monday.isoformat()}", "site": site_id, "userId": uid,
+            "userName": user.get("name") or user.get("username") or uid,
+            "start": monday.isoformat(), "end": sunday.isoformat(), "startTime": None, "endTime": None,
+            "kind": "duty", "leadId": None, "createdBy": None, "legacy": True,
+        })
+    items.sort(key=lambda a: (a["start"], a["startTime"] or "", a["userName"], a["site"]))
+    return {"assignments": items, "revision": state["revision"]}
 
 
 # ─── Приём с сайта ───────────────────────────────────────────────────────────
