@@ -1,4 +1,4 @@
-import { Laptop } from 'lucide-react';
+import { ThemeIcon } from '@/shared/ui/ThemeIcon';
 import { useTheme, type Palette } from './ThemeContext';
 
 const OPTIONS: { id: Palette; label: string }[] = [
@@ -15,12 +15,12 @@ export function ThemePicker({ label = 'Тема' }: { label?: string }) {
     <div className="nx-theme-picker" role="group" aria-label={label}>
       {OPTIONS.map((o) => (
         <button key={o.id} type="button" className="nx-theme-opt" aria-pressed={themePref === o.id} onClick={() => setThemePref(o.id)}>
-          <span className="nx-theme-swatch" data-palette={o.id} aria-hidden="true" />
+          <ThemeIcon palette={o.id} size={18} />
           <span>{o.label}</span>
         </button>
       ))}
       <button type="button" className="nx-theme-opt" aria-pressed={themePref === 'system'} onClick={() => setThemePref('system')}>
-        <span className="nx-theme-swatch" data-palette="system" aria-hidden="true"><Laptop size={12} /></span>
+        <ThemeIcon palette="system" size={18} />
         <span>Как в системе</span>
       </button>
     </div>

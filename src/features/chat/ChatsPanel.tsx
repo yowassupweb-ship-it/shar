@@ -1,11 +1,12 @@
 import { listenIntent } from '@/shared/navigation/quickIntent';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
-  AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, Moon, MoreHorizontal, Pin, PinOff, Plus, RotateCw,
-Sun, Trash2, Users,
+  AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, RotateCw,
+Trash2, Users,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { useTheme } from '@/shared/theme/ThemeContext';
+import { ThemeIcon } from '@/shared/ui/ThemeIcon';
 import { SearchField } from '@/shared/ui/SearchField';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import SharMark from '@/shared/ui/SharMark';
@@ -360,7 +361,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           <MenuItem icon={<Archive size={16} />} onSelect={() => { setArchiveView(!archiveView); setToolsAnchor(null); }}>
             {archiveView ? 'Активные чаты' : 'Архив'}
           </MenuItem>
-          <MenuItem icon={theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />} onSelect={() => { toggleTheme(); setToolsAnchor(null); }}>
+          <MenuItem icon={<ThemeIcon palette={theme === 'dark' ? 'light' : 'black'} size={16} />} onSelect={() => { toggleTheme(); setToolsAnchor(null); }}>
             {theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
           </MenuItem>
           {/* В приложении для компьютера уведомления показывает само приложение — пункт только для браузера. */}

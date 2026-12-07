@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import { Palette as PaletteIcon, PinOff, Settings, type LucideIcon } from 'lucide-react';
+import { PinOff, Settings, type LucideIcon } from 'lucide-react';
 import { CoreContour, isImageIcon } from '@/shared/ui/CoreIcon';
+import { ThemeIcon } from '@/shared/ui/ThemeIcon';
 import { PALETTES, useTheme } from '@/shared/theme/ThemeContext';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -100,7 +101,7 @@ function AccountButton({ account }: { account: NonNullable<AppShellProps['accoun
             </span>
           </div>
           <div className="nx-menu-sep" />
-          <MenuItem icon={<PaletteIcon size={16} />} onSelect={() => { toggleTheme(); setAnchor(null); }}>
+          <MenuItem icon={<ThemeIcon palette={nextPalette} size={16} />} onSelect={() => { toggleTheme(); setAnchor(null); }}>
             Следующая тема: {nextPaletteName}
           </MenuItem>
           <MenuItem icon={<Settings size={16} />} onSelect={() => { setAnchor(null); navigate(paths.settings); }}>
