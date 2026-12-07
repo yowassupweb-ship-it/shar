@@ -1115,15 +1115,10 @@ function registerInputContextMenu(mainWindow) {
     const hasSelection = typeof params.selectionText === 'string' && params.selectionText.trim().length > 0;
     const inputFieldType = typeof params.inputFieldType === 'string' ? params.inputFieldType : 'none';
     const isInputField = inputFieldType !== 'none';
-    const hasEditFlags = Boolean(
-      params.editFlags?.canUndo ||
-      params.editFlags?.canRedo ||
-      params.editFlags?.canCut ||
-      params.editFlags?.canCopy ||
-      params.editFlags?.canPaste ||
-      params.editFlags?.canSelectAll
-    );
-    const isEditableContext = Boolean(params.isEditable || isInputField || hasEditFlags);
+    // Системное меню — только там, где есть что править: поле ввода или выделенный текст. Раньше смотрели ещё
+    // и на editFlags.canPaste/canSelectAll, а Chromium отвечает на них «да» почти везде — меню вылезало при
+    // правом щелчке по пустому месту.
+    const isEditableContext = Boolean(params.isEditable || isInputField);
 
     if (!isEditableContext && !hasSelection) return;
 
