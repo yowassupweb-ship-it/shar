@@ -52,7 +52,7 @@
   border-radius: 15px;
   background: none;
   box-shadow: none;
-  color: var(--text-2);
+  color: var(--text-main);
   transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) { .nmo-tile:hover .nmo-icon { color: var(--text-main); } }

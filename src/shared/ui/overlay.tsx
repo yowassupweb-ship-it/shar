@@ -88,6 +88,9 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Короткое меню: `max-content` недосчитывает пару пикселей на иконку и отступы, и пункт вылезал
+    // в правый отступ плашки. Досчитываем по фактической ширине содержимого — один раз, до замера позиции.
+    if (compact && el.scrollWidth > el.clientWidth) el.style.width = `${el.scrollWidth}px`;
     const margin = 8;
     const { width, height } = el.getBoundingClientRect();
     // Видимая часть, а не окно: на телефоне низ окна закрыт клавиатурой.

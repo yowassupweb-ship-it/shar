@@ -159,8 +159,7 @@ export default function MoreScreen() {
           </section>
         )}
 
-        <section className="nmo-section" aria-labelledby="nmo-tools">
-          <h2 id="nmo-tools">{q ? 'Найдено' : 'Инструменты'}</h2>
+        <section className="nmo-section" aria-label={q ? 'Найдено' : 'Инструменты'}>
           {rest.length === 0 ? (
             <div className="nx-state nmo-empty">
               <SearchIcon size={24} aria-hidden="true" />

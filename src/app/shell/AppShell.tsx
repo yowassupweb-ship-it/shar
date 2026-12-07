@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Palette as PaletteIcon, PinOff, Settings, type LucideIcon } from 'lucide-react';
-import { CoreIcon, isImageIcon } from '@/shared/ui/CoreIcon';
+import { CoreContour, isImageIcon } from '@/shared/ui/CoreIcon';
 import { PALETTES, useTheme } from '@/shared/theme/ThemeContext';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -222,7 +222,9 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                   e.preventDefault();
                   // «Чаты» вне самих чатов — окно быстрого чата (повторно — закрывает); у остальных — быстрые действия.
                   if (s.id === 'chats' && section !== 'chats') { toggleChatFrame(); return; }
-                  setSectionMenu({ id: s.id, anchor: { x: e.clientX, y: e.clientY } });
+                  // Меню растёт от самого пункта (а не от курсора): в полосе у нижнего края курсор мог быть где угодно,
+                  // и меню то уезжало под капсулу, то вставало не над той кнопкой, по которой щёлкнули.
+                  setSectionMenu({ id: s.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } });
                 }}
                 onClick={(e) => {
                   // Повторное нажатие — только на самой странице раздела; из вложенной
@@ -260,7 +262,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                 aria-controls={t.onToggle ? t.controls : undefined}
                 data-no-route={t.onToggle ? '' : undefined}
                 onClick={t.onToggle ? (e) => { e.preventDefault(); t.onToggle?.(); } : undefined}
-                onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: { x: e.clientX, y: e.clientY } }); }}
+                onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } }); }}
               >
                 <span className="nx-nav-icon nx-nav-tool" data-image={isImageIcon(t.icon) || undefined} style={{ '--a': t.tint[0], '--b': t.tint[1] } as CSSProperties} aria-hidden="true"><t.icon size={isImageIcon(t.icon) ? 22 : 13} /></span>
                 <span className="nx-nav-label">{t.label}</span>
@@ -281,7 +283,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
       {agent && (
         <button type="button" className="nx-agent-btn" onClick={agent.onToggle} aria-expanded={agent.open} aria-controls={agent.controls}
           title="Агент — чат с агентами Шара (Ctrl+A)">
-          <CoreIcon size={14} />
+          <CoreContour size={18} />
           <span>Агент</span>
           <kbd>Ctrl A</kbd>
         </button>

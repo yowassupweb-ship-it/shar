@@ -6,7 +6,6 @@ import { Group, Row } from '@/shared/ui/controls';
 import { askConfirm, Sheet } from '@/shared/ui/overlay';
 import { Select } from '@/shared/ui/Select';
 import { showToast } from '@/shared/ui/Toast';
-import { myId } from '@/shared/session/session';
 import { workspaceApi } from './api';
 import { KINDS, sharedUrl } from './kinds';
 import { InheritedShares } from './InheritedShares';
@@ -34,13 +33,16 @@ function since(iso: string | null): string {
 }
 
 export function ShareDialog({ item, onClose, onChanged }: {
-  item: Pick<Item, 'id' | 'kind' | 'title' | 'accessLevel' | 'accessMode' | 'isOwner' | 'canEdit'>;
+  item: Pick<Item, 'id' | 'kind' | 'title' | 'accessLevel' | 'accessMode' | 'isOwner' | 'canEdit'> & { ownerId?: string; ownerName?: string };
   onClose: () => void;
   /** Доступ изменился — список и шапка обновят свои значки. */
   onChanged: (fields: { accessLevel?: AccessLevel; accessMode?: AccessMode; linked?: boolean }) => void;
 }) {
   const info = KINDS[item.kind];
   const owner = item.isOwner;
+  /** Делиться может владелец и тот, кому материал открыт на правку: максимальный уровень прав
+   *  без возможности позвать коллег был бы бесполезен. Ссылки и «Все в Шаре» — только владелец. */
+  const canShare = owner || Boolean(item.canEdit);
   const [level, setLevel] = useState<AccessLevel>(item.accessLevel);
   const [mode, setMode] = useState<AccessMode>(item.accessMode);
   const [links, setLinks] = useState<LinkEntry[]>([]);
@@ -55,10 +57,10 @@ export function ShareDialog({ item, onClose, onChanged }: {
   const applyShares = (next: { shares: ShareEntry[]; departments: DeptShareEntry[]; inherited?: InheritedShare[] }) => { setShares(next.shares); setDeptShares(next.departments); setInherited(next.inherited ?? []); };
 
   useEffect(() => {
-    if (!owner) return;
-    workspaceApi.links(item.id).then(setLinks).catch(fail);
+    if (!canShare) return;
+    if (owner) workspaceApi.links(item.id).then(setLinks).catch(fail);
     workspaceApi.shares(item.id).then(applyShares).catch(fail);
-  }, [item.id, owner]);
+  }, [item.id, owner, canShare]);
 
   const copy = useCallback(async (link: LinkEntry) => {
     try { await navigator.clipboard.writeText(sharedUrl(item.kind, link.token)); showToast('Ссылка скопирована', 'success'); } catch { /* ссылка видна в поле */ }
@@ -150,11 +152,20 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
   return (
     <Sheet title={`Поделиться: ${item.title || info.untitled}`} onClose={onClose}>
       <div className="nws-share">
-        {!owner && (
-          <p className="nx-note">Материал открыт вам {item.canEdit ? 'для правки' : 'только для просмотра'}. Доступом управляет владелец.</p>
+        {!canShare && (
+          <p className="nx-note">
+            Материал открыт вам только для просмотра. Делиться им и менять доступ могут владелец
+            {item.ownerName ? ` (${item.ownerName})` : ''} и те, кому разрешено править.
+          </p>
         )}
-        {owner && (
+        {canShare && (
           <>
+            {!owner && (
+              <p className="nx-note">
+                Материал открыл вам {item.ownerName || 'владелец'} с правом правки — можете позвать коллег.
+                Ссылки и «Все в Шаре» настраивает владелец.
+              </p>
+            )}
             <Group title="Дать доступ" note="Человеку — дадим доступ и пришлём ссылку в личный чат. Отделу — материал сразу появится у всех его сотрудников в «Офисе».">
               <PeoplePicker
                 excludeUsers={shares.map((s) => s.userId)}
@@ -169,7 +180,9 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
 
             <Group title="У кого есть доступ">
               <div className="nx-row">
-                <PersonLabel userId={myId()} />
+                {item.ownerId
+                  ? <PersonLabel userId={item.ownerId} name={item.ownerName} />
+                  : <span className="nx-row-label">{item.ownerName || 'Владелец'}</span>}
                 <span className="nx-row-hint">Владелец</span>
               </div>
               {deptShares.map((share) => (
@@ -205,6 +218,7 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
               <InheritedShares entries={inherited} />
             </Group>
 
+            {owner && (<>
             <Group title="Ссылки" note="Открываются в любом браузере без входа. Отозвать или перевыпустить можно в любой момент.">
               {rows.map((row) => {
                 const link = links.find((l) => l.mode === row.mode);
@@ -259,6 +273,7 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
                 </Row>
               )}
             </Group>
+            </>)}
 
           </>
         )}

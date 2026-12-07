@@ -75,7 +75,8 @@
 }
 /* Раздел — контурный значок (NavIcons.tsx): свой цвет ему не нужен, линия идёт на currentColor
    пункта меню — неактивный `--text-2`, открытый `--accent-color`. */
-.nx-nav-glyph { display: block; width: 100%; height: 100%; }
+.nx-nav-glyph { display: block; }
+.nx-nav-icon .nx-nav-glyph { width: 100%; height: 100%; }
 .nx-nav-icon img {
   width: 100%;
   height: 100%;
@@ -92,6 +93,10 @@
 /* Счётчик — справа от названия раздела (на телефоне — на углу значка, см. ниже). Решение владельца 29.10:
    привычнее, чем на значке, даже ценой небольшого сдвига меню, когда счётчик приходит после загрузки. */
 .nx-nav-badge { min-width: 18px; height: 18px; padding: 0 5px; }
+/* Счётчик — «уголок» плашки, а не ещё одна подпись в строке: в полосе прижимаем его к правому краю пилюли.
+   «99+» растянет плашку на пару пикселей — это нормально. В капсуле телефона счётчик стоит на значке
+   (абсолютно), там правило не нужно. */
+.nx-app[data-layout="regular"] .nx-nav-item:has(.nx-nav-badge) { padding-right: var(--space-1); }
 .nx-count.nx-nav-alert { background: var(--state-danger); color: #fff; font-weight: var(--weight-bold); }
 /* Инструмент в меню — плашка-иконка на его градиенте, как плитка в «Ещё». */
 .nx-nav-tool { display: inline-grid; place-items: center; border-radius: 7px; background: linear-gradient(145deg, var(--a), var(--b)); color: #fff; }

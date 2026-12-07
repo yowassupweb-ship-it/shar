@@ -385,6 +385,10 @@ html.nx-locked body {
   cursor: pointer;
 }
 .nx-menu-item svg { flex: none; color: var(--text-2); }
+/* Подпись пункта не переносится: в коротком меню (ширина по содержимому) иконка во flex-строке
+   съедала доли пикселя, и «Новая группа» ломалась на две строки. Длинная подпись сокращается
+   многоточием, а не растягивает меню на весь экран. */
+.nx-menu-item > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nx-menu-item:focus-visible {
   /* Приглушённая синяя подложка вместо сплошной заливки акцентом. */
   background: color-mix(in srgb, var(--accent-fill) 22%, transparent);
@@ -411,7 +415,18 @@ html.nx-locked body {
 }
 .nx-menu-note b { color: var(--text-main); font-weight: var(--weight-medium); font-size: var(--text-sm); }
 /* Короткое меню (1–3 коротких пункта): по ширине содержимого, а не 220px+. */
-.nx-menu[data-size="compact"] { min-width: 0; width: max-content; max-width: min(240px, calc(100vw - 2 * var(--space-4))); }
+/* Короткое меню — ровно по содержимому (автоширина): ни пустого места справа, ни обрезанных подписей.
+   Пункт не растягиваем на 100%: с процентной шириной браузер недосчитывал пару пикселей на иконку
+   и обрезал подпись многоточием. Верхняя граница — по ширине окна. */
+.nx-menu[data-size="compact"] {
+  min-width: 0;
+  /* По бокам чуть больше воздуха, чем у обычного меню: подпись с иконкой стоит впритык к краю. */
+  padding: 6px 10px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 2 * var(--space-4)));
+}
+.nx-menu[data-size="compact"] .nx-menu-item { width: auto; }
+.nx-menu[data-size="compact"] .nx-menu-item > span { flex: 0 0 auto; }
 .nx-menu-sep { height: 1px; margin: 5px 6px; background: var(--border-color); }
 
 /* ── Диалог и лист (§10.9) ────────────────────────────────────────────── */

@@ -443,9 +443,23 @@ def _owned(item_id: str, me: Identity) -> dict[str, Any]:
         raise _raise(exc) from exc
 
 
+def _shareable(item_id: str, me: Identity) -> dict[str, Any]:
+    """Кому можно распоряжаться доступом: владельцу и тем, кому материал открыт на правку — поимённо, отделу
+    или через открытую папку с «Перемещением и редактированием». Максимальный уровень прав без возможности
+    позвать коллег смысла не имеет. Ссылки и «Все в Шаре» остаются за владельцем: это про публичный доступ."""
+    try:
+        row = store.get_visible(item_id, me.user_id, content=False)
+    except WorkspaceError as exc:
+        raise _raise(exc) from exc
+    perms = store.permissions(row, me.user_id)
+    if not (perms["isOwner"] or perms["canEdit"]):
+        raise _raise(WorkspaceError(403, "Доступом управляет владелец и те, кому разрешено править"))
+    return row
+
+
 @router.get("/api/workspace/items/{item_id}/shares")
 def list_shares(item_id: str, me: Identity = Depends(current_identity)):
-    _owned(item_id, me)
+    _shareable(item_id, me)
     return _shares_payload(item_id)
 
 
@@ -465,7 +479,7 @@ def _shares_payload(item_id: str) -> dict[str, Any]:
 
 @router.put("/api/workspace/items/{item_id}/shares")
 def set_share(item_id: str, body: ShareBody, me: Identity = Depends(current_identity)):
-    row = _owned(item_id, me)
+    row = _shareable(item_id, me)
     if bool(body.userId) == bool(body.departmentId):
         raise HTTPException(status_code=400, detail="Укажите человека или отдел")
     if body.userId:

@@ -39,6 +39,7 @@ export interface SessionItem {
   pinned?: boolean;
   accessLevel?: AccessLevel;
   accessMode?: AccessMode;
+  ownerId?: string;
   ownerName?: string;
   live?: LiveStart;
 }
@@ -107,7 +108,7 @@ export function useItemSession(source: Source) {
     return {
       id: full.id, kind: full.kind, title: full.title, content: full.content ?? '', meta: full.meta,
       updatedAt: full.updatedAt, canEdit: full.canEdit, isOwner: full.isOwner, canDelete: full.canDelete,
-      pinned: full.pinned, accessLevel: full.accessLevel, accessMode: full.accessMode, ownerName: full.ownerName,
+      pinned: full.pinned, accessLevel: full.accessLevel, accessMode: full.accessMode, ownerId: full.ownerId, ownerName: full.ownerName,
       live: full.live,
     };
   }, []);
