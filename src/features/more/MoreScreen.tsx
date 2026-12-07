@@ -6,7 +6,6 @@ import { showToast } from '@/shared/ui/Toast';
 import { ThemePicker } from '@/shared/theme/ThemePicker';
 import { useChatStore } from '@/features/chat';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
-import { SearchField } from '@/shared/ui/SearchField';
 import { useLongPress } from '@/shared/ui/useLongPress';
 import { availableTools, type Account, type Tool } from './tools';
 import { addNavTool, NAV_TOOL_DRAG, removeNavTool } from './navTools';
@@ -82,7 +81,7 @@ export default function MoreScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const cached = useChatStore((s) => s.users[myId()]) as (Account & object) | undefined;
   const [account, setAccount] = useState<Account | null>(null);
-  const [query, setQuery] = useState('');
+  // ����� �� ������������ �����: �� ������, ��� ����� �����.
   const [menu, setMenu] = useState<{ tool: Tool; anchor: MenuAnchor } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -107,7 +106,7 @@ export default function MoreScreen() {
   const tools = useMemo(() => availableTools(user), [user]);
   const pinnedIds = useMemo(() => (user?.pinnedTools || []).filter((id) => tools.some((t) => t.id === id)), [user, tools]);
 
-  const q = query.trim().toLowerCase();
+  const q = '';
   const found = useMemo(
     () => (q ? tools.filter((t) => `${t.name} ${t.hint}`.toLowerCase().includes(q)) : tools),
     [tools, q],
@@ -139,16 +138,7 @@ export default function MoreScreen() {
   return (
     <div className="nmo nx-scroll-y">
       <div className="nmo-inner">
-        <header className="nmo-head">
-          <SearchField
-            ref={searchRef}
-            value={query}
-            onChange={setQuery}
-            placeholder="Найти инструмент"
-            label="Найти инструмент"
-            onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) { e.preventDefault(); openTool(found[0]); } }}
-          />
-        </header>
+        {/* Поиска по инструментам здесь больше нет: их десять, и все видны сразу — строка только занимала верх экрана. */}
 
         {pinned.length > 0 && (
           <section className="nmo-section" aria-labelledby="nmo-pinned">

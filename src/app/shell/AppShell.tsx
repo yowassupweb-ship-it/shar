@@ -119,6 +119,16 @@ function AccountButton({ account }: { account: NonNullable<AppShellProps['accoun
   );
 }
 
+/**
+ * Якорь меню для пункта навигации. В нижней полосе меню растёт от самого пункта, а в боковой полосе — справа от значка:
+ * пункт узкий, и «над пунктом» уводило меню вбок по горизонтали, поверх содержимого.
+ */
+function railAnchor(el: HTMLElement, rail: boolean): MenuAnchor {
+  if (!rail) return { element: el, align: 'start', side: 'above' };
+  const r = el.getBoundingClientRect();
+  return { x: Math.round(r.right + 6), y: Math.round(r.top) };
+}
+
 const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, agent, navSide, navLabels }: Omit<AppShellProps, 'children' | 'navHidden' | 'side'> & { navSide: boolean; navLabels: boolean }) {
   const listRef = useRef<HTMLUListElement>(null);
   // Тревога у скрытого раздела иначе пропала бы — переносим её на «Ещё», откуда он открывается.
@@ -233,8 +243,9 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
       }}
     >
       <ul ref={listRef} className="nx-nav-list">
-        {/* Открытый сейчас раздел виден, даже если скрыт, — иначе не понять, где ты. */}
-        {SECTIONS.filter((s) => s.id === section || isTabVisible(visibleTabs, s.id)).map((s) => {
+        {/* «Ещё» всегда последним: инструменты, закреплённые в меню, встают до него — это добивка к разделам,
+            а «Ещё» закрывает список. Открытый сейчас раздел виден, даже если скрыт, — иначе не понять, где ты. */}
+        {SECTIONS.filter((s) => s.id !== 'more' && (s.id === section || isTabVisible(visibleTabs, s.id))).map((s) => {
           // Инструмент, закреплённый в меню, подсвечивается сам: раздел («Ещё»), из которого он открыт,
           // иначе горел бы вместе с ним — два активных пункта сразу.
           const active = s.id === section && !(toolCurrent && section === 'more');
@@ -254,7 +265,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                   if (s.id === 'chats' && section !== 'chats') { toggleChatFrame(); return; }
                   // Меню растёт от самого пункта (а не от курсора): в полосе у нижнего края курсор мог быть где угодно,
                   // и меню то уезжало под капсулу, то вставало не над той кнопкой, по которой щёлкнули.
-                  setSectionMenu({ id: s.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } });
+                  setSectionMenu({ id: s.id, anchor: railAnchor(e.currentTarget, navSide) });
                 }}
                 onClick={(e) => {
                   // Повторное нажатие — только на самой странице раздела; из вложенной
@@ -292,7 +303,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
                 aria-controls={t.onToggle ? t.controls : undefined}
                 data-no-route={t.onToggle ? '' : undefined}
                 onClick={t.onToggle ? (e) => { e.preventDefault(); t.onToggle?.(); } : undefined}
-                onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: { element: e.currentTarget, align: 'start', side: 'above' } }); }}
+                onContextMenu={(e) => { if (!onNavToolRemove) return; e.preventDefault(); setToolMenu({ id: t.id, anchor: railAnchor(e.currentTarget, navSide) }); }}
               >
                 {/* Закреплённый инструмент выглядит как пункт раздела: тот же размер значка и цвет, без плитки
                     и приглушения. Цветную подложку оставляем только объёмным картинкам. */}

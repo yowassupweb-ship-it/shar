@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react';
-import { SettingsIcons } from '@/shared/ui/CoreIcon';
 import {
   SettingsAgentsIcon, SettingsAppearanceIcon, SettingsCredentialsIcon, SettingsDevicesIcon, SettingsLogoutIcon,
   SettingsMcpIcon, SettingsMenuIcon, SettingsNotificationsIcon, SettingsProfileIcon, SettingsSoundsIcon,
