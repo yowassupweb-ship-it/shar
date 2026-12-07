@@ -785,9 +785,8 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         dayStart = String(dayKey(m.createdAt));
         out.push(<div key={`d${dayKey(m.createdAt)}`} className="cxm-day"><span>{formatDay(m.createdAt)}</span></div>);
       }
-      if (m.metadata?.isPinned && m.metadata?.pinnedBy) {
-        out.push(<div key={`pin${m._key}`} className="cxm-system"><Pin size={12} /> {m.metadata.pinnedBy} закрепил(а) сообщение</div>);
-      }
+      // Служебную строку «закрепил сообщение» в ленте не рисуем: она мешала читать переписку.
+      // Кто закрепил — видно в шапке чата и в самом закреплённом сообщении, а действие подтверждается всплывашкой.
       // Анимация появления — только у сообщений, пришедших при открытом чате,
       // и держится, пока не доиграет, даже если лента перерисуется раньше.
       if (seenKeys && !seenKeys.has(m._key)) {

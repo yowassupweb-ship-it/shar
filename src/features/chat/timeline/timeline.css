@@ -1900,10 +1900,9 @@ button.cxm-status { cursor: pointer; }
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--kind) 18%, transparent);
   color: color-mix(in srgb, var(--kind) 78%, var(--text-main));
 }
 .cxm-notice-main { display: grid; gap: 2px; flex: 1; min-width: 0; }

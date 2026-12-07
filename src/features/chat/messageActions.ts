@@ -207,6 +207,7 @@ export async function togglePin(chatId: string, messageId: string) {
     const data = await res.json().catch(() => ({}));
     const meta = data?.pinnedMessage?.metadata || {};
     setMeta(chatId, messageId, { isPinned: meta.isPinned ?? !was, pinnedBy: meta.pinnedBy, pinnedAt: meta.pinnedAt });
+    showToast(was ? 'Сообщение откреплено' : 'Сообщение закреплено', 'success');
   } catch {
     setMeta(chatId, messageId, { isPinned: was });
     showToast(was ? 'Не открепилось — нет связи с сервером' : 'Не закрепилось — нет связи с сервером', 'error');

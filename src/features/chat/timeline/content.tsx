@@ -436,7 +436,7 @@ export function NoticeCard({ m, n, time, query, actorName, actorId, actorAvatar 
   const Icon = KIND_ICON[n.kind];
   return (
     <article className="cxm-notice" data-kind={n.kind}>
-      <span className="cxm-notice-icon" aria-hidden="true"><Icon size={18} /></span>
+      <span className="cxm-notice-icon" aria-hidden="true"><Icon size={24} /></span>
       <div className="cxm-notice-main">
         <div className="cxm-notice-top">
           <span className="cxm-notice-type">{n.typeLabel}</span>
