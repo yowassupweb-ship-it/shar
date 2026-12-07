@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { showToast } from '@/shared/ui/Toast';
 import { useShellOptions } from '@/shared/shell/ShellContext';
-import { Bot, Check, ChevronDown, FolderPlus, PanelLeftOpen, Upload } from 'lucide-react';
+import { Bot, Check, ChevronDown, FolderPlus, Upload } from 'lucide-react';
+import { PanelOpenIcon } from '@/shared/ui/PanelIcon';
 import { FolderTree } from './FolderTree';
 import Splitter from '@/shared/ui/Splitter';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -178,7 +179,7 @@ export default function FilesScreen() {
             <aside className="nf-side nf-side-rail" aria-label="Дерево папок свёрнуто">
               <button type="button" className="nf-rail-btn" onClick={toggleTree}
                 title="Показать дерево папок (Ctrl+Shift+D)" aria-label="Показать дерево папок" aria-keyshortcuts="Control+Shift+D">
-                <PanelLeftOpen size={18} aria-hidden="true" />
+                <PanelOpenIcon size={18} />
               </button>
               <button type="button" className="nf-rail-btn" onClick={() => cloudMenu.current?.createFolder()}
                 title="Новая папка здесь" aria-label="Новая папка здесь"><FolderPlus size={16} aria-hidden="true" /></button>

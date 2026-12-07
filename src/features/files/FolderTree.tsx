@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderPlus, HardDrive, MoreHorizontal, PanelLeftClose, Upload, Users } from 'lucide-react';
+import { ChevronRight, FolderPlus, HardDrive, MoreHorizontal, Upload, Users } from 'lucide-react';
+import { PanelCloseIcon } from '@/shared/ui/PanelIcon';
 import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { displayName, useChatStore } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
@@ -192,7 +193,7 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, 
           </button>
           <button type="button" className="nx-ghost nftr-tool" onClick={onFold}
             title="Скрыть дерево папок (Ctrl+Shift+D)" aria-label="Скрыть дерево папок" aria-keyshortcuts="Control+Shift+D">
-            <PanelLeftClose size={16} aria-hidden="true" />
+            <PanelCloseIcon size={16} />
           </button>
         </div>
       </header>

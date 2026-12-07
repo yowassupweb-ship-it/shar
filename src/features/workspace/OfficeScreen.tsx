@@ -3,7 +3,8 @@ import { useCompactLayout } from '@/shared/layout/policy';
 import { HiddenMark } from '@/shared/core/HiddenMark';
 import { OfficeAllIcon } from '@/shared/ui/OfficeKindIcons';
 import { useSearchParams } from 'react-router';
-import { Check, ChevronsDownUp, ChevronsUpDown, Copy, Folder as FolderIcon, FolderInput, FolderMinus, FolderPlus, FolderUp, Globe2, UserPlus, ListTree, MessageSquare, MonitorUp, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Send, Trash2, Upload, Users } from 'lucide-react';
+import { Check, ChevronsDownUp, ChevronsUpDown, Copy, Folder as FolderIcon, FolderInput, FolderMinus, FolderPlus, FolderUp, Globe2, UserPlus, ListTree, MessageSquare, MonitorUp, Pencil, Pin, Plus, Send, Trash2, Upload, Users } from 'lucide-react';
+import { PanelCloseIcon, PanelOpenIcon } from '@/shared/ui/PanelIcon';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { realtime } from '@/shared/realtime/realtime';
 import { SearchField } from '@/shared/ui/SearchField';
@@ -795,7 +796,7 @@ export default function OfficeScreen() {
         {folded && (
           <div className="nws-rail">
             <button type="button" className="nws-rail-btn" onClick={toggleList} title="Показать список материалов (Ctrl+Shift+D)" aria-label="Показать список материалов" aria-keyshortcuts="Control+Shift+D">
-              <PanelLeftOpen size={18} aria-hidden="true" />
+              <PanelOpenIcon size={18} />
             </button>
             <button type="button" className="nws-rail-btn" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy)} title="Создать" aria-label="Создать" onClick={(e) => setCreate({ element: e.currentTarget, align: 'start' })}>
               <Plus size={18} aria-hidden="true" />
@@ -805,7 +806,7 @@ export default function OfficeScreen() {
         <header className="nws-list-head">
           {!narrow && (
             <button type="button" className="nws-fold" data-hint="" onClick={toggleList} title="Скрыть список материалов (Ctrl+Shift+D)" aria-label="Скрыть список материалов" aria-keyshortcuts="Control+Shift+D">
-              <PanelLeftClose size={17} aria-hidden="true" />
+              <PanelCloseIcon size={17} />
               <kbd className="nws-kbd" aria-hidden="true">Ctrl+Shift+D</kbd>
             </button>
           )}
