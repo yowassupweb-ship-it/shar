@@ -133,6 +133,8 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
   const [toolMenu, setToolMenu] = useState<{ id: string; anchor: MenuAnchor } | null>(null);
   const [sectionMenu, setSectionMenu] = useState<{ id: SectionId; anchor: MenuAnchor } | null>(null);
   const { pathname } = useLocation();
+  // Открыт инструмент, закреплённый в меню (Соцсети, Ядро и т. п.): подсвечиваем его, а не «Ещё».
+  const toolCurrent = (navTools || []).some((t) => !t.onToggle && t.href === pathname);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -208,7 +210,9 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
       <ul ref={listRef} className="nx-nav-list">
         {/* Открытый сейчас раздел виден, даже если скрыт, — иначе не понять, где ты. */}
         {SECTIONS.filter((s) => s.id === section || isTabVisible(visibleTabs, s.id)).map((s) => {
-          const active = s.id === section;
+          // Инструмент, закреплённый в меню, подсвечивается сам: раздел («Ещё»), из которого он открыт,
+          // иначе горел бы вместе с ним — два активных пункта сразу.
+          const active = s.id === section && !(toolCurrent && section === 'more');
           const count = badges?.[s.id] || 0;
           return (
             <li key={s.id} data-section={s.id}>
