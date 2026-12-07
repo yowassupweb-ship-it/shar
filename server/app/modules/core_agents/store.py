@@ -327,13 +327,29 @@ def cancelled_among(node_id: Any, job_ids: list[Any]) -> list[str]:
 
 # ── расход ───────────────────────────────────────────────────────────────────
 
+# Официальный тариф DeepSeek, $ за 1 млн токенов: (вход без кэша, вход из кэша, выход).
+# Кэш важнее, чем кажется: у DeepSeek попадание в кэш дешевле промаха в 3–4 раза, а долгие диалоги «Ядра»
+# живут как раз на кэше.
+DEEPSEEK_PRICES = {
+    "deepseek-chat": (0.27, 0.07, 1.10),
+    "deepseek-reasoner": (0.55, 0.14, 2.19),
+}
+
+
 def price(provider: str, model: str, work: dict) -> float:
+    out = int(work.get("output_tokens") or 0) + int(work.get("thinking_tokens") or 0)
+    cached = int(work.get("cached_input_tokens") or 0)
+    if provider == "deepseek":
+        # Модель в задаче может быть пустой — тогда считаем по «чат»-тарифу, он у них основной.
+        name = (model or "deepseek-chat").lower()
+        tier = DEEPSEEK_PRICES.get(next((k for k in DEEPSEEK_PRICES if k in name), "deepseek-chat"))
+        miss = max(0, int(work.get("input_tokens") or 0) - cached)
+        return round((miss * tier[0] + cached * tier[1] + out * tier[2]) / 1_000_000, 4)
     if provider != "gemini":
         return 0.0
     tier = next((GEMINI_PRICES[k] for k in GEMINI_PRICES if k in (model or "").lower()), None)
     if tier is None:
         return 0.0
-    out = int(work.get("output_tokens") or 0) + int(work.get("thinking_tokens") or 0)
     return round((int(work.get("input_tokens") or 0) * tier[0] + out * tier[1]) / 1_000_000, 4)
 
 
