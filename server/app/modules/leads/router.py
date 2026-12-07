@@ -303,9 +303,11 @@ def list_assignments(
         sql += " ORDER BY start_date, start_time NULLS FIRST, user_id"
         for row in db.conn.fetch_all(sql, tuple(params)) or []:
             items.append(_assignment_view(dict(row), users))
-    covered = {(item["site"], item["userId"]) for item in items}
     for site_id, uid, monday, sunday in _legacy_assignments(state, start, end, site):
-        if (site_id, uid) in covered:
+        # Новое назначение важнее старой недели, только если покрывает её целиком:
+        # назначение на один вторник не должно прятать дежурство на остальные дни.
+        if any(item["site"] == site_id and item["userId"] == uid
+               and item["start"] <= monday.isoformat() and item["end"] >= sunday.isoformat() for item in items):
             continue
         user = users.get(uid) or {}
         items.append({

@@ -98,6 +98,31 @@ def test_create_assignment_calendar_and_weekly_duty(admin, anna, boris, clara, a
         )
 
 
+def test_single_day_assignment_does_not_hide_weekly_duty(admin, assignment_managers):
+    from app.core.db import db
+
+    owner, _ = assignment_managers
+    monday = RANGE_START
+    sunday = monday + timedelta(days=6)
+    tuesday = monday + timedelta(days=1)
+    try:
+        assert admin.put("/api/leads/settings", json={
+            "rules": {"corp": {"mode": "duty", "duty": {monday.isoformat(): owner}}},
+        }).status_code == 200
+        assert admin.post("/api/leads/assignments", json={
+            "site": "corp", "userIds": [owner], "start": tuesday.isoformat(), "end": tuesday.isoformat(),
+        }).status_code == 200
+        got = admin.get(f"/api/leads/assignments?from={monday.isoformat()}&to={sunday.isoformat()}").json()["assignments"]
+        own = [item for item in got if item["userId"] == owner]
+        assert any(item["legacy"] for item in own)
+        assert any(not item["legacy"] and item["start"] == tuesday.isoformat() for item in own)
+    finally:
+        db.conn.execute_query(
+            "DELETE FROM lead_assignments WHERE start_date >= %s AND start_date <= %s",
+            (RANGE_START, RANGE_END + timedelta(days=31)),
+        )
+
+
 def test_cancel_assignment_clips_period_and_weekly_duty(admin, anna, assignment_managers):
     from app.core.db import db
 
