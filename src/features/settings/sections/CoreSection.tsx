@@ -199,7 +199,8 @@ function Usage({ data }: { data: CoreAccounts }) {
               <i className="nst-core-bar"><i style={{ width: `${Math.max(2, Math.round((total / max) * 100))}%`, }} /></i>
               <span className="nst-core-usage-sub">
                 {formatTokens(total)} токенов · из кэша {formatTokens(r.cachedTokens)}
-                {r.provider === 'gemini' ? (r.costUsd ? ` · ≈ $${r.costUsd.toFixed(2)}` : ' · цену считает Google') : ' · по подписке'}
+                {r.provider === 'gemini' ? (r.costUsd ? ` · ≈ $${r.costUsd.toFixed(2)}` : ' · цену считает Google')
+                  : r.provider === 'deepseek' ? ' · по ключу DeepSeek' : ' · по подписке'}
               </span>
             </span>
           </div>

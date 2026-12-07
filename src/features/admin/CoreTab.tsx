@@ -12,8 +12,8 @@ import { timeAgo } from './api';
  */
 
 const fail = (cause: unknown) => showToast(cause instanceof Error ? cause.message : 'Не получилось', 'error');
-const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', kimi: 'Kimi Code', browser: 'Браузер Obscura' };
-const PROVIDER_LABEL: Record<string, string> = { gemini: 'Gemini', claude: 'Claude', codex: 'GPT', kimi: 'Kimi' };
+const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', kimi: 'Kimi Code', deepseek: 'DeepSeek API', browser: 'Браузер Obscura' };
+const PROVIDER_LABEL: Record<string, string> = { gemini: 'Gemini', deepseek: 'DeepSeek', claude: 'Claude', codex: 'GPT', kimi: 'Kimi' };
 
 async function copy(text: string, what = 'Скопировано') {
   try { await navigator.clipboard.writeText(text); showToast(what, 'success'); } catch { showToast('Не удалось скопировать', 'error'); }
@@ -222,7 +222,7 @@ function CompanyUsage() {
             {rows.map((r) => (
               <tr key={`${r.userId}:${r.provider}`}>
                 <td>{r.name || r.userId}</td><td>{PROVIDER_LABEL[r.provider] || r.provider}</td><td>{r.runs}</td>
-                <td>{formatTokens(r.inputTokens + r.outputTokens)}</td><td>{r.provider === 'gemini' ? (r.costUsd ? `$${r.costUsd.toFixed(2)}` : '—') : 'подписка'}</td>
+                <td>{formatTokens(r.inputTokens + r.outputTokens)}</td><td>{r.provider === 'gemini' ? (r.costUsd ? `$${r.costUsd.toFixed(2)}` : '—') : r.provider === 'deepseek' ? 'по ключу' : 'подписка'}</td>
               </tr>
             ))}
           </tbody>

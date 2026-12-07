@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Нода «Ядра» Шара: личные агенты сотрудников (Claude Code, Codex, Gemini CLI, Kimi Code) на сервере компании.
+// Нода «Ядра» Шара: личные агенты сотрудников (Claude Code, Codex, Gemini CLI, Kimi Code, DeepSeek по API) на сервере
+// компании.
 //
 // Нода сама звонит в Шар — длинный опрос POST /api/core/node/poll (держит до 25 с, пока нет работы), так что ей не
 // нужен белый адрес. Задачи:
-//   run          ответить в чате «Ядра»: запустить CLI провайдера, поток событий → шаги, текст, ход работы, лимиты
+//   run          ответить в чате «Ядра»: запустить CLI провайдера или поговорить с его API, поток событий → шаги,
+//                текст, ход работы, лимиты
 //   login        войти в подписку человека (claude auth login / codex login --device-auth / kimi login) в его каталоге
 //   login_code   код со страницы входа Claude → в идущий вход
 //   login_cancel / logout
@@ -20,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.4.1"; // 1.4.1 — окна подписок Claude, GPT и Kimi их же запросом /usage; 1.4.0 — тёплые процессы Claude (caps: warm)
+const VERSION = "1.5.0"; // 1.5.0 — DeepSeek по ключу человека (HTTP API, инструменты через MCP); 1.4.1 — окна подписок Claude, GPT и Kimi их же запросом /usage; 1.4.0 — тёплые процессы Claude (caps: warm)
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -178,7 +180,9 @@ async function detectClis() {
     return [provider, res.code === 0 && version ? version.slice(0, 60) : ""];
   }));
   browser = findObscura();
-  return Object.fromEntries(versions.filter(([, version]) => version));
+  // DeepSeek работает по HTTP API — CLI у него нет, нужны только сеть и ключ человека. Но Шар отдаёт задачу ноде, у
+  // которой в clis есть провайдер (store.claim), поэтому «умею DeepSeek» нужно сказать явно, иначе ответ не придёт.
+  return { ...Object.fromEntries(versions.filter(([, version]) => version)), deepseek: "api" };
 }
 
 // Браузер для агентов — Obscura (MCP по stdio): страницы, формы, скриншоты. Ставит его установщик ноды; нет — агенты
@@ -432,6 +436,7 @@ function runProvider(job, dirs, resumeId, report, entry) {
   if (job.provider === "codex") return runCodex(job, dirs, resumeId, report, entry);
   if (job.provider === "gemini") return runGemini(job, dirs, resumeId, report, entry);
   if (job.provider === "kimi") return runKimi(job, dirs, resumeId, report, entry);
+  if (job.provider === "deepseek") return runDeepSeek(job, dirs, resumeId, report, entry);
   throw new Error(`Неизвестный агент ${job.provider}`);
 }
 
@@ -897,6 +902,12 @@ async function compactClaude(dirs, sessionId, focus) {
 async function compactCommand(job, dirs, report) {
   const key = `${job.provider}:${job.threadId}`;
   const session = readSessions(dirs)[key] || (job.resume ? { id: job.resume, context: 0 } : null);
+  if (job.provider === "deepseek") {
+    // У DeepSeek «сессия» — наш файл разговора (sessions.json его не знает): сжимать в нём нечего, начинаем заново.
+    dropDeepseekHistory(dirs, job.threadId);
+    report.send({ type: "session", id: "" });
+    return report.send({ type: "done", body: "Начал разговор заново: следующий ответ получит последние сообщения чата, а не всю прежнюю переписку." });
+  }
   if (!session) return report.send({ type: "done", body: "В этом чате ещё нечего сжимать: разговор с агентом не начинался." });
   const focus = String(job.prompt).replace(/^\/compact\s*/, "").replace(/[^\p{L}\p{N} .,:;()_\/-]+/gu, " ").trim().slice(0, 300);
   report.send({ type: "progress", phase: "сжимает контекст" });
@@ -1449,6 +1460,386 @@ function runGemini(job, dirs, resumeId, report, entry) {
   const prompt = job.images?.length ? `${base}\n\nКартинки из вложений: ${job.images.map((img) => `@${img.rel}`).join(" ")}` : base;
   return streamCli(CLI.gemini, args, { cwd: dirs.work, env, stdin: prompt, provider: "Gemini" }, entry, handle, state)
     .finally(() => { fs.rmSync(settings, { force: true }); fs.rmSync(system, { force: true }); });
+}
+
+// ── DeepSeek (ключ человека, HTTP API) ───────────────────────────────────────
+// У DeepSeek нет CLI — только официальный API, совместимый с OpenAI. Значит, нода разговаривает с моделью сама:
+// запрос потоком (SSE) и свой минимальный MCP-клиент для инструментов Шара. Человеку всё как у остальных агентов: те же
+// шаги, текст по мере печати, ход работы; права те же — ключ MCP на один ответ, а решения по режиму разрешений
+// по-прежнему принимает сервер (permissions.reason), журнал вызовов — у ключа.
+// Ключ человека приходит в задаче (job.apiKey) и живёт только в памяти этого запроса: на диск не пишем, в журнал не печатаем.
+
+const DEEPSEEK_API = "https://api.deepseek.com";
+// Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. Предел — от
+// зацикливания: страж (trackRepeat) ловит только одинаковые вызовы, а разные по кругу он не остановит.
+const DEEPSEEK_ROUNDS = 24;
+// DeepSeek не держит сессию (в отличие от CLI): историю разговора носим сами, файлом в каталоге человека.
+// Вызовы инструментов в историю не пишем — модель перечитает нужное через MCP, а контекст от них раздувается.
+const DEEPSEEK_HISTORY_TURNS = 40;
+const DEEPSEEK_HISTORY_CHARS = 60_000;
+// Результат инструмента модели отдаём целиком (документ читается весь), а в ленту — выжимку MAX_STEP_OUTPUT:
+// у CLI-агентов модель тоже получает полный результат, обрезается только показ человеку.
+const DEEPSEEK_TOOL_CHARS = 40_000;
+
+// Что сказать модели про инструменты: схема у неё одна и та же, а причина отсутствия инструментов — разная.
+const DEEPSEEK_TOOLS = {
+  ready: "Схемы всех инструментов Шара уже загружены в этом запросе: отдельного поиска инструментов (ToolSearch) здесь нет — вызывайте нужный сразу.",
+  none: "Инструменты Шара сейчас не подключились: отвечайте текстом, а если для задачи нужны «Офис», календарь или файлы — скажите, что доступ к ним сейчас недоступен, и не выдумывайте результат.",
+  unsupported: "Выбранная модель не умеет вызывать инструменты: ответьте текстом и предложите DeepSeek Chat, если человеку нужна работа с «Офисом».",
+};
+
+/**
+ * Минимальный MCP-клиент: JSON-RPC 2.0 поверх Streamable HTTP (MCP 2025-06-18). Именно так отвечает /api/mcp Шара —
+ * без сессий и без потока событий; личные MCP человека могут ответить потоком SSE, поэтому понимаем оба вида ответа.
+ * Протокол не выдумываем: initialize → notifications/initialized → tools/list → tools/call.
+ */
+function mcpServer(name, url, headers, signal) {
+  let nextId = 0;
+  const post = async (message) => {
+    const res = await fetch(url, {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers },
+      body: JSON.stringify(message),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!(res.headers.get("content-type") || "").includes("text/event-stream")) return res.json().catch(() => null);
+    // Поток: ответ на наш id — строка data: с этим id, дальше сервер поток закрывает.
+    const text = await res.text();
+    let answer = null;
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const message2 = JSON.parse(line.slice(5).trim());
+        if (message2.id === message.id) answer = message2;
+      } catch { /* строка потока не JSON — пропускаем */ }
+    }
+    return answer;
+  };
+  const request = async (method, params) => {
+    const answer = await post({ jsonrpc: "2.0", id: ++nextId, method, params });
+    if (!answer) throw new Error(`нет ответа на ${method}`);
+    if (answer.error) throw new Error(String(answer.error.message || "ошибка MCP"));
+    return answer.result || {};
+  };
+  return {
+    name,
+    async open() {
+      await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "shar-node", version: VERSION } });
+      await post({ jsonrpc: "2.0", method: "notifications/initialized" }).catch(() => undefined); // уведомление: ответа не ждём
+    },
+    async tools() {
+      return (await request("tools/list", {})).tools || [];
+    },
+    async call(tool, args) {
+      return await request("tools/call", { name: tool, arguments: args });
+    },
+  };
+}
+
+/** Результат инструмента → текст для модели и для шага в ленте. Картинки DeepSeek не читает: отмечаем их словами. */
+function mcpResultText(result) {
+  const parts = (Array.isArray(result?.content) ? result.content : []).map((part) =>
+    part?.type === "text" ? String(part.text ?? "") : part?.type === "image" ? "[картинка — показана человеку]" : "");
+  return parts.filter(Boolean).join("\n") || (result?.structuredContent ? JSON.stringify(result.structuredContent) : "");
+}
+
+function deepseekHistoryFile(dirs, threadId) {
+  return path.join(dirs.base, "deepseek", `${String(threadId || "no-thread").replace(/[^A-Za-z0-9_-]/g, "_")}.json`);
+}
+
+function readDeepseekHistory(dirs, threadId) {
+  try {
+    const data = JSON.parse(fs.readFileSync(deepseekHistoryFile(dirs, threadId), "utf8"));
+    return Array.isArray(data?.messages) ? data.messages.filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Хвост разговора для следующего хода: обрезаем по числу реплик и по объёму — но всегда с реплики человека,
+ *  иначе разговор начинался бы с ответа агента, и модель путалась бы, кому он отвечает. */
+function saveDeepseekHistory(dirs, threadId, messages) {
+  const trim = (list) => {
+    let tail = list.slice(-DEEPSEEK_HISTORY_TURNS);
+    while (tail.length && tail[0].role !== "user") tail = tail.slice(1);
+    while (tail.length > 1 && tail.reduce((n, m) => n + m.content.length, 0) > DEEPSEEK_HISTORY_CHARS) {
+      tail = tail.slice(1);
+      while (tail.length && tail[0].role !== "user") tail = tail.slice(1);
+    }
+    return tail;
+  };
+  const file = deepseekHistoryFile(dirs, threadId);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ messages: trim(messages) }), { mode: 0o600 });
+}
+
+function dropDeepseekHistory(dirs, threadId) {
+  fs.rmSync(deepseekHistoryFile(dirs, threadId), { force: true });
+}
+
+/** Сообщение человека для DeepSeek: только само сообщение и вложения — без папки «Готовые картинки»: у модели нет ни
+ *  оболочки, ни доступа к диску ноды, файлы ей доступны только вложениями-ссылками. */
+function deepseekPrompt(job) {
+  const parts = [];
+  if (job.attachments?.length) {
+    parts.push("## Вложения (ссылки в Шаре — их можно открыть инструментами)\n" + job.attachments.map((a) => `- ${a.name} (${a.type || "файл"}, ${a.size || 0} байт): ${absolute(a.url)}`).join("\n"));
+  }
+  parts.push(job.prompt || "");
+  return parts.filter(Boolean).join("\n\n");
+}
+
+/** Хвост чата от сервера — в системную часть и только пока своей истории нет: в файле разговора он не нужен, иначе
+ *  контекст раздувался бы ещё и собственным повтором на каждом следующем ходе. */
+function deepseekHistoryNote(job) {
+  if (!job.history?.length) return "";
+  return "## Разговор до этого\n" + job.history.map((m) => `${m.role === "user" ? "Человек" : m.actor || "Агент"}: ${m.text}`).join("\n\n");
+}
+
+function deepseekSystem(job, tools) {
+  // Схемы всех инструментов уже в запросе, а ToolSearch (его упоминает общий промпт, написанный под Claude) здесь нет:
+  // без этой поправки модель ищет несуществующий инструмент вместо того, чтобы сразу вызвать нужный.
+  return `${job.system || ""}\n\n${OFFICE_GUIDE}\n\n${tools}`;
+}
+
+/** Ошибка API — человеку одной фразой. Тело ответа разбираем: DeepSeek присылает {"error": {"message": …}}. */
+function deepseekError(status, raw) {
+  const text = stripAnsi(raw).trim();
+  let detail = "";
+  try {
+    const data = JSON.parse(text);
+    detail = String(data.error?.message || data.message || "");
+  } catch {
+    detail = text.slice(0, 200);
+  }
+  const known = {
+    401: "Ключ DeepSeek не принят — проверьте его в Настройки → Ядро",
+    402: "На счёте DeepSeek закончились деньги — пополните баланс или выберите другого агента",
+    422: "DeepSeek не принял параметры запроса",
+    429: "Слишком много запросов к DeepSeek — попробуйте через минуту",
+    503: "DeepSeek перегружен — попробуйте через минуту",
+  }[status];
+  if (known) return known;
+  return `DeepSeek ответил ${status}${detail ? `: ${detail}` : ""}`;
+}
+
+/**
+ * Один ответ модели потоком: текст и рассуждения — в ленту по мере печати, вызовы инструментов — накопленными.
+ * Возвращает { text, toolCalls, usage, finish }.
+ */
+async function deepseekChat(job, model, messages, tools, state, report, signal) {
+  const body = { model, messages, stream: true };
+  if (tools.length) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
+  const send = (extra) => fetch(`${DEEPSEEK_API}/chat/completions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${job.apiKey}`, "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ ...body, ...extra }),
+    signal,
+  });
+  // include_usage — расход в последнем событии потока; очень старый API этого поля не знает, тогда ответ важнее цифр.
+  let res = await send({ stream_options: { include_usage: true } });
+  if (res.status === 400) {
+    const raw = await res.text().catch(() => "");
+    if (!/stream_options|include_usage/i.test(raw)) throw Object.assign(new Error(deepseekError(400, raw)), { status: 400, body: raw });
+    res = await send({});
+  }
+  if (!res.ok) {
+    const raw = await res.text().catch(() => "");
+    throw Object.assign(new Error(deepseekError(res.status, raw)), { status: res.status, body: raw });
+  }
+  const calls = []; // вызовы по index: параметры приходят кусками и склеиваются здесь
+  let text = "";
+  let reasoning = "";
+  let usage = null;
+  let finish = "";
+  let thoughtAt = 0;
+  const feed = (payload) => {
+    if (!payload || payload === "[DONE]") return;
+    const data = JSON.parse(payload);
+    if (data.error) throw new Error(String(data.error.message || "DeepSeek вернул ошибку"));
+    if (data.usage) usage = data.usage;
+    const choice = (data.choices || [])[0];
+    if (!choice) return;
+    const delta = choice.delta || {};
+    // deepseek-reasoner печатает рассуждение отдельно: человек видит «думает», как у Claude и GPT, но не чаще 1,5 с.
+    if (delta.reasoning_content) {
+      reasoning += delta.reasoning_content;
+      if (Date.now() - thoughtAt > 1500) {
+        thoughtAt = Date.now();
+        report.send({ type: "progress", phase: "думает", reasoning: clip(reasoning.slice(-2000), 2000) });
+      }
+    }
+    if (delta.content) {
+      text += delta.content;
+      state.partial = text;
+      state.text = text.trim();
+      report.send({ type: "progress", body: state.partial, phase: "пишет" });
+    }
+    for (const call of delta.tool_calls || []) {
+      const index = Number(call.index) || 0;
+      const item = calls[index] || (calls[index] = { id: "", name: "", arguments: "" });
+      if (call.id) item.id = String(call.id);
+      if (call.function?.name) item.name += call.function.name;
+      if (call.function?.arguments) item.arguments += call.function.arguments;
+    }
+    if (choice.finish_reason) finish = String(choice.finish_reason);
+  };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("data:")) feed(trimmed.slice(5).trim());
+    }
+  }
+  if (buffer.trim().startsWith("data:")) feed(buffer.trim().slice(5).trim());
+  return { text, reasoning, toolCalls: calls.filter((call) => call.name), usage, finish };
+}
+
+async function runDeepSeek(job, dirs, resumeId, report, entry) {
+  // resumeId не нужен: разговор продолжается файлом истории в каталоге человека, а не сессией на сервере.
+  const model = job.model || "deepseek-chat";
+  const state = newState();
+  state.model = model;
+  report.send({ type: "progress", phase: "запускается", model });
+  if (!job.apiKey) {
+    state.failure = "Нет ключа DeepSeek — подключите его в Настройки → Ядро";
+    return state;
+  }
+  // Отмена из чата и общий таймаут рвут тот же запрос: у CLI это процесс (entry.child.kill), здесь — сигнал fetch.
+  const controller = new AbortController();
+  entry.child = { kill: () => controller.abort() };
+  const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; controller.abort(); }, RUN_TIMEOUT_MS);
+  const startedAt = Date.now();
+  try {
+    // MCP: Шар плюс личные серверы человека по HTTP (тот же протокол). Пакеты npx (stdio) DeepSeek не получает —
+    // процесса-хоста, как у CLI, у него нет.
+    const servers = [];
+    if (job.mcp?.url && job.mcp?.token) {
+      servers.push(mcpServer("shar", absolute(job.mcp.url), { Authorization: `Bearer ${job.mcp.token}` }, controller.signal));
+    }
+    for (const m of extraMcp(job)) if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
+    const tools = []; // схемы для API
+    const owners = new Map(); // имя функции в запросе → { server, tool }: у личных серверов имена с префиксом
+    for (const server of servers) {
+      try {
+        await server.open();
+        for (const tool of await server.tools()) {
+          const name = (server.name === "shar" ? tool.name : `${server.name}__${tool.name}`).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+          if (owners.has(name)) continue;
+          owners.set(name, { server, tool: tool.name });
+          tools.push({ type: "function", function: { name, description: String(tool.description || tool.name),
+            parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } });
+        }
+      } catch (error) {
+        log(`задача ${job.id}: MCP «${server.name}» не подключился — ${error.message || error}`);
+      }
+    }
+    let toolsOn = tools.length > 0;
+    const history = readDeepseekHistory(dirs, job.threadId);
+    const prompt = deepseekPrompt(job);
+    const note = history.length ? "" : deepseekHistoryNote(job);
+    // Системную часть шлём на каждый ход: сессии у API нет, кэш DeepSeek считает сам по стабильному началу запроса.
+    const messages = [{ role: "system", content: `${deepseekSystem(job, toolsOn ? DEEPSEEK_TOOLS.ready : DEEPSEEK_TOOLS.none)}${note ? `\n\n${note}` : ""}` },
+      ...history.map((m) => ({ role: m.role, content: m.content })), { role: "user", content: prompt }];
+    const totals = { input: 0, cached: 0, output: 0, thinking: 0, context: 0 };
+    let rounds = 0;
+    let finished = false;
+    while (rounds < DEEPSEEK_ROUNDS) {
+      if (entry.stopped || state.failure) break;
+      rounds += 1;
+      state.partial = ""; // текст этого раунда (прошлый уже лёг шагом в ленту)
+      state.text = "";
+      let turn;
+      try {
+        turn = await deepseekChat(job, model, messages, toolsOn ? tools : [], state, report, controller.signal);
+      } catch (error) {
+        // Модель без вызовов инструментов (на tools DeepSeek Reasoner отвечает 400) — отвечаем текстом, разговор не рвём.
+        if (toolsOn && error.status === 400 && /tool|function/i.test(String(error.body || ""))) {
+          toolsOn = false;
+          messages[0] = { role: "system", content: `${deepseekSystem(job, DEEPSEEK_TOOLS.unsupported)}${note ? `\n\n${note}` : ""}` };
+          log(`задача ${job.id}: ${model} без вызовов инструментов — продолжаю без них`);
+          rounds -= 1;
+          continue;
+        }
+        throw error;
+      }
+      if (turn.usage) {
+        const u = turn.usage;
+        totals.input += Number(u.prompt_tokens) || 0;
+        totals.cached += Number(u.prompt_cache_hit_tokens) || 0;
+        totals.output += Number(u.completion_tokens) || 0;
+        totals.thinking += Number(u.completion_tokens_details?.reasoning_tokens) || 0;
+        totals.context = Number(u.prompt_tokens) || totals.context; // контекст — размер последнего запроса
+      }
+      if (state.failure) break; // страж зацикливания остановил ответ во время вызова инструмента
+      if (!turn.toolCalls.length) {
+        state.text = String(turn.text || "").trim();
+        if (turn.finish === "length") report.send({ type: "progress", phase: "ответ обрезан по лимиту" });
+        finished = true;
+        break;
+      }
+      if (String(turn.text || "").trim()) addStep(state, { kind: "text", text: clip(turn.text.trim(), MAX_STEP_TEXT) }, report);
+      state.partial = "";
+      for (const [i, call] of turn.toolCalls.entries()) call.id ||= `call_${rounds}_${i}`;
+      // По протоколу OpenAI сообщение ассистента с вызовами идёт перед их результатами — иначе API отвергнет запрос.
+      // Пустой content при вызовах не передаём: часть API такой текст отвергает.
+      messages.push({ role: "assistant", ...(turn.text ? { content: turn.text } : {}),
+        tool_calls: turn.toolCalls.map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments || "{}" } })) });
+      for (const call of turn.toolCalls) {
+        if (entry.stopped || state.failure) break;
+        const name = toolLabel(call.name);
+        let args = {};
+        try { args = call.arguments ? JSON.parse(call.arguments) : {}; } catch { /* параметры не JSON — скажет сам инструмент */ }
+        const step = addStep(state, { kind: "tool", name, hint: hintOf(name, args), input: clip(call.arguments || "", MAX_STEP_INPUT), at: Date.now() }, report, entry);
+        report.send({ type: "progress", phase: HINTS[name]?.toLowerCase() || "работает", body: "" });
+        let output = "";
+        let failed = false;
+        try {
+          const owner = owners.get(call.name);
+          if (!owner) throw new Error(`инструмент ${name} в этом запуске не подключён`);
+          const result = await owner.server.call(owner.tool, args);
+          output = mcpResultText(result);
+          failed = Boolean(result?.isError);
+        } catch (error) {
+          // Ошибку инструмента модель должна увидеть и поправиться (как у CLI), а не получить оборванный ответ.
+          output = `Не получилось: ${error?.message || error}`;
+          failed = true;
+        }
+        if (step) {
+          step.output = clip(output, MAX_STEP_OUTPUT);
+          step.is_error = failed;
+          step.ms = Date.now() - step.at;
+          delete step.at;
+        }
+        report.send({ type: "progress", steps: state.steps, phase: "думает" });
+        messages.push({ role: "tool", tool_call_id: call.id, content: clip(output || "(пусто)", DEEPSEEK_TOOL_CHARS) });
+      }
+    }
+    if (!finished && !state.failure && !entry.stopped) state.failure = `DeepSeek не закончил ответ за ${DEEPSEEK_ROUNDS} раундов — остановлен`;
+    state.contextTokens = totals.context;
+    state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
+      thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds };
+    // Разговор продолжается: храним текст обеих сторон. Неудачный ход не запоминаем — его повторят как новый.
+    if (!state.failure && state.text) {
+      saveDeepseekHistory(dirs, job.threadId, [...history, { role: "user", content: prompt }, { role: "assistant", content: state.text }]);
+    }
+    return state;
+  } catch (error) {
+    // Отмена, таймаут и страж зацикливания уже объяснены в state — причину не подменяем.
+    if (state.failure || entry.stopped || error?.name === "AbortError") return state;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ── вход в подписки ──────────────────────────────────────────────────────────

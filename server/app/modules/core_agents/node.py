@@ -145,7 +145,8 @@ def _agent_hash() -> str:
 
 
 # GPT получает встроенную генерацию картинок с 1.2.4; Kimi восстанавливает MCP при продолжении диалога с 1.2.2.
-PROVIDER_MIN_VERSION = {"gemini": (1, 1, 0), "codex": (1, 2, 4), "kimi": (1, 2, 2)}
+# DeepSeek появился в 1.5.0: до неё нода не умеет говорить с ним по HTTP и не сообщает о нём в clis.
+PROVIDER_MIN_VERSION = {"gemini": (1, 1, 0), "codex": (1, 2, 4), "kimi": (1, 2, 2), "deepseek": (1, 5, 0)}
 
 
 def _version(node: dict) -> tuple:
