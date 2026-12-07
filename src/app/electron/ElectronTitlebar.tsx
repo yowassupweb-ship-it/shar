@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { BellRing, Check, Copy, Minus, MoreVertical, PhoneCall, RefreshCw, RotateCw, Search, Square, X } from 'lucide-react';
+import { BellRing, Check, Copy, Minus, MoreVertical, PhoneCall, RefreshCw, RotateCw, Square, X } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { isNotifications, useChatStore } from '@/features/chat';
 import { openSpotlight } from '@/features/spotlight';
 import { links } from '@/shared/navigation/routes';
@@ -128,7 +129,7 @@ export default function ElectronTitlebar() {
       </div>
 
       <button type="button" className="ntb-search" onClick={openSpotlight} title="Поиск по всему Шару — чаты, люди, документы, задачи, файлы, история (Ctrl+K)" aria-label="Поиск по Шару">
-        <Search size={13} aria-hidden="true" />
+        <SearchIcon size={13} aria-hidden="true" />
         <span>Поиск по Шару</span>
         <kbd>Ctrl K</kbd>
       </button>

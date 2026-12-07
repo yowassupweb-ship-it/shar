@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Check, FolderPlus, MoreHorizontal, Palette, Pencil, Search, Share2, Trash2, Users } from 'lucide-react';
+import { Check, FolderPlus, MoreHorizontal, Palette, Pencil, Share2, Trash2, Users } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
@@ -219,7 +220,7 @@ export function FolderShareSheet({ list, onClose }: { list: TaskList; onClose: (
     >
       <p className="nx-hint">Кому открыта папка, тот видит все её задачи. «Просмотр» — только читать, «Правка» — ещё менять задачи и добавлять свои.</p>
       <label className="nx-field" data-variant="filter">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <span className="nx-sr">Найти сотрудника</span>
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти сотрудника" autoComplete="off" />
       </label>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { Cloud, ExternalLink, Link2, Paperclip, Search, X } from 'lucide-react';
+import { Cloud, ExternalLink, Link2, Paperclip, X } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { KindIcon } from '@/features/workspace';
 import { internalPath, links } from '@/shared/navigation/routes';
 import { Sheet } from '@/shared/ui/overlay';
@@ -103,7 +104,7 @@ export function AttachPicker({ source, onPick, onClose }: { source: 'office' | '
   return (
     <Sheet title={source === 'office' ? 'Прикрепить материал из «Офиса»' : 'Прикрепить файл из «Файлов»'} onClose={onClose}>
       <label className="nx-field" data-variant="filter">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <span className="nx-sr">Найти</span>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} autoFocus autoComplete="off"
           placeholder={source === 'office' ? 'Название или слова из текста' : 'Имя файла'} />

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Folder, Link2, Pencil, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Folder, Link2, Pencil} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { chatTitle, displayName, isFavorites, isGroupChat, isNotifications, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -146,7 +147,7 @@ export function AccessSheet({ item, kind, onClose, onDone }: {
     >
       <p className="nx-hint">Нажмите на человека: просмотр → редактирование → без доступа.</p>
       <label className="nx-field" data-variant="filter">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <span className="nx-sr">Найти сотрудника</span>
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти сотрудника" autoComplete="off" />
       </label>
@@ -260,7 +261,7 @@ export function SendSheet({ item, access, onClose, onDone }: {
     return (
       <Sheet title={`Отправить «${item.name}»`} onClose={onClose}>
         <label className="nx-field" data-variant="filter">
-          <Search size={14} aria-hidden="true" />
+          <SearchIcon size={14} aria-hidden="true" />
           <span className="nx-sr">Найти чат</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти чат" autoComplete="off" autoFocus />
         </label>

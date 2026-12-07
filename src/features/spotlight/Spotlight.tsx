@@ -4,7 +4,8 @@ import { closeSpotlight, openSpotlight, useSpotlight } from './store';
 import { FileIcon, defaultStyles, type FileIconProps } from 'react-file-icon';
 import { thumbUrl } from '@/shared/ui/media';
 import { attachmentUrl } from '@/shared/ui/format';
-import { Clock, CornerDownLeft, FileText, Folder, RefreshCw, Search, Shield, Trash2, X, Zap } from 'lucide-react';
+import { Clock, CornerDownLeft, FileText, Folder, RefreshCw, Shield, Trash2, X, Zap } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { isImageIcon } from '@/shared/ui/CoreIcon';
 import {
   chatTitle, isFavorites, isGroupChat, isNotifications, lastActivity, otherParticipant, requestJump, useChatStore,
@@ -424,7 +425,7 @@ function SpotlightDialog() {
     <div className="nx-scrim nsp-scrim" data-kind="spotlight" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="nsp" role="dialog" aria-modal="true" aria-label="Поиск по Шару" onKeyDown={onKeyDown}>
         <div className="nsp-field">
-          <Search size={18} aria-hidden="true" />
+          <SearchIcon size={18} aria-hidden="true" />
           <input
             ref={inputRef}
             value={query}

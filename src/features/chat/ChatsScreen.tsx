@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import Splitter from '@/shared/ui/Splitter';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 import ChatsPanel from './ChatsPanel';
 import Conversation from './Conversation';
 import { openChat, setPanel, useChatStore } from './store';
@@ -148,7 +149,7 @@ export default function ChatsScreen() {
       ) : (
         <section className="cxn-main" aria-label="Переписка">
           <div className="nx-state cxn-empty">
-            <img src="/icons/nav-v2/new.png?v=3" alt="" width={72} height={72} draggable={false} />
+            <SectionGlyph id="chats" size={72} />
             <h2>Выберите чат</h2>
             <p>Переписка откроется здесь.</p>
           </div>

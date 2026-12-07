@@ -2,8 +2,9 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { markdownExtensions } from './extensions';
 import {
-  Bold, Code, Heading1, Heading2, Heading3, ImagePlus, Italic, Link as LinkIcon, List, ListChecks, ListOrdered, Pilcrow, Quote, Redo2, Strikethrough, Undo2,
-} from 'lucide-react';
+  FmtBold, FmtBullets, FmtChecklist, FmtCode, FmtHeading1, FmtHeading2, FmtHeading3, FmtImage, FmtItalic,
+  FmtLink, FmtNumbers, FmtParagraph, FmtQuote, FmtRedo, FmtStrike, FmtUndo,
+} from './formatIcons';
 import { fromEditorMarkdown, toEditorMarkdown } from './paragraphs';
 import './visual.css';
 
@@ -157,25 +158,25 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     <div className="nve" data-readonly={readOnly || undefined}>
       {showBar && !readOnly && (
       <div className="nve-bar" role="toolbar" aria-label="Форматирование">
-        {btn('Заголовок 1', <Heading1 size={16} />, () => chain().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}
-        {btn('Заголовок 2', <Heading2 size={16} />, () => chain().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}
-        {btn('Заголовок 3', <Heading3 size={16} />, () => chain().toggleHeading({ level: 3 }).run(), editor.isActive('heading', { level: 3 }))}
-        {btn('Обычный текст', <Pilcrow size={16} />, () => chain().setParagraph().run(), editor.isActive('paragraph'))}
+        {btn('Заголовок 1', <FmtHeading1 size={18} />, () => chain().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}
+        {btn('Заголовок 2', <FmtHeading2 size={18} />, () => chain().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}
+        {btn('Заголовок 3', <FmtHeading3 size={18} />, () => chain().toggleHeading({ level: 3 }).run(), editor.isActive('heading', { level: 3 }))}
+        {btn('Обычный текст', <FmtParagraph size={18} />, () => chain().setParagraph().run(), editor.isActive('paragraph'))}
         <span className="nve-sep" aria-hidden="true" />
-        {btn('Жирный (Ctrl+B)', <Bold size={16} />, () => chain().toggleBold().run(), editor.isActive('bold'))}
-        {btn('Курсив (Ctrl+I)', <Italic size={16} />, () => chain().toggleItalic().run(), editor.isActive('italic'))}
-        {btn('Зачёркнутый', <Strikethrough size={16} />, () => chain().toggleStrike().run(), editor.isActive('strike'))}
-        {btn('Код', <Code size={16} />, () => chain().toggleCode().run(), editor.isActive('code'))}
+        {btn('Жирный (Ctrl+B)', <FmtBold size={18} />, () => chain().toggleBold().run(), editor.isActive('bold'))}
+        {btn('Курсив (Ctrl+I)', <FmtItalic size={18} />, () => chain().toggleItalic().run(), editor.isActive('italic'))}
+        {btn('Зачёркнутый', <FmtStrike size={18} />, () => chain().toggleStrike().run(), editor.isActive('strike'))}
+        {btn('Код', <FmtCode size={18} />, () => chain().toggleCode().run(), editor.isActive('code'))}
         <span className="nve-sep" aria-hidden="true" />
-        {btn('Чек-лист', <ListChecks size={16} />, () => blockChain().toggleTaskList().run(), editor.isActive('taskList'))}
-        {btn('Список', <List size={16} />, () => blockChain().toggleBulletList().run(), editor.isActive('bulletList'))}
-        {btn('Нумерованный список', <ListOrdered size={16} />, () => blockChain().toggleOrderedList().run(), editor.isActive('orderedList'))}
-        {btn('Цитата', <Quote size={16} />, () => blockChain().toggleBlockquote().run(), editor.isActive('blockquote'))}
-        {btn('Ссылка', <LinkIcon size={16} />, setLink, editor.isActive('link'))}
-        {uploadImage && btn('Картинка', <ImagePlus size={16} />, pickImage)}
+        {btn('Чек-лист', <FmtChecklist size={18} />, () => blockChain().toggleTaskList().run(), editor.isActive('taskList'))}
+        {btn('Список', <FmtBullets size={18} />, () => blockChain().toggleBulletList().run(), editor.isActive('bulletList'))}
+        {btn('Нумерованный список', <FmtNumbers size={18} />, () => blockChain().toggleOrderedList().run(), editor.isActive('orderedList'))}
+        {btn('Цитата', <FmtQuote size={18} />, () => blockChain().toggleBlockquote().run(), editor.isActive('blockquote'))}
+        {btn('Ссылка', <FmtLink size={18} />, setLink, editor.isActive('link'))}
+        {uploadImage && btn('Картинка', <FmtImage size={18} />, pickImage)}
         <span className="nve-sep" aria-hidden="true" />
-        {btn('Отменить (Ctrl+Z)', <Undo2 size={16} />, () => chain().undo().run(), false, !editor.can().undo())}
-        {btn('Повторить (Ctrl+Shift+Z)', <Redo2 size={16} />, () => chain().redo().run(), false, !editor.can().redo())}
+        {btn('Отменить (Ctrl+Z)', <FmtUndo size={18} />, () => chain().undo().run(), false, !editor.can().undo())}
+        {btn('Повторить (Ctrl+Shift+Z)', <FmtRedo size={18} />, () => chain().redo().run(), false, !editor.can().redo())}
         {extraTools && extraTools.length > 0 && <span className="nve-sep" aria-hidden="true" />}
         {extraTools?.map((t) => btn(t.title, t.icon, t.onClick))}
       </div>

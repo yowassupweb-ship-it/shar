@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import {
-  Bot, CalendarPlus, CheckSquare, FileText, Folder, MessageSquarePlus, MessagesSquare, PenSquare, Search, Settings, Users,
+  Bot, CalendarPlus, CheckSquare, FileText, Folder, MessageSquarePlus, MessagesSquare, PenSquare, Settings, Users,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { useMail } from '@/features/mail/api';
 import { createOffice, openSpotlight } from '@/features/spotlight';
 import { KIND_LIST, KINDS } from '@/features/workspace/kinds';
@@ -37,7 +38,7 @@ export default function SectionMenu({ id, anchor, onClose }: { id: SectionId; cu
   } else if (id === 'calendar') {
     body = item(<CalendarPlus size={15} />, 'Новое событие', () => requestIntent('new-event', paths.calendar));
   } else if (id === 'contacts') {
-    body = item(<Search size={15} />, 'Найти человека', () => openSpotlight());
+    body = item(<SearchIcon size={15} />, 'Найти человека', () => openSpotlight());
   } else if (id === 'mail') {
     body = item(<PenSquare size={15} />, 'Написать письмо', () => { useMail.setState({ pendingCompose: { to: [] } }); navigate(paths.mail); });
   } else if (id === 'files') {
@@ -53,7 +54,7 @@ export default function SectionMenu({ id, anchor, onClose }: { id: SectionId; cu
   } else if (id === 'more') {
     body = (
       <>
-        {item(<Search size={15} />, 'Поиск по Шару', () => openSpotlight())}
+        {item(<SearchIcon size={15} />, 'Поиск по Шару', () => openSpotlight())}
         {item(<Settings size={15} />, 'Настройки', () => navigate(paths.settings))}
         {item(<FileText size={15} />, 'Инструкция', () => navigate(paths.guide))}
       </>

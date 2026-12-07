@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { ArrowUpRight, PanelBottom, PanelBottomClose, Pin, PinOff, Search } from 'lucide-react';
+import { ArrowUpRight, PanelBottom, PanelBottomClose, Pin, PinOff} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { isImageIcon } from '@/shared/ui/CoreIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { ThemePicker } from '@/shared/theme/ThemePicker';
@@ -68,7 +69,7 @@ function ToolTile({ t, pinned, count, onMenu }: { t: Tool; pinned: boolean; coun
       {...press}
     >
       <span className="nmo-icon" data-image={isImageIcon(Icon) || undefined} style={{ '--a': t.tint[0], '--b': t.tint[1] } as CSSProperties} aria-hidden="true">
-        <Icon size={isImageIcon(Icon) ? 60 : 30} strokeWidth={1.8} />
+        <Icon size={isImageIcon(Icon) ? 60 : 44} strokeWidth={1.8} />
         {t.external && <ArrowUpRight className="nmo-ext" size={12} strokeWidth={2.6} />}
         {count > 0 && <span className="nx-count nmo-badge" aria-label={`Ждут внимания: ${count}`}>{count > 99 ? '99+' : count}</span>}
       </span>
@@ -162,7 +163,7 @@ export default function MoreScreen() {
           <h2 id="nmo-tools">{q ? 'Найдено' : 'Инструменты'}</h2>
           {rest.length === 0 ? (
             <div className="nx-state nmo-empty">
-              <Search size={24} aria-hidden="true" />
+              <SearchIcon size={24} aria-hidden="true" />
               <p>{q ? 'Такого инструмента нет — или он вам не выдан.' : 'Все ваши инструменты закреплены наверху.'}</p>
             </div>
           ) : (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
-import { AlertCircle, ChevronLeft, ChevronRight, Download, MessageSquareText, RotateCw, Search, PenLine } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Download, MessageSquareText, RotateCw, PenLine } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
 import { SearchField } from '@/shared/ui/SearchField';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -255,7 +256,7 @@ export function ChatFiles({ lead, chat, onBack, onSwitch, days = false, source =
           </div>
         ) : !media.length && !docs.length ? (
           <div className="nx-state">
-            <Search size={28} aria-hidden="true" />
+            <SearchIcon size={28} aria-hidden="true" />
             <h2>{q || filter !== 'all' ? 'Ничего не нашёл' : 'Файлов нет'}</h2>
             <p>{q || filter !== 'all' ? 'Попробуйте другой запрос или снимите фильтр.' : 'В этом чате ещё ничего не присылали.'}</p>
           </div>

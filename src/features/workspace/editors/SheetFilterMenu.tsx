@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownAZ, ArrowUpZA, Search } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpZA} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { columnValues, readFilters, type FilterColumn } from '../sheet/filter';
 import { colName, type Book, type Sheet } from '../sheet/model';
 
@@ -53,7 +54,7 @@ export function FilterMenu({ col, x, y, book, sheet, onClose, onApply, onSort }:
         <button type="button" className="fsh-fmenu-link" onClick={() => { setChecked(new Set()); setWithBlank(false); }}>Очистить</button>
       </div>
       <label className="fsh-fmenu-search">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти значение" autoFocus />
       </label>
       <div className="fsh-fmenu-list">

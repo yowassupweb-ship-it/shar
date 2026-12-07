@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { Spinner } from '@/shared/ui/Spinner';
@@ -320,7 +321,7 @@ export default function PdfViewer({ url, name }: { url: string; name: string }) 
         <button type="button" className="npv-zoom" aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')} title="По ширине панели (Ctrl + 0)">{percent}%</button>
         <button type="button" className="nx-icon-btn" onClick={() => zoomBy(1.2)} aria-label="Увеличить" title="Увеличить (Ctrl + +)"><Plus size={16} /></button>
         <span className="npv-grow" />
-        <button type="button" className="nx-icon-btn" onClick={() => setFindOpen((v) => !v)} aria-pressed={findOpen} aria-label="Поиск по документу" title="Поиск (Ctrl + F)"><Search size={16} /></button>
+        <button type="button" className="nx-icon-btn" onClick={() => setFindOpen((v) => !v)} aria-pressed={findOpen} aria-label="Поиск по документу" title="Поиск (Ctrl + F)"><SearchIcon size={16} /></button>
       </div>
       {findOpen && (
         <div className="npv-find">

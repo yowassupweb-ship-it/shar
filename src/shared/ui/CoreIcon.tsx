@@ -1,4 +1,4 @@
-import { forwardRef } from 'react';
+import { forwardRef, type SVGProps } from 'react';
 import { Atom, type LucideIcon, type LucideProps } from 'lucide-react';
 
 const SRC = '/icons/nav-v2/core.png?v=8';
@@ -66,3 +66,29 @@ export const SettingsIcons = {
 
 /** Мини-версия знака «Ядра» — линейный атом: пункты меню, мелкие кнопки и подписи, где объёмная картинка не к месту. */
 export const CoreMini: LucideIcon = Atom;
+
+/**
+ * Тот же атом, но своим контуром: в нижней панели рядом с контурными значками разделов объёмная картинка
+ * выглядела инородно. Цвет — currentColor, поэтому кнопка «Агент» красит его как текст (и акцентом, когда открыта).
+ */
+export function CoreContour({ size = 16, ...rest }: SVGProps<SVGSVGElement> & { size?: number }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.65}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...rest}
+    >
+      <ellipse cx="12" cy="12" rx="10.55" ry="4.15" transform="rotate(-45 12 12)" />
+      <ellipse cx="12" cy="12" rx="10.55" ry="4.15" transform="rotate(45 12 12)" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

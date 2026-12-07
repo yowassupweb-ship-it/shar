@@ -3,15 +3,16 @@ import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle, CalendarDays, CalendarX, Check, ChevronRight, CircleCheck, CircleDot, Copy, ExternalLink, Flag, FolderPlus, FolderTree, Inbox, Link2, ListTree,
-  MessageSquare, MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, Search, SquareCheck, Trash2, Unlink, Users, X,
+  MessageSquare, MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, SquareCheck, Trash2, Unlink, Users, X,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { displayName, useChatStore } from '@/features/chat';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
 import { SearchField } from '@/shared/ui/SearchField';
-import { SectionIcon } from '@/shared/ui/SectionIcon';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 import { useLongPress } from '@/shared/ui/useLongPress';
 import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
@@ -546,7 +547,7 @@ export default function TasksScreen() {
   } else if (!base.length && grouping !== 'folder') {
     body = (
       <div className="nx-state">
-        {deferred ? <Search size={28} aria-hidden="true" /> : <SectionIcon name="todo" size={64} />}
+        {deferred ? <SearchIcon size={28} aria-hidden="true" /> : <SectionGlyph id="tasks" size={64} />}
         <h2>{deferred ? 'Ничего не нашёл' : 'Задач нет'}</h2>
         <p>{deferred ? 'Ищу по названию и тексту задачи.' : 'Новая задача — кнопка «Задача» сверху.'}</p>
       </div>
@@ -674,7 +675,7 @@ export default function TasksScreen() {
       ) : (
         <section className="ntd ntd-none" aria-label="Задача">
           <div className="nx-state ntd-empty-state">
-            <SectionIcon name="todo" size={72} />
+            <SectionGlyph id="tasks" size={72} />
             <h2>{activeId && phase !== 'ready' ? 'Загружаю задачу' : 'Выберите задачу'}</h2>
             <p>Задача — это документ: заголовок, описание и чек-лист. Большая задача из этапов — папка с задачами внутри.</p>
           </div>

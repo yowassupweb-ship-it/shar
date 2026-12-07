@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
-  Car, Cat, Clock, Dumbbell, Flag, GlassWater, Hand, Hash, Heart, Lightbulb, Plane, Plus, Search, Smile, Trash2,
+  Car, Cat, Clock, Dumbbell, Flag, GlassWater, Hand, Hash, Heart, Lightbulb, Plane, Plus, Smile, Trash2,
   Users, UtensilsCrossed, X,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import AnimatedSticker from '@/features/chat/bubbles/AnimatedSticker';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { EMOJI_CATEGORIES, QUICK_REACTIONS, searchEmoji, type EmojiItem } from '@/shared/emoji/emojiData';
@@ -82,7 +83,7 @@ export function EmojiTab() {
     <>
       <div className="cxe-search">
         <label className="nx-field" data-variant="filter">
-          <Search size={14} aria-hidden="true" />
+          <SearchIcon size={14} aria-hidden="true" />
           <span className="nx-sr">Поиск эмодзи</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Поиск эмодзи" />
           {query && (

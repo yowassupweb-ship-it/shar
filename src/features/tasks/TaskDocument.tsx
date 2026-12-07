@@ -1,14 +1,16 @@
 import { createPortal } from 'react-dom';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
-  AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ChevronRight, Cloud, FileText, Flag, FolderClosed, FolderPlus, MessageSquare, History, Link2, MoreHorizontal, Paperclip,
-  Repeat, Search, SlidersHorizontal, Trash2, UserPlus,
+  AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ChevronRight, Cloud, FileText, Flag, FolderClosed, FolderPlus, History, Link2, MoreHorizontal, Paperclip,
+  Repeat, SlidersHorizontal, Trash2, UserPlus,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
 import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
 import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
+import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { askConfirm, Menu, MenuItem, overlayRoot, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import {
   assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
@@ -546,7 +548,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         {!draft && (
           <button type="button" className="nx-icon-btn ntd-cm-btn" aria-pressed={cmOpen} onClick={() => setCmOpen(!cmOpen)}
             title={cmOpen ? 'Скрыть комментарии' : 'Комментарии (выделите текст и Ctrl+Alt+M)'} aria-label="Комментарии">
-            <MessageSquare size={18} aria-hidden="true" />
+            <CommentIcon size={18} />
             {comments.open.length > 0 && <span className="ntd-cm-count">{comments.open.length}</span>}
           </button>
         )}
@@ -823,7 +825,7 @@ function PeopleSheet({ title, single, selected, onClose, onSave }: { title: stri
       )}
     >
       <label className="nx-field" data-variant="filter">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <span className="nx-sr">Найти сотрудника</span>
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти сотрудника" autoComplete="off" autoFocus />
       </label>

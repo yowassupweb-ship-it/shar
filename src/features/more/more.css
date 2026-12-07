@@ -41,20 +41,22 @@
 
 /* Иконка — «скруглённый квадрат» с градиентом и мягким бликом сверху, как у
    приложений macOS. */
+/* Инструмент — контурный значок без цветной плитки: подложку даёт сама плитка при наведении,
+   открытый инструмент — акцентом. Объёмные картинки с градиентами остались позади. */
 .nmo-icon {
   position: relative;
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
+  width: 64px;
+  height: 64px;
   border-radius: 15px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 55%),
-    linear-gradient(145deg, var(--a), var(--b));
-  color: var(--on-media);
-  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .25);
-  transition: transform var(--duration-fast) var(--ease-out);
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+  transition: transform var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
+@media (hover: hover) { .nmo-tile:hover .nmo-icon { color: var(--text-main); } }
+.nmo-tile:hover { background: color-mix(in srgb, var(--text-main) 7%, transparent); }
 .nmo-icon svg { filter: none; }
 .nmo-ext {
   position: absolute;

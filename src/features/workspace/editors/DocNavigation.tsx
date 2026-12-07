@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { ListTree, Search } from 'lucide-react';
+import { ListTree} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 
 /** Навигация читает модель, поэтому видит и заголовки за пределами экрана. */
 export function DocNavigation({ editor, pages, onFind }: { editor: Editor; pages: number; onFind: () => void }) {
@@ -47,7 +48,7 @@ export function DocNavigation({ editor, pages, onFind }: { editor: Editor; pages
       </details>
       <span>Страниц: {pages.toLocaleString('ru-RU')}</span>
       <span title={`Знаков с пробелами: ${info.characters.toLocaleString('ru-RU')}`}>Слов: {info.words.toLocaleString('ru-RU')}</span>
-      <button type="button" className="fdoc-find-trigger" onClick={onFind} title="Найти в документе (Ctrl+F)"><Search size={15} aria-hidden="true" /><span>Найти</span></button>
+      <button type="button" className="fdoc-find-trigger" onClick={onFind} title="Найти в документе (Ctrl+F)"><SearchIcon size={15} aria-hidden="true" /><span>Найти</span></button>
     </div>
   );
 }

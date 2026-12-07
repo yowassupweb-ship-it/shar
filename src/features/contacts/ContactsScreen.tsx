@@ -1,9 +1,10 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
-import { AlertCircle, Check, ChevronDown, Plus, RotateCw, Search, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Plus, RotateCw, Users } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { useShellOptions } from '@/shared/shell/ShellContext';
 import { SearchField } from '@/shared/ui/SearchField';
-import { SectionIcon } from '@/shared/ui/SectionIcon';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -220,7 +221,7 @@ export default function ContactsScreen() {
     } else if (!pFiltered.length) {
       body = (
         <div className="nx-state">
-          {deferred ? <Search size={28} aria-hidden="true" /> : <Users size={28} aria-hidden="true" />}
+          {deferred ? <SearchIcon size={28} aria-hidden="true" /> : <Users size={28} aria-hidden="true" />}
           <h2>{deferred ? 'Ничего не нашёл' : 'Своих контактов пока нет'}</h2>
           <p>{deferred ? 'Ищу по имени, организации, телефону, почте и заметке.' : 'Добавьте клиента или подрядчика — и откройте его тем, кому он нужен.'}</p>
           {!deferred && <button type="button" className="nx-primary" onClick={() => setEditor({ contact: null })}><Plus size={15} aria-hidden="true" /> Новый контакт</button>}
@@ -244,7 +245,7 @@ export default function ContactsScreen() {
   } else if (!shown) {
     body = (
       <div className="nx-state">
-        {deferred ? <Search size={28} aria-hidden="true" /> : <Users size={28} aria-hidden="true" />}
+        {deferred ? <SearchIcon size={28} aria-hidden="true" /> : <Users size={28} aria-hidden="true" />}
         <h2>{deferred ? 'Никого не нашёл' : onlineOnly ? 'Сейчас никого нет в сети' : 'Здесь пока никого'}</h2>
         <p>{deferred ? 'Ищу по имени, должности, почте и отделу — попробуйте иначе.' : 'Снимите фильтры, чтобы увидеть всех сотрудников.'}</p>
         <button type="button" className="nx-ghost" onClick={() => { setQuery(''); setOnlineOnly(false); setDept(null); }}>Сбросить фильтры</button>
@@ -340,7 +341,7 @@ export default function ContactsScreen() {
           ) : (
             <section className="ctd" aria-label="Карточка контакта">
               <div className="nx-state ctd-empty-state">
-                <SectionIcon name="contacts" size={72} />
+                <SectionGlyph id="contacts" size={72} />
                 <h2>Выберите контакт</h2>
                 <p>Свои контакты видите вы и те, кому вы их откроете: людям или целым отделам — как документы.</p>
               </div>
@@ -351,7 +352,7 @@ export default function ContactsScreen() {
         ) : (
           <section className="ctd" aria-label="Карточка сотрудника">
             <div className="nx-state ctd-empty-state">
-              <SectionIcon name="contacts" size={72} />
+              <SectionGlyph id="contacts" size={72} />
               <h2>{activeId && phase !== 'ready' ? 'Загружаю карточку' : 'Выберите сотрудника'}</h2>
               <p>Здесь будут контакты, отдел и быстрые действия: написать, поставить задачу, позвонить.</p>
             </div>

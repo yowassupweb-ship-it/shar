@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react';
 import { useLayoutMode } from '@/shared/layout/policy';
 import {
-  AlertCircle, Archive, ArrowLeft, ChevronDown, FileEdit, Folder, Forward, Inbox, KeyRound, Mail, MailOpen, Paperclip,
-  PenSquare, Reply, ReplyAll, RotateCw, Send, ShieldAlert, Star, Trash2, Settings2, X,
+  AlertCircle, Archive, ArrowLeft, ChevronDown, Forward, Inbox, KeyRound, Mail, MailOpen, Paperclip,
+  PenSquare, Reply, ReplyAll, RotateCw, ShieldAlert, Star, Trash2, Settings2, X,
 } from 'lucide-react';
+import { BOX_ICON } from './mailIcons';
 import { EmailHtmlView } from '@/features/mail/html/EmailHtmlView';
 import { showToast } from '@/shared/ui/Toast';
 import { useTheme } from '@/shared/theme/ThemeContext';
@@ -32,10 +33,6 @@ import { MailFolders } from './MailFolders';
  */
 
 const subscribeNoop = () => () => {};
-
-const BOX_ICON: Record<Box['role'], typeof Inbox> = {
-  inbox: Inbox, drafts: FileEdit, sent: Send, junk: ShieldAlert, trash: Trash2, archive: Archive, folder: Folder,
-};
 
 type Face = { seed: string; src?: string; name?: string };
 
@@ -398,7 +395,7 @@ export default function MailScreen() {
             <button key={b.folder} type="button" className="nmb-item" data-custom={b.role === 'folder' ? 'true' : undefined}
               style={b.depth ? { '--depth': b.depth } as CSSProperties : undefined}
               aria-current={b.folder === folder ? 'true' : undefined} onClick={() => pickFolder(b.folder)} title={b.folder}>
-              <Icon size={16} aria-hidden="true" />
+              <Icon size={20} aria-hidden="true" />
               <span>{b.title}</span>
               {b.unread > 0 && b.role !== 'sent' && b.role !== 'trash' && <span className="nmb-count">{b.unread}</span>}
             </button>

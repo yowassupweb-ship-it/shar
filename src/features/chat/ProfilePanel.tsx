@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, Search, UserMinus, UserPlus, Video, X,
+  Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, UserMinus, UserPlus, Video, X,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import type { User } from '@/shared/types/chat';
 import LinkPreview, { previewText, warmPreviews } from '@/features/chat/bubbles/LinkPreview';
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
@@ -284,7 +285,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
 
         <div className="cxf-actions">
           <button type="button" className="cxf-action" onClick={onSearch}>
-            <span className="cxf-action-icon"><Search size={18} /></span><span>Поиск</span>
+            <span className="cxf-action-icon"><SearchIcon size={18} /></span><span>Поиск</span>
           </button>
           {!favorites && (
             <button type="button" className="cxf-action" aria-pressed={muted} onClick={() => void toggleMute(chatId)} aria-label={muted ? 'Включить звук' : 'Выключить звук'}>
@@ -341,7 +342,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
 
         {(tab === 'files' || tab === 'links') && (
           <label className="nx-field cxf-link-search" data-variant="filter">
-            <Search size={14} aria-hidden="true" />
+            <SearchIcon size={14} aria-hidden="true" />
             <span className="nx-sr">{tab === 'files' ? 'Поиск по файлам' : 'Поиск по ссылкам'}</span>
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tab === 'files' ? 'Поиск по файлам' : 'Поиск по ссылкам'} />
           </label>
@@ -385,7 +386,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
           <section className="cxf-members" aria-label="Участники">
             {members.length > 3 && (
               <label className="nx-field cxf-member-search" data-variant="filter">
-                <Search size={14} aria-hidden="true" />
+                <SearchIcon size={14} aria-hidden="true" />
                 <span className="nx-sr">Поиск по участникам</span>
                 <input
                   type="search"
@@ -408,7 +409,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
             {adding && (
               <div className="cxf-add-box">
                 <label className="nx-field" data-variant="filter">
-                  <Search size={14} aria-hidden="true" />
+                  <SearchIcon size={14} aria-hidden="true" />
                   <span className="nx-sr">Кого добавить</span>
                   <input type="search" value={addQuery} onChange={(e) => setAddQuery(e.target.value)} placeholder="Кого добавить" autoFocus />
                 </label>

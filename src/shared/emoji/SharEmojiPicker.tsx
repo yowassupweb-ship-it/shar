@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { getAppleEmojiUrl } from './appleEmoji';
 import { EMOJI_CATEGORIES, QUICK_REACTIONS, searchEmoji, type EmojiItem } from './emojiData';
 import './emojiPicker.css';
@@ -49,7 +50,7 @@ export function SharEmojiPicker({ onPick, autoFocus = true }: { onPick: (emoji: 
   return (
     <div className="nem" role="dialog" aria-label="Эмодзи" onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== 'INPUT') e.preventDefault(); }}>
       <label className="nem-search">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <span className="nx-sr">Поиск эмодзи</span>
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти эмодзи" autoFocus={autoFocus} />
       </label>

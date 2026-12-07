@@ -2,8 +2,9 @@ import { listenIntent } from '@/shared/navigation/quickIntent';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
   AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, Moon, MoreHorizontal, Pin, PinOff, Plus, RotateCw,
-  Search, Sun, Trash2, Users,
+Sun, Trash2, Users,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { useTheme } from '@/shared/theme/ThemeContext';
 import { SearchField } from '@/shared/ui/SearchField';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -231,7 +232,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   } else if (!list.length) {
     body = (
       <div className="nx-state">
-        {query ? <Search size={28} aria-hidden="true" /> : archiveView ? <Archive size={28} aria-hidden="true" /> : <MessageSquare size={28} aria-hidden="true" />}
+        {query ? <SearchIcon size={28} aria-hidden="true" /> : archiveView ? <Archive size={28} aria-hidden="true" /> : <MessageSquare size={28} aria-hidden="true" />}
         <h2>{query ? 'Ничего не найдено' : archiveView ? 'Архив пуст' : 'Пока нет чатов'}</h2>
         <p>
           {query ? 'Попробуйте другой запрос.'
@@ -292,7 +293,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
                 aria-expanded={Boolean(createAnchor)}
                 onClick={(e) => setCreateAnchor(createAnchor ? null : { element: e.currentTarget, align: 'end' })}
               >
-                <img className="cxl-compose-img" src="/icons/nav-v2/plus.png?v=1" alt="" draggable={false} aria-hidden="true" />
+                <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
               </button>
             )}
             <button

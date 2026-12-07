@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CornerDownRight, CornerUpLeft, MessageSquarePlus, MoreHorizontal, RotateCcw, Table2, TextQuote, X } from 'lucide-react';
+import { Check, CornerDownRight, CornerUpLeft, MoreHorizontal, RotateCcw, Table2, TextQuote, X } from 'lucide-react';
+import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -266,7 +267,7 @@ export function CommentsPanel({ comments, canModerate, getAnchor, onJump, onClos
             {!comments.loaded && <p className="nws-cm-empty">Загружаю…</p>}
             {comments.loaded && !shown.length && (
               <div className="nws-cm-empty">
-                <MessageSquarePlus size={22} aria-hidden="true" />
+                <CommentIcon size={24} />
                 <p>{tab === 'open' ? 'Открытых комментариев нет' : 'Решённых комментариев нет'}</p>
               </div>
             )}

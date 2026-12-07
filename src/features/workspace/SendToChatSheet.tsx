@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Eye, Link2, Pencil, Search } from 'lucide-react';
+import { Eye, Link2, Pencil} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import {
   chatTitle, isFavorites, isGroupChat, isNotifications, lastActivity, otherParticipant, sendText, useChatStore,
 } from '@/features/chat';
@@ -100,7 +101,7 @@ export function SendToChatSheet({ item, onClose }: {
       <Sheet title={`Отправить в чат: ${title}`} onClose={onClose}>
         <div className="cxs-controls">
           <label className="nx-field" data-variant="filter">
-            <Search size={15} aria-hidden="true" />
+            <SearchIcon size={15} aria-hidden="true" />
             <span className="nx-sr">Поиск чата</span>
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Кому отправить" autoFocus />
           </label>

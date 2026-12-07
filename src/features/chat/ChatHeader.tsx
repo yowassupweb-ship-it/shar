@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  ArrowLeft, BellOff, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, Search, X,
+  ArrowLeft, BellOff, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, X,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { Avatar } from '@/shared/ui/Avatar';
 import { lastSeenText, plural } from '@/shared/ui/format';
@@ -103,7 +104,7 @@ export default function ChatHeader({
     return (
       <div className="cxh">
         <div className="cxh-pill cxh-search" role="search">
-          <Search size={15} aria-hidden="true" />
+          <SearchIcon size={15} aria-hidden="true" />
           <label className="nx-sr" htmlFor="cxh-search-input">Поиск в чате</label>
           <input
             id="cxh-search-input"
@@ -186,7 +187,7 @@ export default function ChatHeader({
           </button>
         )}
         <button type="button" className="cxh-round cxh-find" onClick={() => onSearch({ query: '', index: 0, matches: [] })} aria-label="Поиск в чате">
-          <Search size={19} aria-hidden="true" />
+          <SearchIcon size={19} aria-hidden="true" />
         </button>
       </div>
     </div>

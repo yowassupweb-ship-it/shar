@@ -363,4 +363,15 @@
 .nst-core-title { display: flex; align-items: center; gap: 5px; }
 .nst-core-title svg { flex: none; }
 /* «Ядро»: картинка сама — плитка, без цветной подложки. */
-.nst-icon[data-image] { background: none; box-shadow: none; }
+/* Значок раздела — контурный, прямо в строке: цветных плиток в настройках больше нет (так чище и крупнее).
+   Обычный — как текст строки, открытый раздел — акцент, «Выйти» — красный строка-владелец. */
+.nst-nav-row .nst-icon,
+.nst-nav-row .nst-icon[data-image] {
+  width: 26px;
+  height: 26px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+}
+.nst-nav-row[aria-current="page"] .nst-icon { color: var(--accent-color); }
+.nst-nav-row.nst-danger .nst-icon { color: currentColor; }

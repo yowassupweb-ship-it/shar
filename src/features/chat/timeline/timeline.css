@@ -909,8 +909,9 @@ button.cxm-status { cursor: pointer; }
   --btn-transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform 0.08s ease;
 }
 @media (hover: hover) { .cxc-plus:hover, .cxc-mic:hover { color: var(--text-main); background: color-mix(in srgb, var(--text-main) 8%, var(--glass)); } }
-.cxc-plus[aria-expanded="true"] svg { transform: rotate(45deg); }
-.cxc-plus svg { transition: transform var(--duration-base) var(--ease-spring); }
+/* Скрепка не «вдавливается» и не крутится: отклик даёт сама анимация значка (composerIcons.tsx).
+   Поворот был для «+», который превращался в «×». */
+.cxc-plus { --press: none; }
 .cxc-in-btn {
   position: absolute;
   right: 4px;

@@ -6,8 +6,9 @@ import {
   AlertCircle, ArrowDown, Plus, RotateCw, Pin,
 } from 'lucide-react';
 import {
-  CopyIcon, DeleteIcon, EditIcon, ForwardAgentIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,
+  CopyIcon, DeleteIcon, EditIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,
 } from '../messageIcons';
+import { CoreContour } from '@/shared/ui/CoreIcon';
 import type { Message, User } from '@/shared/types/chat';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -33,7 +34,7 @@ import { Spinner } from '@/shared/ui/Spinner';
 import { ReactionPicker } from './ReactionPicker';
 import { usePinnedReactions } from '../reactionPrefs';
 import { BubbleFocus, focusAnchor, focusShot, type FocusShot } from './BubbleFocus';
-import { SectionIcon } from '@/shared/ui/SectionIcon';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 const PollCreatorModal = lazyComponent(() => import('@/features/chat/polls/PollCreatorModal'));
@@ -831,7 +832,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       </div>
     );
   } else if (!thread.ids.length) {
-    content = <div className="nx-state"><SectionIcon name="chats" size={56} /><h2>Сообщений пока нет</h2><p>Напишите первое — оно появится здесь.</p></div>;
+    content = <div className="nx-state"><SectionGlyph id="chats" size={56} /><h2>Сообщений пока нет</h2><p>Напишите первое — оно появится здесь.</p></div>;
   } else {
     content = (
       <>
@@ -892,7 +893,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         <MenuItem icon={<ForwardIcon size={16} />} onSelect={() => { setForwarding([menuMsg]); setMenu(null); }}>Переслать</MenuItem>
       )}
       {!menuPoll && agentOn && (
-        <MenuItem icon={<ForwardAgentIcon size={16} />} onSelect={() => { forwardToAgentFrom([menuMsg], (m) => readerName(users[String(m.authorId)])); setMenu(null); }}>Переслать агенту</MenuItem>
+        <MenuItem icon={<CoreContour size={16} />} onSelect={() => { forwardToAgentFrom([menuMsg], (m) => readerName(users[String(m.authorId)])); setMenu(null); }}>Переслать агенту</MenuItem>
       )}
       {!menuPoll && menuMsg.content && (
         <MenuItem icon={<CopyIcon size={16} />} onSelect={() => { void copySelectionOr(menuMsg); setMenu(null); }}>Копировать</MenuItem>

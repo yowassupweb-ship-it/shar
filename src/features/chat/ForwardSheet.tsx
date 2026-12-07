@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import type { Message } from '@/shared/types/chat';
 import { showToast } from '@/shared/ui/Toast';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -76,7 +77,7 @@ export default function ForwardSheet({ messages = [], text, onClose, onDone }: {
     <Sheet title={heading} onClose={onClose}>
       <div className="cxs-controls">
         <label className="nx-field" data-variant="filter">
-          <Search size={15} aria-hidden="true" />
+          <SearchIcon size={15} aria-hidden="true" />
           <span className="nx-sr">Поиск чата</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Кому переслать" autoFocus />
         </label>

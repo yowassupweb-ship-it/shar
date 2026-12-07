@@ -366,34 +366,28 @@
   .cxl-brand .nx-wordmark { font-size: 20px; }
 }
 
-/* «Создать» — готовая объёмная иконка без второй подложки. */
+/* «Создать» — тот же отклик, что у соседних кнопок полосы («…»): наведение и нажатие дают заливку,
+   открытое меню — акцент. Раньше здесь лежала объёмная картинка «+» со своим поворотом. */
 .cxl-compose {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
+  width: 30px;
   height: 28px;
   margin-right: 4px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
-  box-shadow: none;
+  color: var(--text-2);
   cursor: pointer;
   --press: none;
-  --btn-transition: none;
+  --btn-transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-@media (hover: hover) { .cxl-compose:hover { background: transparent; } }
-.cxl-compose:active { background: transparent; }
+@media (hover: hover) { .cxl-compose:hover { background: color-mix(in srgb, var(--text-main) 9%, transparent); color: var(--text-main); } }
+.cxl-compose:active { background: color-mix(in srgb, var(--text-main) 14%, transparent); }
+.cxl-compose[aria-expanded="true"] { background: var(--surface-selected); color: var(--accent-color); }
 .cxl-compose:focus-visible { box-shadow: var(--focus-ring); }
-.cxl-compose-img {
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
-  -webkit-user-drag: none;
-  transition: transform var(--duration-base) var(--ease-spring);
-}
-.cxl-compose[aria-expanded="true"] .cxl-compose-img { transform: rotate(45deg); }
 @media (max-width: 759.98px) {
   .cxl-head .cxl-compose { display: none; } /* на телефоне «Создать» — круглая кнопка внизу, под пальцем */
 }

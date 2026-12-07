@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, type KeyboardEvent } from 'react';
 import { Search, X } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 
 /**
  * Поле поиска нового шара — одно на все разделы: стеклянная капсула со
@@ -24,7 +25,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
   useImperativeHandle(ref, () => input.current as HTMLInputElement);
   return (
     <label className={['nx-field', 'nx-search', className].filter(Boolean).join(' ')}>
-      <Search size={15} aria-hidden="true" />
+      <SearchIcon size={15} aria-hidden="true" />
       <span className="nx-sr">{label || placeholder}</span>
       <input
         ref={input}

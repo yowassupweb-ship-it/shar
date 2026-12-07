@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowDown, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, Search, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreIcon } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
@@ -138,7 +139,7 @@ function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string
         {embedded && <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Закрыть Ядро" title="Закрыть"><X size={18} /></button>}
       </header>
       <label className="ncore-search">
-        <Search size={14} aria-hidden="true" />
+        <SearchIcon size={14} aria-hidden="true" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти чат" aria-label="Найти чат по названию" />
       </label>
       <nav className="nx-segment ncore-tabs" aria-label="Какие чаты">

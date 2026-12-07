@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  ArrowUp, BarChart3, CornerUpLeft, FileText, Forward, Keyboard, Mic, Paperclip, Pencil, Plus, Smile, X,
+  BarChart3, FileText, Keyboard, Smile, X,
 } from 'lucide-react';
-import { DeleteIcon, ForwardAgentIcon, ForwardIcon } from './messageIcons';
+import { ComposerAttach, ComposerMic, ComposerSend } from './composerIcons';
+import { DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
+import { CoreContour } from '@/shared/ui/CoreIcon';
 import { plural } from '@/shared/ui/format';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -224,7 +226,7 @@ ${d.text}` : d.text));
   const forwardTray = forwardCount > 0 ? (
     <div className="cxc-forward" role="group" aria-label="Пересылаемые сообщения">
       <div className="cxc-forward-head">
-        <Forward size={14} aria-hidden="true" />
+        <ForwardIcon size={14} aria-hidden="true" />
         <b>Пересылка: {forwardCount} {plural(forwardCount, ['сообщение', 'сообщения', 'сообщений'])}</b>
         <span>добавьте комментарий и отправьте</span>
         <button type="button" className="nx-icon-btn" onClick={() => setForwardDraft(chatId, null)} aria-label="Не пересылать"><X size={14} /></button>
@@ -242,13 +244,13 @@ ${d.text}` : d.text));
 
   const bar = editing ? (
     <div className="cxc-bar" data-kind="edit">
-      <span className="cxc-bar-icon"><Pencil size={14} aria-hidden="true" /></span>
+      <span className="cxc-bar-icon"><EditIcon size={14} aria-hidden="true" /></span>
       <span className="cxc-bar-text"><b>Изменение: </b>{editing.content}</span>
       <button type="button" className="nx-icon-btn" onClick={cancel} aria-label="Отменить изменение"><X size={14} /></button>
     </div>
   ) : replyTo ? (
     <div className="cxc-bar" data-kind="reply">
-      <span className="cxc-bar-icon"><CornerUpLeft size={14} aria-hidden="true" /></span>
+      <span className="cxc-bar-icon"><ReplyIcon size={14} aria-hidden="true" /></span>
       {/* Нажатие на плашку — к самому сообщению в ленте (догружает историю и подсвечивает), как в Telegram. */}
       <button type="button" className="cxc-bar-text cxc-bar-jump" onClick={() => requestJump(String(chatId), String(replyTo.id))} title="Показать сообщение">
         <b>{displayName(users[String(replyTo.authorId)]) || replyTo.authorName}: </b>
@@ -273,7 +275,7 @@ ${d.text}` : d.text));
           {agentOn && (
             <button type="button" className="nx-icon-btn" disabled={!msgs.length} title="Переслать агенту — он увидит только эти сообщения"
               onClick={() => { forwardToAgentFrom(msgs, (m) => displayName(users[String(m.authorId)])); setSelection(null); }} aria-label="Переслать выбранные агенту">
-              <ForwardAgentIcon size={18} aria-hidden="true" />
+              <CoreContour size={18} aria-hidden="true" />
             </button>
           )}
           <button
@@ -342,7 +344,7 @@ ${d.text}` : d.text));
               aria-expanded={Boolean(plusAnchor)}
               onClick={(e) => setPlusAnchor(plusAnchor ? null : { element: e.currentTarget, side: 'above' })}
             >
-              <Plus size={20} strokeWidth={2.4} aria-hidden="true" />
+              <ComposerAttach size={20} aria-hidden="true" />
             </button>
           )}
           <div className="cxn-field" data-has-text={canSend ? 'true' : undefined}>
@@ -408,11 +410,11 @@ ${d.text}` : d.text));
               onContextMenu={(e) => { if (!canLater) return; e.preventDefault(); openLater({ element: e.currentTarget, align: 'end', side: 'above' }); }}
               {...sendHold}
             >
-              <ArrowUp size={18} strokeWidth={2.6} aria-hidden="true" />
+              <ComposerSend size={18} aria-hidden="true" />
             </button>
           ) : (
             <button type="button" className="cxc-mic" aria-label="Записать голосовое" onClick={() => setRecording(true)}>
-              <Mic size={20} aria-hidden="true" />
+              <ComposerMic size={20} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -428,9 +430,9 @@ ${d.text}` : d.text));
 
       {plusAnchor && (
         <Menu anchor={plusAnchor} label="Прикрепить" compact onClose={() => setPlusAnchor(null)}>
-          <MenuItem icon={<Paperclip size={16} />} onSelect={() => { setPlusAnchor(null); fileInput.current?.click(); }}>Фото или файл</MenuItem>
+          <MenuItem icon={<ComposerAttach size={18} />} onSelect={() => { setPlusAnchor(null); fileInput.current?.click(); }}>Фото или файл</MenuItem>
           {chat && isGroupChat(chat) && (
-            <MenuItem icon={<BarChart3 size={16} />} onSelect={() => { setPlusAnchor(null); setPollOpen(true); }}>Опрос</MenuItem>
+            <MenuItem icon={<BarChart3 size={18} />} onSelect={() => { setPlusAnchor(null); setPollOpen(true); }}>Опрос</MenuItem>
           )}
         </Menu>
       )}

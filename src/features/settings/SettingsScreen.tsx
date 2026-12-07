@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react';
-import { CoreIcon, isImageIcon, SettingsIcons } from '@/shared/ui/CoreIcon';
+import { SettingsIcons } from '@/shared/ui/CoreIcon';
+import {
+  SettingsAgentsIcon, SettingsAppearanceIcon, SettingsCredentialsIcon, SettingsDevicesIcon, SettingsLogoutIcon,
+  SettingsMcpIcon, SettingsMenuIcon, SettingsNotificationsIcon, SettingsProfileIcon, SettingsSoundsIcon,
+} from './settingsIcons';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import { logout } from '@/shared/session/session';
 import { adoptServerChatPrefs } from '@/shared/settings/chatPrefs';
@@ -41,15 +45,15 @@ interface SectionDef {
 }
 
 const SECTIONS: SectionDef[] = [
-  { id: 'profile', label: 'Профиль', icon: SettingsIcons.profile, tint: ['#818cf8', '#6d28d9'], needsProfile: true },
-  { id: 'account', label: 'Логин и пароль', icon: SettingsIcons.account, tint: ['#fbbf24', '#ea580c'], needsProfile: true },
-  { id: 'devices', label: 'Устройства', icon: SettingsIcons.devices, tint: ['#22d3ee', '#0e7490'] },
-  { id: 'appearance', label: 'Внешний вид', icon: SettingsIcons.appearance, tint: ['#f472b6', '#db2777'] },
-  { id: 'sounds', label: 'Звуки', icon: SettingsIcons.sounds, tint: ['#60a5fa', '#2563eb'] },
-  { id: 'notifications', label: 'Уведомления', icon: SettingsIcons.notifications, tint: ['#fb923c', '#dc2626'] },
-  { id: 'sections', label: 'Разделы в меню', icon: SettingsIcons.sections, tint: ['#34d399', '#059669'], needsProfile: true },
-  { id: 'core', label: 'Ядро — агенты', icon: CoreIcon, tint: ['#c084fc', '#4338ca'], needsCore: true },
-  { id: 'mcp', label: 'MCP', icon: SettingsIcons.mcp, tint: ['#a78bfa', '#4f46e5'] },
+  { id: 'profile', label: 'Профиль', icon: SettingsProfileIcon, tint: ['#818cf8', '#6d28d9'], needsProfile: true },
+  { id: 'account', label: 'Логин и пароль', icon: SettingsCredentialsIcon, tint: ['#fbbf24', '#ea580c'], needsProfile: true },
+  { id: 'devices', label: 'Устройства', icon: SettingsDevicesIcon, tint: ['#22d3ee', '#0e7490'] },
+  { id: 'appearance', label: 'Внешний вид', icon: SettingsAppearanceIcon, tint: ['#f472b6', '#db2777'] },
+  { id: 'sounds', label: 'Звуки', icon: SettingsSoundsIcon, tint: ['#60a5fa', '#2563eb'] },
+  { id: 'notifications', label: 'Уведомления', icon: SettingsNotificationsIcon, tint: ['#fb923c', '#dc2626'] },
+  { id: 'sections', label: 'Разделы в меню', icon: SettingsMenuIcon, tint: ['#34d399', '#059669'], needsProfile: true },
+  { id: 'core', label: 'Ядро — агенты', icon: SettingsAgentsIcon, tint: ['#c084fc', '#4338ca'], needsCore: true },
+  { id: 'mcp', label: 'MCP', icon: SettingsMcpIcon, tint: ['#a78bfa', '#4f46e5'] },
 ];
 
 const isSection = (v: string | null): v is SectionId => SECTIONS.some((s) => s.id === v);
@@ -117,7 +121,7 @@ export default function SettingsScreen() {
                 aria-current={open === s.id ? 'page' : undefined}
                 onClick={() => go(s.id)}
               >
-                <span className="nst-icon" data-image={isImageIcon(Icon) || undefined} style={{ '--a': s.tint[0], '--b': s.tint[1] } as CSSProperties} aria-hidden="true"><Icon size={Icon === CoreIcon ? 19 : isImageIcon(Icon) ? 28 : 16} /></span>
+                <span className="nst-icon" aria-hidden="true"><Icon size={24} /></span>
                 <span className="nx-row-label">{s.label}</span>
                 {!wide && <ChevronRight size={16} className="nst-chevron" aria-hidden="true" />}
               </button>
@@ -126,7 +130,7 @@ export default function SettingsScreen() {
         </div>
         <div className="nx-group">
           <button type="button" className="nx-row nst-nav-row nst-danger" onClick={() => void signOut()}>
-            <span className="nst-icon" data-image aria-hidden="true"><SettingsIcons.exit size={28} /></span>
+            <span className="nst-icon" aria-hidden="true"><SettingsLogoutIcon size={24} /></span>
             <span className="nx-row-label">Выйти из аккаунта</span>
           </button>
         </div>

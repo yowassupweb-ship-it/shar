@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { CornerDownRight, Search } from 'lucide-react';
+import { CornerDownRight} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { Sheet } from '@/shared/ui/overlay';
 
 export function SheetNavigation({ ready, readOnly, onGo, onFind }: { ready: boolean; readOnly: boolean; onGo: (range: string) => string | null; onFind: () => void }) {
@@ -10,7 +11,7 @@ export function SheetNavigation({ ready, readOnly, onGo, onFind }: { ready: bool
     <div className="office-sheet-tools" aria-label="Навигация по таблице">
       <button type="button" disabled={!ready} onClick={() => { setOpen(true); setError(''); }}><CornerDownRight size={15} aria-hidden="true" />К диапазону</button>
       <span>{readOnly ? 'Только просмотр' : 'Enter — принять · Esc — отменить ввод'}</span>
-      <button type="button" disabled={!ready} onClick={onFind}><Search size={15} aria-hidden="true" />Найти</button>
+      <button type="button" disabled={!ready} onClick={onFind}><SearchIcon size={15} aria-hidden="true" />Найти</button>
     </div>
     {open && <Sheet title="Перейти к диапазону" onClose={() => setOpen(false)} footer={<>
       <button type="button" className="nx-ghost" onClick={() => setOpen(false)}>Отмена</button>

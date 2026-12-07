@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import { Check} from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Sheet } from '@/shared/ui/overlay';
 import { plural } from '@/shared/ui/format';
@@ -71,7 +72,7 @@ export default function NewChatSheet({ group: initialGroup, onClose, onCreated }
           </label>
         )}
         <label className="nx-field" data-variant="filter">
-          <Search size={15} aria-hidden="true" />
+          <SearchIcon size={15} aria-hidden="true" />
           <span className="nx-sr">Поиск сотрудника</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Поиск" autoFocus />
         </label>
