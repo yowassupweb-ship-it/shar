@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS workspace_items (
 -- Без S3 (локальная разработка) оно остаётся в content.
 ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS content_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS content_size BIGINT NOT NULL DEFAULT 0;
+-- Разрешено ли тем, кому выдан доступ на правку, делиться материалом дальше (по умолчанию — да).
+ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS share_allowed BOOLEAN NOT NULL DEFAULT true;
 CREATE INDEX IF NOT EXISTS idx_workspace_items_kind ON workspace_items(kind, pinned DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workspace_items_owner ON workspace_items(owner_id);
 CREATE TABLE IF NOT EXISTS workspace_item_shares (
@@ -587,6 +589,7 @@ def present(row: dict[str, Any], user_id: str | None = None, *, with_content: bo
         "id": row["id"], "kind": row["kind"], "title": row["title"], "pinned": row["pinned"], "isTemplate": row["is_template"],
         "meta": row["meta"] or {}, "ownerId": row["owner_id"], "ownerName": owner.get("name") or owner.get("username") or "",
         "accessLevel": row["access_level"], "accessMode": row["access_mode"],
+        "shareAllowed": bool(row.get("share_allowed", True)),
         "createdAt": row["created_at"], "updatedAt": row["updated_at"],
         "sizeBytes": row.get("size_bytes") or 0, "snippet": row.get("snippet") or "",
         "isNew": bool(row.get("is_new")),

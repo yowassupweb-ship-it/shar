@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
-  AArrowDown, AArrowUp, ArrowDownAZ, ArrowUpDown, ArrowUpZA, Bold, BookOpen, Pencil, ClipboardPaste, Columns2, Eraser, Filter, FilterX, Grid3x3, Hash, Italic, Keyboard, List, ListChecks, ListOrdered, Maximize, Minimize, MessageSquarePlus, Minus, PanelTop, Percent, Redo2, RefreshCw, RussianRuble, Scissors, Search, Settings2, Sigma, Strikethrough, Subscript, Superscript, Table, TableCellsMerge, TableCellsSplit, Underline, Undo2,
-  AlertCircle, ArrowLeft, Check, Copy, Download, FilePlus, Globe2, History, Link2, Lock, Mail, MessageSquare, Star, MoreHorizontal, Pin, PinOff, MonitorUp, Printer, Send, Share2, Trash2, Upload, Users, Zap, Image as ImageIcon, Smile, Omega, CalendarDays, SeparatorHorizontal,
+  AArrowDown, AArrowUp, ArrowDownAZ, ArrowUpDown, ArrowUpZA, Bold, BookOpen, Pencil, ClipboardPaste, Columns2, Eraser, Filter, FilterX, Grid3x3, Hash, Italic, Keyboard, List, ListChecks, ListOrdered, Maximize, Minimize, Minus, PanelTop, Percent, Redo2, RefreshCw, RussianRuble, Scissors, Settings2, Sigma, Strikethrough, Subscript, Superscript, Table, TableCellsMerge, TableCellsSplit, Underline, Undo2,
+  AlertCircle, ArrowLeft, Check, Copy, Download, FilePlus, Globe2, History, Link2, Lock, Mail, Star, MoreHorizontal, Pin, PinOff, MonitorUp, Printer, Send, Share2, Trash2, Upload, Users, Zap, Image as ImageIcon, Smile, Omega, CalendarDays, SeparatorHorizontal,
   Blinds, Brackets, Scissors as SplitIcon, CopyMinus, Space as SpaceIcon, Shuffle, Keyboard as KeyboardIcon, ChartColumn, ImagePlus, SquareCheck, NotebookPen, Palette, Group as GroupIcon, Ungroup, ZoomIn, ZoomOut, ArrowRightToLine, ArrowDownToLine,
 } from 'lucide-react';
+import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { useMailConnected, writeMail } from '@/features/mail';
 // Лёгкий history, а не публичный API: иначе в чанк просмотра потянется весь Spotlight с его поиском.
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
@@ -31,6 +32,7 @@ import { useComments } from './useComments';
 import { useCursors } from './useCursors';
 import { VersionsSheet } from './VersionsSheet';
 import { ShareDialog } from './ShareDialog';
+import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { useItemSession, type Source } from './useItemSession';
 import type { AccessLevel, AccessMode, Kind, NoteColor } from './types';
 import { Spinner } from '@/shared/ui/Spinner';
@@ -423,7 +425,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
         commentsBridge.current?.pick?.(kind, { x: (r?.left ?? 200) + 120, y: (r?.bottom ?? 80) + 6 });
       },
     });
-    const comment = { label: 'Комментарий', onSelect: addComment, icon: <MessageSquarePlus size={15} />, hint: mac ? '⌥⌘M' : 'Ctrl+Alt+M' };
+    const comment = { label: 'Комментарий', onSelect: addComment, icon: <CommentIcon size={16} />, hint: mac ? '⌥⌘M' : 'Ctrl+Alt+M' };
     const menus: BarMenu[] = [
       { id: 'file', label: 'Файл', items: [
         { label: 'Поделиться…', onSelect: () => setShare(true), icon: <Share2 size={15} /> },
@@ -454,10 +456,10 @@ ${absolute(links.office(item!.kind, item!.id))}` });
           cmd('Вставить только формат', 'sheet.command.paste-format', <ClipboardPaste size={15} />),
         ]),
         'sep',
-        cmd('Найти и заменить', 'ui.operation.open-find-dialog', <Search size={15} />, `${mod}H`),
+        cmd('Найти и заменить', 'ui.operation.open-find-dialog', <SearchIcon size={15} />, `${mod}H`),
       ] },
       { id: 'view', label: 'Вид', items: [
-        { label: commentsOpen ? 'Скрыть комментарии' : 'Комментарии', onSelect: () => setCommentsOpen((v) => !v), icon: <MessageSquare size={15} /> },
+        { label: commentsOpen ? 'Скрыть комментарии' : 'Комментарии', onSelect: () => setCommentsOpen((v) => !v), icon: <CommentIcon size={16} /> },
         ...(isDoc ? [] : [
           cmd('Сетка', 'sheet.command.toggle-gridlines', <Grid3x3 size={15} />),
           cmd('Увеличить масштаб', 'shar.sheet.zoom-in', <ZoomIn size={15} />, `${mod}+`),
@@ -569,7 +571,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
     }
     if (!isDoc) menus.push({ id: 'tools', label: 'Инструменты', items: [
       ...(fastSheets ? [cmd('Быстрые клавиши', 'shar.sheet.shortcuts', <KeyboardIcon size={15} />, `${mod}/`)] : [
-        { ...cmd('Поиск по функциям', 'ui.operation.open-feature-search', <Search size={15} />), disabled: !can('ui.operation.open-feature-search') },
+        { ...cmd('Поиск по функциям', 'ui.operation.open-feature-search', <SearchIcon size={15} />), disabled: !can('ui.operation.open-feature-search') },
         { ...cmd('Быстрые клавиши', 'base-ui.operation.toggle-shortcut-panel', <Keyboard size={15} />), disabled: !can('base-ui.operation.toggle-shortcut-panel') },
         'sep' as const,
       ]),
@@ -644,7 +646,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
         )}
         {commentable && (
           <button type="button" className="nx-icon-btn nws-comment-btn" aria-label="Комментарии" title="Комментарии" aria-pressed={commentsOpen} onClick={() => setCommentsOpen((v) => !v)}>
-            <MessageSquare size={17} />
+            <CommentIcon size={17} />
             {comments.open.length > 0 && <span className="nws-comment-count" aria-hidden="true">{comments.open.length}</span>}
           </button>
         )}
@@ -774,7 +776,7 @@ ${absolute(links.office(item!.kind, item!.id))}` });
 
       {share && !shared && (
         <ShareDialog
-          item={{ id: item.id, kind: item.kind, title: item.title, accessLevel, accessMode: (item.accessMode ?? 'edit') as AccessMode, isOwner: item.isOwner, canEdit: item.canEdit }}
+          item={{ id: item.id, kind: item.kind, title: item.title, accessLevel, accessMode: (item.accessMode ?? 'edit') as AccessMode, isOwner: item.isOwner, canEdit: item.canEdit, shareAllowed: item.shareAllowed, ownerId: item.ownerId, ownerName: item.ownerName }}
           onClose={() => setShare(false)}
           onChanged={() => {
             // Подтягиваем только поля доступа: перезагрузка пересобрала бы редактор под руками.

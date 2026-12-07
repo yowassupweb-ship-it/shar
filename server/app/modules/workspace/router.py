@@ -66,6 +66,7 @@ class ItemPatch(BaseModel):
     isTemplate: Optional[bool] = None
     accessLevel: Optional[str] = None
     accessMode: Optional[str] = None
+    shareAllowed: Optional[bool] = None
     baseUpdatedAt: Optional[str] = None
     # Сохранение от живого редактора (документ, таблица): содержимое соответствует версии rev журнала правок.
     live: Optional[LiveMark] = None
@@ -256,7 +257,7 @@ def patch_item(item_id: str, body: ItemPatch, me: Identity = Depends(current_ide
         fields.pop("live", None)
         if mark is not None:
             live.check_save(item_id, mark.epoch, mark.rev)
-        owner_only = {"pinned", "isTemplate", "accessLevel", "accessMode"} & fields.keys()
+        owner_only = {"pinned", "isTemplate", "accessLevel", "accessMode", "shareAllowed"} & fields.keys()
         if owner_only and not perms["isOwner"]:
             raise WorkspaceError(403, "Это может менять только владелец")
         if not perms["canEdit"]:
@@ -300,6 +301,9 @@ def patch_item(item_id: str, body: ItemPatch, me: Identity = Depends(current_ide
             if fields["accessLevel"] == "all":
                 # Открыли всем — для остальных это «новое» с этого момента, а не с даты создания.
                 sets.append("shared_all_at = CASE WHEN access_level = 'all' THEN shared_all_at ELSE now() END")
+        if "shareAllowed" in fields and fields["shareAllowed"] is not None:
+            sets.append("share_allowed = %s")
+            params.append(bool(fields["shareAllowed"]))
         if "accessMode" in fields and fields["accessMode"] is not None:
             if fields["accessMode"] not in ACCESS_MODES:
                 raise WorkspaceError(400, "Неизвестный режим доступа")
@@ -452,7 +456,8 @@ def _shareable(item_id: str, me: Identity) -> dict[str, Any]:
     except WorkspaceError as exc:
         raise _raise(exc) from exc
     perms = store.permissions(row, me.user_id)
-    if not (perms["isOwner"] or perms["canEdit"]):
+    allowed = bool(row.get("share_allowed", True))
+    if not (perms["isOwner"] or (perms["canEdit"] and allowed)):
         raise _raise(WorkspaceError(403, "Доступом управляет владелец и те, кому разрешено править"))
     return row
 

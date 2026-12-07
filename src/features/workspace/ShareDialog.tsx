@@ -33,10 +33,10 @@ function since(iso: string | null): string {
 }
 
 export function ShareDialog({ item, onClose, onChanged }: {
-  item: Pick<Item, 'id' | 'kind' | 'title' | 'accessLevel' | 'accessMode' | 'isOwner' | 'canEdit'> & { ownerId?: string; ownerName?: string };
+  item: Pick<Item, 'id' | 'kind' | 'title' | 'accessLevel' | 'accessMode' | 'isOwner' | 'canEdit' | 'shareAllowed'> & { ownerId?: string; ownerName?: string };
   onClose: () => void;
   /** Доступ изменился — список и шапка обновят свои значки. */
-  onChanged: (fields: { accessLevel?: AccessLevel; accessMode?: AccessMode; linked?: boolean }) => void;
+  onChanged: (fields: { accessLevel?: AccessLevel; accessMode?: AccessMode; shareAllowed?: boolean; linked?: boolean }) => void;
 }) {
   const info = KINDS[item.kind];
   const owner = item.isOwner;
@@ -45,6 +45,7 @@ export function ShareDialog({ item, onClose, onChanged }: {
   const canShare = owner || Boolean(item.canEdit);
   const [level, setLevel] = useState<AccessLevel>(item.accessLevel);
   const [mode, setMode] = useState<AccessMode>(item.accessMode);
+  const [allowShare, setAllowShare] = useState(item.shareAllowed ?? true);
   const [links, setLinks] = useState<LinkEntry[]>([]);
   const [shares, setShares] = useState<ShareEntry[]>([]);
   const [deptShares, setDeptShares] = useState<DeptShareEntry[]>([]);
@@ -93,10 +94,11 @@ export function ShareDialog({ item, onClose, onChanged }: {
     } catch (cause) { fail(cause); } finally { setBusy(''); }
   }
 
-  async function saveAccess(next: { accessLevel?: AccessLevel; accessMode?: AccessMode }) {
+  async function saveAccess(next: { accessLevel?: AccessLevel; accessMode?: AccessMode; shareAllowed?: boolean }) {
     setError('');
     if (next.accessLevel) setLevel(next.accessLevel);
     if (next.accessMode) setMode(next.accessMode);
+    if (next.shareAllowed !== undefined) setAllowShare(next.shareAllowed);
     try {
       await workspaceApi.patch(item.id, next);
       onChanged(next);
@@ -219,6 +221,17 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
             </Group>
 
             {owner && (<>
+            <Group title="Кто может делиться" note="Снять галочку — материал смогут передавать дальше только вы: те, кому выдали правку, останутся без кнопки «Поделиться».">
+              <label className="nx-row nws-check-row">
+                <input
+                  type="checkbox"
+                  checked={allowShare}
+                  onChange={(e) => { const next = e.currentTarget.checked; setAllowShare(next); void saveAccess({ shareAllowed: next }); }}
+                />
+                <span className="nx-row-label">Разрешено делиться с другими</span>
+              </label>
+            </Group>
+
             <Group title="Ссылки" note="Открываются в любом браузере без входа. Отозвать или перевыпустить можно в любой момент.">
               {rows.map((row) => {
                 const link = links.find((l) => l.mode === row.mode);

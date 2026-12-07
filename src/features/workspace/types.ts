@@ -21,6 +21,8 @@ export interface Item {
   ownerName: string;
   accessLevel: AccessLevel;
   accessMode: AccessMode;
+  /** Делиться материалом могут и те, кому он открыт на правку (по умолчанию да; выключает владелец). */
+  shareAllowed?: boolean;
   createdAt: string;
   updatedAt: string;
   sizeBytes: number;

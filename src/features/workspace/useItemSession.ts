@@ -41,6 +41,8 @@ export interface SessionItem {
   accessMode?: AccessMode;
   ownerId?: string;
   ownerName?: string;
+  /** Делиться могут и те, кому выдан доступ на правку (по умолчанию да). */
+  shareAllowed?: boolean;
   live?: LiveStart;
 }
 
@@ -108,7 +110,7 @@ export function useItemSession(source: Source) {
     return {
       id: full.id, kind: full.kind, title: full.title, content: full.content ?? '', meta: full.meta,
       updatedAt: full.updatedAt, canEdit: full.canEdit, isOwner: full.isOwner, canDelete: full.canDelete,
-      pinned: full.pinned, accessLevel: full.accessLevel, accessMode: full.accessMode, ownerId: full.ownerId, ownerName: full.ownerName,
+      pinned: full.pinned, accessLevel: full.accessLevel, accessMode: full.accessMode, shareAllowed: full.shareAllowed, ownerId: full.ownerId, ownerName: full.ownerName,
       live: full.live,
     };
   }, []);
