@@ -3,7 +3,7 @@ import { plainFromMarkdown } from '@/features/chat/store';
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  AlertCircle, ArrowDown, Plus, RotateCw, Pin,
+  AlertCircle, ArrowDown, Plus, RotateCw,
 } from 'lucide-react';
 import {
   CopyIcon, DeleteIcon, EditIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,

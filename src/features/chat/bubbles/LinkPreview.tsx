@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link2 } from 'lucide-react';
 
 export interface PreviewData {
   title: string;
@@ -145,11 +144,12 @@ function ExternalPreview({ url, isMyMessage, compact }: LinkPreviewProps) {
         <strong>{(data && data.title) || hostname}</strong>
         {data && data.description && <span>{data.description}</span>}
       </div>
-      <div className="cxm-link-card-image" aria-hidden="true">
-        <Link2 size={18} />
-        {data && data.image && <img src={data.image} alt="" decoding="async" loading="lazy"
-          onError={(event) => { event.currentTarget.hidden = true; }} />}
-      </div>
+      {data && data.image && (
+        <div className="cxm-link-card-image" aria-hidden="true">
+          <img src={data.image} alt="" decoding="async" loading="lazy"
+            onError={(event) => { const box = event.currentTarget.parentElement; if (box) box.style.display = 'none'; }} />
+        </div>
+      )}
     </a>
   );
   if (data === undefined) return <span ref={(el) => { probe.current = el; }} className="nx-lp-probe" aria-hidden="true" />;

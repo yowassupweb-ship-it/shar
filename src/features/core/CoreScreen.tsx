@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate, useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowDown, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
-import { CoreIcon } from '@/shared/ui/CoreIcon';
+import { CoreContour, CoreIcon } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
 import { realtime } from '@/shared/realtime/realtime';
 import { paths } from '@/shared/navigation/routes';
@@ -134,7 +134,7 @@ function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string
     <aside className="ncore-list" aria-label="Чаты Ядра">
       <header className="ncore-list-head">
         {!embedded && <button type="button" className="nx-icon-btn ncore-back" onClick={onBack} aria-label="Назад в «Ещё»"><ChevronLeft size={20} /></button>}
-        <span className="ncore-brand"><CoreIcon size={20} aria-hidden="true" /> Ядро</span>
+        <span className="ncore-brand"><CoreContour size={20} /> Ядро</span>
         <button type="button" className="nx-icon-btn" onClick={() => void newChat()} aria-label="Новый чат" title="Новый чат"><MessageSquarePlus size={18} /></button>
         {embedded && <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Закрыть Ядро" title="Закрыть"><X size={18} /></button>}
       </header>
