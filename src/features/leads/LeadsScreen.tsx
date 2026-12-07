@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Hand, Mail, MessageSquare, Phone, RotateCcw } from 'lucide-react';
-import { LeadManagementToolIcon, LeadsToolIcon } from '@/shared/ui/CoreIcon';
+import { ToolLeadManagement, ToolLeads } from '@/features/more/toolIcons';
 import { useChatStore } from '@/features/chat';
 import { links, paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
@@ -126,7 +126,7 @@ export default function LeadsScreen() {
         <header className="nx-page-head">
           <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
           <h1>Заявки</h1>
-          {canManage && <Link className="nx-ghost nx-page-tools" to={paths.leadManagement}><LeadManagementToolIcon size={20} /> Управление заявками</Link>}
+          {canManage && <Link className="nx-ghost nx-page-tools" to={paths.leadManagement}><ToolLeadManagement size={20} /> Управление заявками</Link>}
         </header>
         <div className="nld-bar">
           <nav className="nx-segment" aria-label="Статус">
@@ -151,7 +151,7 @@ export default function LeadsScreen() {
             ) : !data ? (
               <div className="nx-state"><Spinner size={22} label="Загружаю заявки" /></div>
             ) : data.leads.length === 0 ? (
-              <div className="nx-state"><LeadsToolIcon size={64} aria-hidden="true" /><p>{q || site || scope ? 'По этим фильтрам заявок нет.' : 'Заявок в этом списке пока нет.'}</p></div>
+              <div className="nx-state"><ToolLeads size={64} aria-hidden="true" /><p>{q || site || scope ? 'По этим фильтрам заявок нет.' : 'Заявок в этом списке пока нет.'}</p></div>
             ) : (
               <div className="nld-list">
                 {data.leads.map((lead) => (
