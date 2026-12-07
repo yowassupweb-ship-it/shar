@@ -1,5 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, FolderPlus, HardDrive, MoreHorizontal, Upload, Users } from 'lucide-react';
+import { ChevronRight, FolderPlus, HardDrive, Upload } from 'lucide-react';
 import { PanelCloseIcon } from '@/shared/ui/PanelIcon';
 import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { displayName, useChatStore } from '@/features/chat';
@@ -252,23 +252,11 @@ function TreeRename({ folder }: { folder: CloudFolder }) {
 }
 
 /** Кому папка открыта — тихо: значок «люди» и число, как в дереве Офиса. Имена — в подсказке при наведении. */
-function Faces({ ids }: { ids: string[] }) {
-  const users = useChatStore((s) => s.users);
-  if (!ids.length) return null;
-  const names = ids.map((id) => (id.startsWith('dept:') ? 'отдел' : users[id] ? displayName(users[id]) : '')).filter(Boolean);
-  return (
-    <span className="nftr-shared" title={`Открыта: ${names.join(', ') || ids.length}`} aria-label={`Общий доступ: ${ids.length}`}>
-      <Users size={12} aria-hidden="true" />{ids.length}
-    </span>
-  );
-}
-
 function Row({ folder, path, depth, isOpen, leaf, current, dropOn, onToggle, onOpen, onMenu, dropProps }: {
   folder: CloudFolder; path: CloudFolder[]; depth: number; isOpen: boolean; leaf: boolean; current: string | null; dropOn: string | null;
   onToggle?: (id: string) => void; onOpen: (path: CloudFolder[]) => void; onMenu?: MenuOpener;
   dropProps?: (dest: CloudFolder | null, key: string) => Record<string, unknown>;
 }) {
-  const shared = [...new Set([...sharedPeople(folder), ...(folder.editAccess || []).map(String)])].filter((id) => !id.startsWith('dept:') && id !== String(folder.ownerId));
   // Пустая — ни подпапок, ни файлов (fileCount с сервера; нет поля — считаем, что что-то есть).
   const empty = leaf && folder.fileCount === 0;
   const rename = useContext(RenameCtx);
@@ -307,13 +295,6 @@ function Row({ folder, path, depth, isOpen, leaf, current, dropOn, onToggle, onO
       ) : <span className="nftr-twist" aria-hidden="true" />}
       <FolderGlyph open={isOpen} empty={empty} size={17} className="nftr-ico" />
       {renaming ? <TreeRename folder={folder} /> : <span className="nftr-label" title={folder.name}>{folder.name}</span>}
-      <Faces ids={shared} />
-      {onMenu && (
-        <button type="button" className="nftr-menu" aria-label={`Действия с папкой «${folder.name}»`} aria-haspopup="menu"
-          onClick={(e) => { e.stopPropagation(); onMenu(folder, { element: e.currentTarget, align: 'start' }, path); }}>
-          <MoreHorizontal size={15} aria-hidden="true" />
-        </button>
-      )}
     </div>
   );
 }

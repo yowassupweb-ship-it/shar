@@ -124,7 +124,7 @@ export interface SendPayload {
 
 // ── подключения (Настройки → Ядро) ───────────────────────────────────────────
 
-export type ProviderId = 'gemini' | 'claude' | 'codex' | 'kimi';
+export type ProviderId = 'gemini' | 'deepseek' | 'claude' | 'codex' | 'kimi';
 
 export interface CoreAccount {
   provider: ProviderId;
@@ -222,6 +222,7 @@ export const coreApi = {
 
   accounts: () => call<CoreAccounts>('/api/core/accounts'),
   setGeminiKey: (key: string) => call<CoreAccounts>('/api/core/accounts/gemini', { method: 'PUT', json: { key } }),
+  setDeepseekKey: (key: string) => call<CoreAccounts>('/api/core/accounts/deepseek', { method: 'PUT', json: { key } }),
   setModel: (provider: ProviderId, model: string) => call<CoreAccounts>(`/api/core/accounts/${provider}`, { method: 'PATCH', json: { model } }),
   login: (provider: ProviderId) => call<CoreAccounts>(`/api/core/accounts/${provider}/login`, { method: 'POST' }),
   loginCode: (provider: ProviderId, code: string) => call<CoreAccounts>(`/api/core/accounts/${provider}/login/code`, { method: 'POST', json: { code } }),

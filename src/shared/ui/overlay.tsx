@@ -89,8 +89,13 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
     const el = ref.current;
     if (!el) return;
     // Короткое меню: `max-content` недосчитывает пару пикселей на иконку и отступы, и пункт вылезал
-    // в правый отступ плашки. Досчитываем по фактической ширине содержимого — один раз, до замера позиции.
-    if (compact && el.scrollWidth > el.clientWidth) el.style.width = `${el.scrollWidth}px`;
+    // за правый отступ — подсветка прижималась к краю. Считаем ширину сами: самый широкий пункт + поля.
+    if (compact) {
+      const cs = getComputedStyle(el);
+      const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const widest = [...el.children].reduce((max, child) => Math.max(max, child.getBoundingClientRect().width), 0);
+      if (widest > 0) el.style.width = `${Math.ceil(widest + pad) + 1}px`;
+    }
     const margin = 8;
     const { width, height } = el.getBoundingClientRect();
     // Видимая часть, а не окно: на телефоне низ окна закрыт клавиатурой.

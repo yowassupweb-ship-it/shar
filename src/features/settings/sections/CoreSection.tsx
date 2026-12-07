@@ -19,6 +19,7 @@ import { showToast } from '@/shared/ui/Toast';
 
 const PITCH: Record<ProviderId, string> = {
   gemini: 'Ключ Google AI Studio или Google Cloud — вставили, и работает. Платите Google по расходу.',
+  deepseek: 'Ключ официального API DeepSeek — вставили, и работает. Платите DeepSeek по расходу.',
   claude: 'Ваша подписка Claude (Pro или Max): один раз войти по ссылке.',
   codex: 'Ваша подписка ChatGPT (Plus, Pro, Business): войти по ссылке и коду.',
   kimi: 'Ваша подписка Kimi Code (Moonshot AI): войти по ссылке и коду.',
@@ -118,7 +119,7 @@ function AgentRow({ account, nodeOnline, onChange }: { account: CoreAccount; nod
   };
   const saveKey = async () => {
     if (key.trim().length < 20) return;
-    await run(() => coreApi.setGeminiKey(key.trim()));
+    await run(() => (account.provider === 'deepseek' ? coreApi.setDeepseekKey(key.trim()) : coreApi.setGeminiKey(key.trim())));
     setKey('');
     setKeyOpen(false);
   };
