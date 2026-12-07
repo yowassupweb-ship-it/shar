@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { AlertCircle, ChevronLeft, ChevronRight, Inbox, Plus, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, CalendarX, ChevronLeft, ChevronRight, Inbox, Plus, SlidersHorizontal } from 'lucide-react';
 import { addDays, dayIso, MiniMonth, MONTHS, MONTHS_GEN, monthGrid, startOfMonth, startOfWeek, WEEKDAYS_FULL, weekdayIndex } from '@/features/calendar';
 import { useChatStore } from '@/features/chat';
 import { useCompactLayout } from '@/shared/layout/policy';
@@ -11,6 +11,7 @@ import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { listLeadAssignments, loadLeadSettings, type LeadAssignment, type LeadManagement } from './api';
+import { LeadAssignmentCancel } from './LeadAssignmentCancel';
 import { LeadAssignmentEditor } from './LeadAssignmentEditor';
 import { assignmentColor, assignmentEvents, AssignmentCalendar, assignmentSiteLabel } from './AssignmentCalendar';
 import './leads.css';
@@ -61,6 +62,7 @@ export default function LeadManagementScreen() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<{ start: string; end?: string; site?: string } | null>(null);
+  const [canceling, setCanceling] = useState<{ from: string; to: string; site?: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -222,6 +224,9 @@ export default function LeadManagementScreen() {
             <button type="button" className="nx-primary nled-create" onClick={() => openEditor()}>
               <Plus size={16} aria-hidden="true" /> Назначить
             </button>
+            <button type="button" className="nx-ghost nled-cancel" onClick={() => setCanceling({ from, to, site: site || undefined })}>
+              <CalendarX size={16} aria-hidden="true" /> Отменить
+            </button>
             <Link className="nx-icon-btn nled-settings" to={paths.leadSettings} aria-label="Настройки распределения и источников" title="Настройки">
               <SlidersHorizontal size={17} />
             </Link>
@@ -254,6 +259,14 @@ export default function LeadManagementScreen() {
             setEditor(null);
             setRevision(revision + 1);
             showToast(count > 1 ? `Назначено: ${count} человека` : 'Назначение создано', 'success');
+          }} />
+      )}
+      {canceling && (
+        <LeadAssignmentCancel key={`${canceling.from}:${canceling.to}:${canceling.site || ''}`} management={management}
+          initial={canceling} onClose={() => setCanceling(null)} onCanceled={(total) => {
+            setCanceling(null);
+            setRevision(revision + 1);
+            showToast(total ? `Снято назначений: ${total}` : 'Назначений для отмены не было', total ? 'success' : 'info');
           }} />
       )}
     </div>

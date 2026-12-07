@@ -269,7 +269,12 @@ def _legacy_assignments(state: dict, start: date, end: date, site: str = "") -> 
         for week, uid in (rule.get("duty") or {}).items():
             if not uid:
                 continue
-            monday = _day(week, "понедельник дежурства")
+            try:
+                monday = date.fromisoformat(str(week))
+            except (TypeError, ValueError):
+                continue  # старые/битые ключи не должны ломать весь календарь
+            if monday.isoformat() != str(week):
+                continue
             sunday = monday + WEEK
             if sunday < start or monday > end:
                 continue
@@ -401,6 +406,89 @@ def create_assignments(body: Dict[str, Any] = Body(...), me: Identity = Depends(
     return {
         "assignments": [_assignment_view(dict(row), users) for row in rows],
         "revision": settings()["revision"],
+    }
+
+
+@router.delete("/api/leads/assignments")
+def cancel_assignments(
+    user_id: str = Query("", alias="userId"), from_: str = Query("", alias="from"), to: str = Query("", alias="to"),
+    site: str = "", me: Identity = Depends(require_management),
+):
+    """Снять все назначения человека за период — одним действием, без обхода дней."""
+    state = settings()
+    if not re.fullmatch(r"[\w.:-]{1,100}", user_id):
+        raise HTTPException(400, "Выберите сотрудника")
+    if site and site not in state["sources"]:
+        raise HTTPException(400, "Неизвестный сайт")
+    start, end = _assignment_range(from_, to)
+    removed = trimmed = 0
+    if table_ready("lead_assignments"):
+        sql = "SELECT * FROM lead_assignments WHERE user_id = %s AND start_date <= %s AND end_date >= %s"
+        params: list = [user_id, end, start]
+        if site:
+            sql += " AND site = %s"
+            params.append(site)
+        for row in db.conn.fetch_all(sql, tuple(params)) or []:
+            # Отменяем только попавшие в период дни: назначение «на месяц» не исчезает целиком,
+            # если снимают одну неделю — остальные дни остаются как были.
+            before = row["start_date"] < start
+            after = row["end_date"] > end
+            if before and after:
+                db.conn.execute_query("UPDATE lead_assignments SET end_date = %s WHERE id = %s",
+                                      (start - timedelta(days=1), row["id"]))
+                db.conn.execute_query(
+                    "INSERT INTO lead_assignments (id, site, user_id, start_date, end_date, start_time, end_time, kind, lead_id, created_by) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (str(uuid.uuid4()), row["site"], row["user_id"], end + timedelta(days=1), row["end_date"],
+                     row.get("start_time"), row.get("end_time"), row.get("kind") or "duty", row.get("lead_id"), row.get("created_by")),
+                )
+                trimmed += 1
+            elif before:
+                db.conn.execute_query("UPDATE lead_assignments SET end_date = %s WHERE id = %s",
+                                      (start - timedelta(days=1), row["id"]))
+                trimmed += 1
+            elif after:
+                db.conn.execute_query("UPDATE lead_assignments SET start_date = %s WHERE id = %s",
+                                      (end + timedelta(days=1), row["id"]))
+                trimmed += 1
+            else:
+                db.conn.execute_query("DELETE FROM lead_assignments WHERE id = %s", (row["id"],))
+                removed += 1
+
+    removed_legacy = [0]
+
+    def save(raw):
+        current = settings(raw)
+        rules = dict(current["rules"])
+        changed = False
+        for site_id, rule in rules.items():
+            if site and site_id != site:
+                continue
+            duty = dict(rule.get("duty") or {})
+            for week, uid in list(duty.items()):
+                if str(uid) != user_id:
+                    continue
+                try:
+                    monday = date.fromisoformat(week)
+                except (TypeError, ValueError):
+                    continue
+                if monday.isoformat() != week or monday + WEEK < start or monday > end:
+                    continue
+                duty.pop(week, None)
+                removed_legacy[0] += 1
+                changed = True
+            if duty != (rule.get("duty") or {}):
+                rules[site_id] = {**rule, "duty": duty}
+        if not changed:
+            return current
+        return {**current, "rules": rules, "revision": current["revision"] + 1}
+
+    saved = kv.update(SETTINGS_KEY, {}, save)
+    if removed or trimmed or removed_legacy[0]:
+        _changed(None)
+    return {
+        "removed": removed, "trimmed": trimmed, "legacyRemoved": removed_legacy[0],
+        "total": removed + trimmed + removed_legacy[0], "revision": saved.get("revision", state["revision"]),
     }
 
 

@@ -3,13 +3,10 @@ import { CalendarDays, Check, Clock, Users } from 'lucide-react';
 import { addDays, dayIso, parseLocal } from '@/features/calendar';
 import { useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
-import { DatePicker } from '@/shared/ui/DatePicker';
-import { Sheet, type MenuAnchor } from '@/shared/ui/overlay';
+import { Sheet } from '@/shared/ui/overlay';
 import { Select } from '@/shared/ui/Select';
 import { createLeadAssignments, type LeadManagement } from './api';
-
-const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-const dateLabel = (value: string) => DATE_FORMAT.format(parseLocal(value));
+import { LeadDateField } from './LeadDateField';
 
 interface Initial {
   start: string;
@@ -100,8 +97,8 @@ export function LeadAssignmentEditor({ management, initial, onClose, onSaved }: 
         <section className="nled-form-block" aria-labelledby="assignment-dates">
           <h3 id="assignment-dates"><CalendarDays size={16} aria-hidden="true" /> Период</h3>
           <div className="nled-date-pair">
-            <DateField label="Первый день" value={start} onChange={(value) => { setStart(value); if (end < value) setEnd(value); }} />
-            <DateField label="Последний день" value={end} onChange={(value) => setEnd(value)} />
+            <LeadDateField label="Первый день" value={start} onChange={(value) => { setStart(value); if (end < value) setEnd(value); }} />
+            <LeadDateField label="Последний день" value={end} onChange={(value) => setEnd(value)} />
           </div>
           <div className="nled-quick" role="group" aria-label="Быстрый период">
             <button type="button" className="nx-ghost" onClick={() => setPeriod('day')}>День</button>
@@ -133,15 +130,3 @@ export function LeadAssignmentEditor({ management, initial, onClose, onSaved }: 
   );
 }
 
-function DateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
-  return (
-    <div className="nx-label">{label}
-      <button type="button" className="nx-select" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
-        onClick={(event) => setAnchor(anchor ? null : { element: event.currentTarget })}>
-        <span>{value ? dateLabel(value) : 'Выберите день'}</span><CalendarDays size={16} aria-hidden="true" />
-      </button>
-      {anchor && <DatePicker anchor={anchor} value={value} onPick={(date) => { if (date) onChange(date); }} onClose={() => setAnchor(null)} />}
-    </div>
-  );
-}

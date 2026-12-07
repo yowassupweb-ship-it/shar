@@ -174,3 +174,11 @@ export interface AssignmentDraft {
 
 export const createLeadAssignments = (draft: AssignmentDraft) =>
   call<{ assignments: LeadAssignment[]; revision: number }>('/api/leads/assignments', 'POST', draft);
+
+export const cancelLeadAssignments = (range: AssignmentRange & { userId: string }) => {
+  const qs = new URLSearchParams({ userId: range.userId, from: range.from, to: range.to });
+  if (range.site) qs.set('site', range.site);
+  return call<{ removed: number; trimmed: number; legacyRemoved: number; total: number; revision: number }>(
+    `/api/leads/assignments?${qs}`, 'DELETE',
+  );
+};

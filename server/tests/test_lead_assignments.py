@@ -96,3 +96,43 @@ def test_create_assignment_calendar_and_weekly_duty(admin, anna, boris, clara, a
             "DELETE FROM lead_assignments WHERE start_date >= %s AND start_date <= %s",
             (RANGE_START, RANGE_END + timedelta(days=31)),
         )
+
+
+def test_cancel_assignment_clips_period_and_weekly_duty(admin, anna, assignment_managers):
+    from app.core.db import db
+
+    owner, _ = assignment_managers
+    start = RANGE_START
+    end = RANGE_END
+    try:
+        response = admin.post("/api/leads/assignments", json={
+            "site": "corp", "userIds": [owner], "start": start.isoformat(), "end": end.isoformat(),
+        })
+        assert response.status_code == 200, response.text
+        first_week = (start + timedelta(days=6)).isoformat()
+        assert admin.get("/api/leads/settings").json()["rules"]["corp"]["duty"][start.isoformat()] == owner
+
+        # Отменяем первую неделю: назначение «на месяц» остаётся на остальные дни.
+        response = admin.delete(f"/api/leads/assignments?userId={owner}&from={start.isoformat()}&to={first_week}")
+        assert response.status_code == 200, response.text
+        assert response.json()["trimmed"] == 1 and response.json()["legacyRemoved"] == 1
+        got = admin.get(f"/api/leads/assignments?from={start.isoformat()}&to={end.isoformat()}").json()["assignments"]
+        own = [item for item in got if item["userId"] == owner and not item["legacy"]]
+        assert len(own) == 1 and own[0]["start"] == (start + timedelta(days=7)).isoformat()
+        duty = admin.get("/api/leads/settings").json()["rules"]["corp"]["duty"]
+        assert start.isoformat() not in duty and (start + timedelta(days=7)).isoformat() in duty
+
+        # Отменяем весь период: строка удаляется целиком, график очищается.
+        response = admin.delete(f"/api/leads/assignments?userId={owner}&from={start.isoformat()}&to={end.isoformat()}")
+        assert response.status_code == 200, response.text
+        assert response.json()["removed"] == 1 and response.json()["total"] == 4
+        got = admin.get(f"/api/leads/assignments?from={start.isoformat()}&to={end.isoformat()}").json()["assignments"]
+        assert not [item for item in got if item["userId"] == owner]
+
+        assert anna.delete(f"/api/leads/assignments?userId={owner}&from={start.isoformat()}&to={end.isoformat()}").status_code == 403
+        assert admin.delete(f"/api/leads/assignments?userId=&from={start.isoformat()}&to={end.isoformat()}").status_code == 400
+    finally:
+        db.conn.execute_query(
+            "DELETE FROM lead_assignments WHERE start_date >= %s AND start_date <= %s",
+            (RANGE_START, RANGE_END + timedelta(days=31)),
+        )
