@@ -191,6 +191,10 @@ def test_calendar_tasks_memory_tools(client, admin, anna, users):
 
         task = _rpc(client, token, "task_create", title="Сверить цены", text="- [ ] Карелия\n- [ ] Алтай", due_date="2026-11-04T18:00")["structuredContent"]["created"]
         assert task["assignees"] == [uid] and "Карелия" in task["text"]
+        edited = _rpc(client, token, "task_edit", id=task["id"], old_text="Карелия", new_text="Архангельск")["structuredContent"]
+        assert edited["text"] == "- [ ] Архангельск\n- [ ] Алтай"
+        assert edited["dueDate"] == task["dueDate"]
+        assert _rpc(client, token, "task_edit", id=task["id"], old_text="нет", new_text="x")["isError"]
         done = _rpc(client, token, "task_update", id=task["id"], done=True, status="review")["structuredContent"]
         assert done["done"] and done["status"] == "review"
         assert task["id"] in [t["id"] for t in _rpc(client, token, "tasks_list", include_done=True)["structuredContent"]["tasks"]]

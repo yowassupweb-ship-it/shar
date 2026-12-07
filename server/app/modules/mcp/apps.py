@@ -354,6 +354,23 @@ def task_update(access, args: dict[str, Any]) -> dict[str, Any]:
     return task_read(access, {"id": task_id})
 
 
+def task_edit(access, args: dict[str, Any]) -> dict[str, Any]:
+    """Точечная правка текста задачи без потери остального описания и метаданных."""
+    task_id = str(args.get("id") or "")
+    old = str(args.get("old_text") or "")
+    new = str(args.get("new_text") or "")
+    if not old:
+        raise _err("Укажите непустой old_text")
+    raw = (_call(todos.get_todos, userId=None, taskId=task_id, me=access.me).get("todos") or [{}])[0]
+    if not isinstance((raw.get("metadata") or {}).get("md"), str):
+        raise _err("Точечная правка доступна для задачи с Markdown; используйте task_update для замены описания")
+    text = raw["metadata"]["md"]
+    count = text.count(old)
+    if count != 1:
+        raise _err("Фрагмент old_text не найден" if count == 0 else "Фрагмент old_text встречается несколько раз")
+    return task_update(access, {"id": task_id, "text": text.replace(old, new, 1)})
+
+
 def task_delete(access, args: dict[str, Any]) -> dict[str, Any]:
     if args.get("confirm") is not True:
         raise _err("Удаление задачи нужно подтвердить: confirm: true (сначала спросите человека, если он сам не просил)")
@@ -850,6 +867,10 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "task_update", "app": "tasks", "handler": task_update, "level": "edit",
      "description": "Изменить задачу: статус, срок, исполнителей, текст (text заменяет описание целиком — сначала task_read), закрыть (done: true). Новый текст открывшие задачу видят по ходу, как печатается.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, **_TASK_PROPS}, "required": ["id"]}},
+    {"name": "task_edit", "app": "tasks", "handler": task_edit, "level": "edit",
+     "description": "Заменить один точный фрагмент описания задачи в Markdown, сохранив остальной текст и метаданные. Сначала task_read; old_text должен встретиться ровно один раз.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "old_text": {"type": "string"},
+                                                     "new_text": {"type": "string"}}, "required": ["id", "old_text", "new_text"]}},
     {"name": "task_delete", "app": "tasks", "handler": task_delete, "level": "create",
      "description": "Удалить задачу (может автор или постановщик). Нужен confirm: true. Закрыть выполненную — task_update с done: true, а не удаление.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "confirm": {"type": "boolean"}}, "required": ["id", "confirm"]}},
