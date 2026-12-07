@@ -5,7 +5,9 @@ import {
 Trash2, Users,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
-import { useTheme } from '@/shared/theme/ThemeContext';
+import { PALETTES, useTheme } from '@/shared/theme/ThemeContext';
+
+const PALETTE_NAMES = { light: 'Светлая', gray: 'Серая', graphite: 'Графитовая', black: 'Чёрная' } as const;
 import { ThemeIcon } from '@/shared/ui/ThemeIcon';
 import { SearchField } from '@/shared/ui/SearchField';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -97,7 +99,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const users = useChatStore((s) => s.users);
   const localPins = useChatStore((s) => s.localPins);
   const archiveView = useChatStore((s) => s.archiveView);
-  const { theme, palette, themePref, toggleTheme } = useTheme();
+  const { themePref, setThemePref } = useTheme();
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -361,8 +363,16 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           <MenuItem icon={<Archive size={16} />} onSelect={() => { setArchiveView(!archiveView); setToolsAnchor(null); }}>
             {archiveView ? 'Активные чаты' : 'Архив'}
           </MenuItem>
-          <MenuItem icon={<ThemeIcon palette={themePref === 'system' ? 'system' : palette} size={16} />} onSelect={() => { toggleTheme(); setToolsAnchor(null); }}>
-            {theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+          {/* Тема — весь набор, а не «светлая/тёмная»: у нас четыре палитры и «как в системе», и у каждой свой значок. */}
+          {PALETTES.map((p) => (
+            <MenuItem key={p} icon={<ThemeIcon palette={p} size={16} />} checked={themePref === p}
+              onSelect={() => { setThemePref(p); setToolsAnchor(null); }}>
+              {PALETTE_NAMES[p]}
+            </MenuItem>
+          ))}
+          <MenuItem icon={<ThemeIcon palette="system" size={16} />} checked={themePref === 'system'}
+            onSelect={() => { setThemePref('system'); setToolsAnchor(null); }}>
+            Как в системе
           </MenuItem>
           {/* В приложении для компьютера уведомления показывает само приложение — пункт только для браузера. */}
           {!desktop && notif !== 'granted' && notif !== 'unsupported' && (isIosBrowserTab() ? (
