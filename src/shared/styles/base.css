@@ -1052,3 +1052,5 @@ html[data-platform="electron"][data-theme="black"]:has(.nx) #shar-titlebar {
 /* РџРѕРґСЃРєР°Р·РєР° РєР»Р°РІРёС€ СЃРїСЂР°РІР° РІ РїСѓРЅРєС‚Рµ РјРµРЅСЋ (РєРѕРЅС‚РµРєСЃС‚РЅС‹Рµ РјРµРЅСЋ СЂРµРґР°РєС‚РѕСЂРѕРІ). */
 .nx-menu-item > span:has(> .nx-menu-kbd) { display: flex; flex: 1; align-items: center; min-width: 0; }
 .nx-menu-kbd { margin-left: auto; padding-left: 18px; color: var(--text-muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
+
+/* Знак DeepSeek (кит из брендбука) — маской: цвет берётся из текста, синего квадрата нет. */.brand-glyph { display: inline-block; flex: none; background: currentColor; -webkit-mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; }

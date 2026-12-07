@@ -14,6 +14,10 @@ const KIMI = { rule: 'evenodd' as const, d: ["M21.846 0a1.923 1.923 0 110 3.846H
 const MARKS: Record<BrandId, { rule: 'evenodd' | 'nonzero'; d: string[] }> = { claude: CLAUDE, codex: CODEX, gemini: GEMINI, kimi: KIMI };
 
 export function BrandMark({ id, size = 16, className }: { id: string; size?: number; className?: string }) {
+  // DeepSeek — кит из фирменного знака, БЕЗ синего квадрата: рисуем маской, цвет берём из текста.
+  if (id === 'deepseek') {
+    return <span className={className ? `brand-glyph ${className}` : 'brand-glyph'} style={{ width: size, height: size }} aria-hidden="true" />;
+  }
   const mark = MARKS[id as BrandId];
   if (!mark) return null;
   return (
