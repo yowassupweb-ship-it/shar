@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AlertCircle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Hand, Mail, MessageSquare, Phone, RotateCcw } from 'lucide-react';
-import { ToolLeadManagement, ToolLeads } from '@/features/more/toolIcons';
+import { ToolLeadManagement, ToolLeads } from '@/shared/ui/ToolGlyphs';
 import { useChatStore } from '@/features/chat';
 import { links, paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
