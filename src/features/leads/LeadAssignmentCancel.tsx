@@ -36,6 +36,7 @@ export function LeadAssignmentCancel({ management, initial, onClose, onCanceled 
   useEffect(() => {
     if (!userId || invalid) { setCount(null); return undefined; }
     const controller = new AbortController();
+    setCount(null);
     const timer = window.setTimeout(() => {
       setChecking(true);
       listLeadAssignments({ from, to, site: site || undefined }, controller.signal)
@@ -83,7 +84,7 @@ export function LeadAssignmentCancel({ management, initial, onClose, onCanceled 
     <Sheet title="Отменить назначения" onClose={onClose} busy={busy}
       footer={<>
         <button type="button" className="nx-ghost" onClick={onClose} disabled={busy}>Отмена</button>
-        <button type="button" className="nx-primary" data-tone="danger" onClick={() => void submit()} disabled={busy || !userId || invalid || !count?.total}>
+        <button type="button" className="nx-primary" data-tone="danger" onClick={() => void submit()} disabled={busy || checking || !userId || invalid || !count?.total}>
           {busy ? 'Снимаю…' : 'Снять назначения'}
         </button>
       </>}>
