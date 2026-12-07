@@ -14,6 +14,7 @@ import {
   canActOnLead, changeLead, formatLeadDate, getLead, LEADS_PAGE_SIZE, listLeads, loadLeadSettings, STATUS_LABEL,
   type Lead, type LeadChange, type LeadManagement, type LeadScope, type LeadSettings, type LeadStatus,
 } from './api';
+import { LeadCalendarTab } from './LeadCalendarTab';
 import { LeadPersonSelect } from './LeadPersonSelect';
 import './leads.css';
 
@@ -49,6 +50,8 @@ export default function LeadsScreen() {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  // В карточке заявки две вкладки: само обращение и календарь назначений (только просмотр).
+  const [tab, setTab] = useState<'lead' | 'calendar'>('lead');
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const previousDetail = useRef<string | null>(null);
 
@@ -89,6 +92,7 @@ export default function LeadsScreen() {
     if (!current && !selected) previousDetail.current = null;
     if (current && previousDetail.current !== current.id) {
       previousDetail.current = current.id;
+      setTab('lead');
       detailHeading.current?.focus();
     }
   }, [current, selected]);
@@ -185,23 +189,31 @@ export default function LeadsScreen() {
                         <h2 ref={detailHeading} tabIndex={-1}>{nameOf(current)}</h2>
                         <span className="cxl-lead-status" data-status={current.status}>{STATUS_LABEL[current.status]}</span>
                       </header>
-                      <LeadDetails lead={current} base={settings?.sources[current.site]?.url} />
-                      {current.previousLeadId && <Link className="nld-chatlink" to={links.lead(current.previousLeadId)}>Заявка клиента за прошлую неделю <ChevronRight size={14} aria-hidden="true" /></Link>}
-                      {management ? (
-                        <div className="nx-label">Ответственный
-                          <LeadPersonSelect label="Ответственный" disabled={busy} value={current.assigneeId || ''} people={management.managers}
-                            emptyLabel="Без ответственного" unavailable={current.assigneeName || 'Недоступный сотрудник'}
-                            onChange={(value) => update(current, { assigneeId: value || null })} />
-                        </div>
-                      ) : <p className="nld-meta">{current.assigneeName ? `Ответственный · ${current.assigneeName}` : 'Без ответственного'}</p>}
-                      <div className="cxl-lead-foot">
-                        {current.chatId && current.messageId && <Link className="nld-chatlink" to={links.chat(current.chatId)}><MessageSquare size={14} aria-hidden="true" /> Обсуждение</Link>}
-                        {canActOnLead(current, me?.id, canManage) && (current.status === 'new' ?
-                          <button className="nx-primary" disabled={busy} onClick={() => update(current, { take: true })}><Hand size={14} aria-hidden="true" /> Взять в работу</button> :
-                          current.status === 'work' ?
-                            <button className="nx-primary" disabled={busy} onClick={() => update(current, { status: 'done' })}><Check size={14} aria-hidden="true" /> Закрыть заявку</button> :
-                            <button className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'work' })}><RotateCcw size={14} aria-hidden="true" /> Вернуть в работу</button>)}
-                      </div>
+                      <nav className="nx-segment nld-detail-tabs" role="group" aria-label="Разделы заявки">
+                        <button type="button" aria-pressed={tab === 'lead'} onClick={() => setTab('lead')}>Обращение</button>
+                        <button type="button" aria-pressed={tab === 'calendar'} onClick={() => setTab('calendar')}>Календарь</button>
+                      </nav>
+                      {tab === 'calendar' ? <LeadCalendarTab lead={current} sites={settings?.sources || {}} /> : (
+                        <>
+                          <LeadDetails lead={current} base={settings?.sources[current.site]?.url} />
+                          {current.previousLeadId && <Link className="nld-chatlink" to={links.lead(current.previousLeadId)}>Заявка клиента за прошлую неделю <ChevronRight size={14} aria-hidden="true" /></Link>}
+                          {management ? (
+                            <div className="nx-label">Ответственный
+                              <LeadPersonSelect label="Ответственный" disabled={busy} value={current.assigneeId || ''} people={management.managers}
+                                emptyLabel="Без ответственного" unavailable={current.assigneeName || 'Недоступный сотрудник'}
+                                onChange={(value) => update(current, { assigneeId: value || null })} />
+                            </div>
+                          ) : <p className="nld-meta">{current.assigneeName ? `Ответственный · ${current.assigneeName}` : 'Без ответственного'}</p>}
+                          <div className="cxl-lead-foot">
+                            {current.chatId && current.messageId && <Link className="nld-chatlink" to={links.chat(current.chatId)}><MessageSquare size={14} aria-hidden="true" /> Обсуждение</Link>}
+                            {canActOnLead(current, me?.id, canManage) && (current.status === 'new' ?
+                              <button className="nx-primary" disabled={busy} onClick={() => update(current, { take: true })}><Hand size={14} aria-hidden="true" /> Взять в работу</button> :
+                              current.status === 'work' ?
+                                <button className="nx-primary" disabled={busy} onClick={() => update(current, { status: 'done' })}><Check size={14} aria-hidden="true" /> Закрыть заявку</button> :
+                                <button className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'work' })}><RotateCcw size={14} aria-hidden="true" /> Вернуть в работу</button>)}
+                          </div>
+                        </>
+                      )}
                     </>
                   )}
               </>

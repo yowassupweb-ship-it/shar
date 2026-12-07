@@ -156,7 +156,7 @@ export function AssignmentCalendar({
       <div className="ncal-month-wd" aria-hidden="true">
         {WEEKDAYS.map((day, index) => <span key={day} data-weekend={index >= 5 ? 'true' : undefined}>{day}</span>)}
       </div>
-      <div className="ncal-month-grid" role="grid" aria-label={`${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`}>
+      <div className="ncal-month-grid" role="group" aria-label={`Дни: ${MONTHS[anchor.getMonth()]} ${anchor.getFullYear()}`}>
         {days.map((date) => {
           const key = dayIso(date);
           const list = perDay[days.indexOf(date)];
