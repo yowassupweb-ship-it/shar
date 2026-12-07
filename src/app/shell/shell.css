@@ -357,6 +357,10 @@
   }
   .nx-app[data-nav-side="true"] .nx-nav-item:not([aria-current="page"]) .nx-nav-label { visibility: hidden; }
 
+  /* Счётчик теперь уголок на значке и места в строке не занимает — отступ под него
+     из нижней полосы здесь не нужен, иначе значок сдвигается на пару пикселей. */
+  .nx-app[data-nav-side="true"] .nx-nav-item:has(.nx-nav-badge) { padding-right: 2px; }
+
   /* Счётчик — уголком на значке, как в капсуле телефона: справа от подписи в столбик он не влезает. */
   .nx-app[data-nav-side="true"] .nx-nav-badge {
     position: absolute;
