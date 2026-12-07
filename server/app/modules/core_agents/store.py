@@ -38,6 +38,7 @@ NODE_PREFIX = "shar_node_"
 ONLINE_SECONDS = 75
 PROVIDERS = {
     "gemini": {"label": "Gemini", "vendor": "Google", "how": "key"},
+    "deepseek": {"label": "DeepSeek", "vendor": "DeepSeek", "how": "key"},
     "claude": {"label": "Claude", "vendor": "Anthropic", "how": "login"},
     "codex": {"label": "GPT", "vendor": "OpenAI (Codex)", "how": "login"},
     "kimi": {"label": "Kimi", "vendor": "Moonshot AI (Kimi Code)", "how": "login"},

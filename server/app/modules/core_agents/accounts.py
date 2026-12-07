@@ -84,9 +84,9 @@ def list_accounts(me: Identity = Depends(current_identity)):
     return _overview(me)
 
 
-# ── Gemini по ключу ──────────────────────────────────────────────────────────
+# ── ключ по API: Gemini и DeepSeek ──────────────────────────────────────────
 
-class GeminiBody(BaseModel):
+class KeyBody(BaseModel):
     key: str = Field(min_length=20, max_length=200)
 
 
@@ -120,7 +120,7 @@ def _gemini_models(key: str) -> list[dict]:
 
 
 @router.put("/api/core/accounts/gemini")
-def put_gemini(body: GeminiBody, me: Identity = Depends(current_identity)):
+def put_gemini(body: KeyBody, me: Identity = Depends(current_identity)):
     _guard(me)
     key = body.key.strip()
     models = _gemini_models(key)
@@ -134,6 +134,53 @@ def put_gemini(body: GeminiBody, me: Identity = Depends(current_identity)):
     model = current.get("model") if any(m["id"] == current.get("model") for m in models) else models[0]["id"]
     store.save_account(me.user_id, "gemini", state="ready", secret_enc=sealed, models=models, model=model, account=f"ключ …{key[-4:]}", error="")
     push_account(me.user_id, "gemini")
+    return _overview(me)
+
+
+DEEPSEEK_API = "https://api.deepseek.com"
+# Официальный API DeepSeek: модели и их назначение. Порядок — как отдаём в списке: чат первым, «думающая» после.
+DEEPSEEK_MODELS = [
+    {"id": "deepseek-chat", "label": "DeepSeek Chat"},
+    {"id": "deepseek-reasoner", "label": "DeepSeek Reasoner"},
+]
+
+
+def _deepseek_models(key: str) -> list[dict]:
+    """Проверка ключа у DeepSeek: спрашиваем список моделей, которые им открыты (OpenAI-совместимый /models).
+
+    Ключ уходит только в заголовке Authorization. Если сервис не ответил — моделей не будет, но ключ проверим
+    ещё раз при первом запуске агента: на этой проверке сеть может быть закрыта, а ключ — верным."""
+    try:
+        res = requests.get(f"{DEEPSEEK_API}/models", headers={"Authorization": f"Bearer {key}"}, timeout=12)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"DeepSeek не ответил: {exc.__class__.__name__}") from exc
+    if res.status_code in (400, 401, 403):
+        detail = ((res.json() if res.headers.get("content-type", "").startswith("application/json") else {}).get("error") or {}).get("message") or ""
+        raise HTTPException(status_code=400, detail=f"DeepSeek не принял ключ{': ' + detail if detail else ''}")
+    if not res.ok:
+        raise HTTPException(status_code=502, detail=f"DeepSeek ответил {res.status_code}")
+    have = {str(m.get("id")) for m in (res.json().get("data") or [])}
+    # Отдаём известные нам модели, оставляя только те, что реально открыты ключом; неизвестные — добавляем в конец.
+    known = [m for m in DEEPSEEK_MODELS if m["id"] in have]
+    extra = [{"id": i, "label": i} for i in sorted(have - {m["id"] for m in DEEPSEEK_MODELS}) if i.startswith("deepseek")]
+    return known + extra
+
+
+@router.put("/api/core/accounts/deepseek")
+def put_deepseek(body: KeyBody, me: Identity = Depends(current_identity)):
+    _guard(me)
+    key = body.key.strip()
+    models = _deepseek_models(key)
+    if not models:
+        raise HTTPException(status_code=400, detail="Ключ принят, но моделей DeepSeek по нему нет — проверьте ключ в кабинете DeepSeek")
+    try:
+        sealed = store.seal(key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    current = store.account(me.user_id, "deepseek")
+    model = current.get("model") if any(m["id"] == current.get("model") for m in models) else models[0]["id"]
+    store.save_account(me.user_id, "deepseek", state="ready", secret_enc=sealed, models=models, model=model, account=f"ключ …{key[-4:]}", error="")
+    push_account(me.user_id, "deepseek")
     return _overview(me)
 
 

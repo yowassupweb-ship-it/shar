@@ -266,8 +266,9 @@ def build_run(job: dict, warm: bool = False) -> dict:
     from app.modules.core_agents import mcp_servers
 
     out["extraMcp"] = mcp_servers.for_run(user_id)  # личные MCP человека — с секретами, только в задаче ноде
-    if provider == "gemini":
-        out["apiKey"] = store.unseal(store.account(user_id, "gemini").get("secret_enc") or "")
+    # Провайдеры «по ключу» (Gemini, DeepSeek): ключ едет ноде в задаче и попадает в окружение запуска.
+    if store.PROVIDERS.get(provider, {}).get("how") == "key":
+        out["apiKey"] = store.unseal(store.account(user_id, provider).get("secret_enc") or "")
     return out
 
 
