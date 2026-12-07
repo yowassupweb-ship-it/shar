@@ -320,6 +320,34 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
             </li>
           );
         })}
+        {/* «Ещё» — всегда последним, после инструментов, добавленных в меню. */}
+        {(() => {
+          const more = SECTIONS.find((s) => s.id === 'more');
+          if (!more) return null;
+          const active = section === 'more' && !(toolCurrent && section === 'more');
+          const count = badges?.more || 0;
+          return (
+            <li key="more" data-section="more">
+              <Link
+                to={more.href}
+                className="nx-nav-item"
+                title={compact ? more.label : undefined}
+                aria-label={compact || navSide ? more.label : undefined}
+                aria-current={active ? 'page' : undefined}
+                onContextMenu={(e) => { e.preventDefault(); setSectionMenu({ id: 'more', anchor: railAnchor(e.currentTarget, navSide) }); }}
+                onClick={(e) => { if (!active || window.location.pathname !== more.href) return; e.preventDefault(); onReselect?.(); }}
+              >
+                <NavIcon id="more" />
+                <span className="nx-nav-label">{more.label}</span>
+                {alerts?.more ? (
+                  <span className="nx-count nx-nav-badge nx-nav-alert" role="img" aria-label={alerts.more} title={alerts.more}>!</span>
+                ) : count > 0 ? (
+                  <span className="nx-count nx-nav-badge" aria-label={`Непрочитанных: ${count}`}>{count > 99 ? '99+' : count}</span>
+                ) : null}
+              </Link>
+            </li>
+          );
+        })()}
       </ul>
       {sectionMenu && <SectionMenu id={sectionMenu.id} current={section as SectionId | null} anchor={sectionMenu.anchor} onClose={() => setSectionMenu(null)} />}
       {toolMenu && (
