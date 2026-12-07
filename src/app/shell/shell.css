@@ -297,91 +297,231 @@
    Настройка (shared/settings/navSide.ts) переносит навигацию в левую колонку на всю
    высоту: каркас становится «полоса | раздел | Ядро», раздел сдвигается вправо и ничем
    не перекрыт, --nx-nav-space остаётся нулём — снизу больше ничего не висит.
-   Подпись — только у открытого раздела (как в узком окне, data-compact), остальные
-   узнаются по значку и title: постоянные подписи под каждым значком сделали бы полосу
-   вдвое шире, а она и так отнимает место у раздела.
+   По умолчанию полоса узкая — 40px: только значки, а название раздела всплывает справа
+   при наведении. Своя плашка на ::after, а не нативный title: у title задержка около
+   секунды и вид не задать, а два вида подсказки сразу — это уже мешает.
+   Вторая настройка «Показывать подписи значков» (data-nav-labels) расширяет полосу до
+   72px и ставит подпись под значком — так её видно сразу, без наведения.
    Только от 760px: на телефоне и в узком окне настройка не применяется — там
    остаётся парящая капсула со своим data-nav-hidden и поведением клавиатуры. */
 @media (min-width: 760px) {
   .nx-app[data-nav-side="true"] {
+    --nx-nav-rail: 40px;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr);
   }
+  /* Подписи включены — полоса чуть шире, но по-прежнему узкая: значок сверху,
+     подпись под ним. 72px — по самому длинному названию «Календарь» (≈54px на 10px). */
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] { --nx-nav-rail: 72px; }
+
   .nx-app[data-nav-side="true"] .nx-app-main { grid-column: 2; grid-row: 1; }
   /* «Ядро» остаётся крайней правой колонкой, полоса — крайней левой. */
   .nx-app[data-nav-side="true"] .nx-core-panel { grid-column: 3; }
 
   .nx-app[data-nav-side="true"] .nx-nav {
+    /* Подсказка свисает из полосы на раздел — без своего слоя её срезал бы соседний столбец. */
+    position: relative;
+    z-index: 20;
     grid-column: 1;
     grid-row: 1 / -1;
     flex-direction: column;
-    gap: var(--space-2);
-    width: 72px;
-    padding: var(--space-2) 0;
+    align-items: center;
+    gap: 6px;
+    width: var(--nx-nav-rail);
+    padding: 6px 0 8px;
     border-top: 0;
     border-right: 1px solid var(--border-color);
   }
 
-  /* Лента пунктов — столбик. Если разделов и инструментов больше высоты окна,
-     она прокручивается; горизонтальная прокрутка из нижней полосы здесь не нужна. */
+  /* Лента пунктов — столбик. Обычно она влезает целиком, и overflow остаётся visible:
+     прокрутка срезала бы всплывающую подсказку у нижних пунктов. На низком окне
+     (data-nav-overflow, AppShell) лента прокручивается, а подсказки там выключены. */
   .nx-app[data-nav-side="true"] .nx-nav-list {
     flex: 1 1 auto;
     flex-direction: column;
+    align-items: center;
     min-height: 0;
     width: 100%;
-    gap: 2px;
+    gap: 6px;
     padding: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: visible;
     overscroll-behavior-block: contain;
   }
+  .nx-app[data-nav-side="true"] .nx-nav[data-nav-overflow="true"] .nx-nav-list,
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-list {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
 
-  /* Пункт — квадрат под значок; подпись открытого раздела встаёт под значком. */
+  /* Пункт — квадрат 36×36 под значок 24px: поля по 6px со всех сторон, значок по центру.
+     Ширина и высота при наведении не меняются (только цвет подложки) — полоса не «пляшет». */
   .nx-app[data-nav-side="true"] .nx-nav-item {
-    flex-direction: column;
+    flex: none;
     justify-content: center;
-    gap: 2px;
-    width: 60px;
-    height: 48px;
-    padding: 0 2px;
-    border-radius: var(--radius-md);
-    font-size: var(--text-2xs);
-    line-height: 1.1;
+    gap: 0;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 10px;
   }
-  .nx-app[data-nav-side="true"] .nx-nav-label {
-    max-width: 100%;
-    padding: 0 1px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .nx-app[data-nav-side="true"] .nx-nav-item:not([aria-current="page"]) .nx-nav-label { visibility: hidden; }
+  /* В полосе значки крупнее, чем в нижней: 24px вместо 22 — в столбик они читаются
+     с расстояния, а место по высоте есть. Размер задаём коробке и растягиваем в ней svg:
+     у значков инструментов размер зашит в атрибут, иначе они остались бы на 2px мельче. */
+  .nx-app[data-nav-side="true"] .nx-nav-icon { width: 24px; height: 24px; }
+  .nx-app[data-nav-side="true"] .nx-nav-icon > svg { width: 100%; height: 100%; }
+  /* Значок в узкой полосе один: подпись не прячем по кусочкам — её просто нет. */
+  .nx-app[data-nav-side="true"] .nx-nav-label { display: none; }
+  /* Отступ под счётчик в строке здесь не нужен: он уголком на значке. */
+  .nx-app[data-nav-side="true"] .nx-nav-item:has(.nx-nav-badge) { padding-right: 0; }
 
-  /* Счётчик теперь уголок на значке и места в строке не занимает — отступ под него
-     из нижней полосы здесь не нужен, иначе значок сдвигается на пару пикселей. */
-  .nx-app[data-nav-side="true"] .nx-nav-item:has(.nx-nav-badge) { padding-right: 2px; }
-
-  /* Счётчик — уголком на значке, как в капсуле телефона: справа от подписи в столбик он не влезает. */
+  /* Счётчик — уголком на значке, как в капсуле телефона: справа от подписи он не влезает.
+     Кольцо цвета полосы отделяет его от значка, иначе цифра сливается с линией. */
   .nx-app[data-nav-side="true"] .nx-nav-badge {
     position: absolute;
-    top: 3px;
-    right: 5px;
-    min-width: 16px;
-    height: 16px;
+    top: 1px;
+    right: 1px;
+    min-width: 15px;
+    height: 15px;
     padding: 0 4px;
+    font-size: 10px;
     box-shadow: 0 0 0 2px var(--surface-chrome);
   }
 
-  /* «Агент» — та же кнопка, но без подписи и сочетания клавиш: в 68px они не влезают.
-     Подсказку даёт её title, а аватар ниже остаётся прежним. */
+  /* «Агент» — без круглой подложки: в узкой полосе это такой же пункт, как разделы,
+     только вместо значка раздела — контурный атом. Размер иконки — общий, 22px;
+     цвет подложки появляется только на наведении и когда панель агента открыта. */
   .nx-app[data-nav-side="true"] .nx-agent-btn {
+    position: relative;
     flex: none;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    gap: 0;
+    width: 36px;
+    height: 36px;
     margin: 0;
     padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: none;
   }
+  .nx-app[data-nav-side="true"] .nx-agent-btn > svg { width: 24px; height: 24px; }
   .nx-app[data-nav-side="true"] .nx-agent-btn > span,
   .nx-app[data-nav-side="true"] .nx-agent-btn > kbd { display: none; }
+  .nx-app[data-nav-side="true"] .nx-agent-btn[aria-expanded="true"] {
+    border-color: transparent;
+    background: var(--surface-selected);
+    color: var(--accent-color);
+  }
+
+  /* Подсказка справа от значка: текст берём из aria-label, он у пунктов уже есть.
+     Скрыта до наведения, появляется через 300 мс — вдвое быстрее нативного title
+     и без его секундной паузы. pointer-events: none — плашка не мешает клику. */
+  .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-nav-item[aria-label]::after,
+  .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-agent-btn::after {
+    content: attr(aria-label);
+    position: absolute;
+    left: calc(100% + 8px);
+    top: 50%;
+    z-index: 2;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-panel);
+    box-shadow: 0 0 0 1px var(--glass-brd), var(--glass-shadow);
+    color: var(--text-main);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    line-height: 1.25;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-50%);
+    transition: opacity var(--duration-fast) var(--ease-out), visibility 0s linear var(--duration-fast);
+  }
+  /* Лента прокручивается — плашку срезало бы, подсказок нет (подпись остаётся в aria-label). */
+  .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-nav[data-nav-overflow="true"] .nx-nav-item[aria-label]::after {
+    content: none;
+  }
+  @media (hover: hover) {
+    .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-nav-item[aria-label]:hover::after,
+    .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-agent-btn:hover::after {
+      opacity: 1;
+      visibility: visible;
+      transition-delay: 300ms, 0s;
+    }
+  }
+  /* С клавиатуры ждать нечего: подсказка заменяет подпись, показываем сразу. */
+  .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-nav-item[aria-label]:focus-visible::after,
+  .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-agent-btn:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s, 0s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nx-app[data-nav-side="true"] .nx-nav-item::after,
+    .nx-app[data-nav-side="true"] .nx-agent-btn::after { transition: none; }
+  }
+
+  /* ── Подписи включены: полоса чуть шире, подпись под значком ─────────────
+     Пункт остаётся квадратным по духу: значок сверху, название в одну строку под ним,
+     всё по центру. Ширина полосы выбрана по самому длинному названию — «Календарь»
+     (≈54px на 10px): в 72px оно влезает с запасом. Горизонтальный список, как в боковом
+     меню десктопных программ, съедал бы 120px ширины у раздела ради одной строки текста;
+     столбик дешевле по месту и не ломает привычный квадрат.
+     Многоточие оставляем страховкой для будущих длинных названий.
+     Воздух: между пунктами 6px (в узком режиме — тот же шаг), внутри пункта 8px сверху
+     и снизу плюс 3px между значком и подписью — пункт выходит ~56px и не сливается
+     с соседним. По высоте полоса прокручивается (см. правило выше). */
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav { padding-inline: 2px; }
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-list { align-items: stretch; }
+  /* Ссылка лежит внутри li — ширину задаём обоим, иначе подсветка шла бы по длине названия. */
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-list > li { width: 100%; }
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-item {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 1px;
+    gap: 3px;
+  }
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-label {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0;
+    text-align: center;
+    /* 10px: подпись — пояснение к значку, а не второй заголовок. Плотный 11px в макете
+       выглядел крупным и жирным; 10px обычного веса читается спокойно, а буквы не разряжаем —
+       трекинг оставляем как есть. Цвет наследуется от пункта: --text-2, у активного — акцент. */
+    font-size: 10px;
+    font-weight: var(--weight-normal);
+    line-height: 1.2;
+  }
+  /* Счётчик — над правым углом значка, а не в углу широкой плашки: так он читается
+     как метка раздела, а не как отдельная цифра в пустоте. */
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-nav-badge {
+    left: calc(50% + 3px);
+    right: auto;
+  }
+  /* «Агент» — тот же столбик, что и разделы, чтобы полоса читалась одним списком. */
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-agent-btn {
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 1px;
+    gap: 3px;
+  }
+  .nx-app[data-nav-side="true"][data-nav-labels="true"] .nx-agent-btn > span {
+    display: inline;
+    font-size: 10px;
+    font-weight: var(--weight-normal);
+    line-height: 1.2;
+  }
 }

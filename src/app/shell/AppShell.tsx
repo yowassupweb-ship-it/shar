@@ -24,9 +24,10 @@ import './shell.css';
  *
  * Навигация одна, раскладки три:
  *  - десктоп — нижняя полоса во всю ширину (строка под содержимым);
- *  - десктоп с настройкой «Нижняя панель сбоку» — вертикальная полоса слева на всю высоту
- *    (ширина в shell.css): значок раздела, подпись — только у открытого, остальные — по
- *    всплывающей подсказке. Аватар и «Агент» — внизу полосы;
+ *  - десктоп с настройкой «Нижняя панель сбоку» — вертикальная полоса слева на всю высоту.
+ *    По умолчанию это узкая полоса в 40px: только значки, название раздела всплывает справа
+ *    при наведении. Вторая настройка — «Показывать подписи значков»: полоса расширяется,
+ *    подпись встаёт справа от значка. Аватар и «Агент» — внизу полосы (ширина — в shell.css);
  *  - телефон и узкое окно (compact, <760px) — парящая капсула над содержимым (доктрина §12).
  *    Здесь настройка не применяется: места по бокам нет, капсула остаётся как была.
  *    Раздел, открывший «деталь» (переписку, задачу), прячет капсулу через
@@ -118,7 +119,7 @@ function AccountButton({ account }: { account: NonNullable<AppShellProps['accoun
   );
 }
 
-const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, agent, navSide }: Omit<AppShellProps, 'children' | 'navHidden' | 'side'> & { navSide: boolean }) {
+const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, agent, navSide, navLabels }: Omit<AppShellProps, 'children' | 'navHidden' | 'side'> & { navSide: boolean; navLabels: boolean }) {
   const listRef = useRef<HTMLUListElement>(null);
   // Тревога у скрытого раздела иначе пропала бы — переносим её на «Ещё», откуда он открывается.
   const alerts = useMemo(() => {
@@ -199,11 +200,29 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
     list.scrollLeft += delta - (list.clientWidth - active.offsetWidth) / 2;
   }, [section]);
 
+  // Полоса сбоку: пункты стоят столбиком, и на низком окне их может быть больше, чем помещается.
+  // Тогда лента прокручивается, а всплывающие подсказки выключаем (data-nav-overflow): прокрутка
+  // срезала бы плашку. Подпись остаётся в aria-label — её читают с клавиатуры и скринридером.
+  const [railOverflow, setRailOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !navSide) { setRailOverflow(false); return undefined; }
+    const check = () => setRailOverflow(list.scrollHeight > list.clientHeight + 1);
+    if (typeof ResizeObserver === 'undefined') { check(); return undefined; }
+    const ro = new ResizeObserver(check);
+    ro.observe(list);
+    // Высота списка может не измениться, а пунктов станет больше (счётчик, закреплённый инструмент).
+    for (const item of Array.from(list.children)) ro.observe(item);
+    check();
+    return () => ro.disconnect();
+  }, [navSide, navLabels, visibleTabs, navTools?.length]);
+
   return (
     <nav
       className="nx-nav"
       aria-label="Разделы"
       data-compact={compact ? 'true' : undefined}
+      data-nav-overflow={railOverflow ? 'true' : undefined}
       data-drop={dropping ? 'true' : undefined}
       onDragOver={(e) => { if (onNavToolDrop && e.dataTransfer.types.includes(NAV_TOOL_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
@@ -225,7 +244,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
               <Link
                 to={s.href}
                 className="nx-nav-item"
-                title={compact || navSide ? s.label : undefined}
+                title={compact ? s.label : undefined}
                 aria-label={compact || navSide ? s.label : undefined}
                 aria-current={active ? 'page' : undefined}
                 // Правый клик — быстрые действия раздела (новая задача, письмо, быстрые чаты…), не заходя в него.
@@ -266,7 +285,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
               <Link
                 to={t.href}
                 className="nx-nav-item"
-                title={compact || navSide ? t.label : undefined}
+                title={compact ? t.label : undefined}
                 aria-label={compact || navSide ? t.label : undefined}
                 aria-current={active ? 'page' : undefined}
                 aria-expanded={t.onToggle ? Boolean(t.expanded) : undefined}
@@ -299,7 +318,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
       )}
       {agent && (
         <button type="button" className="nx-agent-btn" onClick={agent.onToggle} aria-expanded={agent.open} aria-controls={agent.controls}
-          title="Агент — чат с агентами Шара (Ctrl+A)">
+          aria-label="Агент" title={navSide ? undefined : 'Агент — чат с агентами Шара (Ctrl+A)'}>
           <CoreContour size={18} />
           <span>Агент</span>
           <kbd>Ctrl A</kbd>
@@ -316,6 +335,8 @@ export default function AppShell({ section, children, badges, alerts, visibleTab
   // Настройка внешнего вида (Настройки → Внешний вид): читается синхронно, поэтому полоса
   // появляется сразу сбоку, без кадра «снизу». На телефоне её гасит media query в shell.css.
   const navSide = useNavSide((s) => s.side);
+  // Подписи значков в полосе — вторая настройка (по умолчанию только значки, полоса узкая).
+  const navLabels = useNavSide((s) => s.labels);
   useViewportSync(rootRef);
   // «Файлы» открываются мгновенно: пока человек в другом разделе, тихо прогреваем корень облака.
   const filesVisible = visibleTabs?.files !== false;
@@ -330,10 +351,10 @@ export default function AppShell({ section, children, badges, alerts, visibleTab
     return () => window.clearTimeout(timer);
   }, [filesVisible]);
   return (
-    <div ref={rootRef} className="nx nx-app" data-layout={layout} data-nav-side={navSide ? 'true' : undefined} data-nav-hidden={navHidden ? 'true' : undefined}>
+    <div ref={rootRef} className="nx nx-app" data-layout={layout} data-nav-side={navSide ? 'true' : undefined} data-nav-labels={navSide && navLabels ? 'true' : undefined} data-nav-hidden={navHidden ? 'true' : undefined}>
       <main className="nx-app-main">{children}</main>
       <Nav section={section} badges={badges} alerts={alerts} visibleTabs={visibleTabs} onReselect={onReselect} account={account}
-        navTools={navTools} onNavToolDrop={onNavToolDrop} onNavToolRemove={onNavToolRemove} agent={agent} navSide={navSide} />
+        navTools={navTools} onNavToolDrop={onNavToolDrop} onNavToolRemove={onNavToolRemove} agent={agent} navSide={navSide} navLabels={navLabels} />
       {side}
       {/* Внутри корня .nx — там живут токены, на которых держится Toast. */}
       <ToastContainer />
