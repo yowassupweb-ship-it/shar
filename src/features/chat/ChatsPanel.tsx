@@ -97,7 +97,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const users = useChatStore((s) => s.users);
   const localPins = useChatStore((s) => s.localPins);
   const archiveView = useChatStore((s) => s.archiveView);
-  const { theme, toggleTheme } = useTheme();
+  const { theme, palette, themePref, toggleTheme } = useTheme();
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -361,7 +361,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           <MenuItem icon={<Archive size={16} />} onSelect={() => { setArchiveView(!archiveView); setToolsAnchor(null); }}>
             {archiveView ? 'Активные чаты' : 'Архив'}
           </MenuItem>
-          <MenuItem icon={<ThemeIcon palette={theme === 'dark' ? 'light' : 'black'} size={16} />} onSelect={() => { toggleTheme(); setToolsAnchor(null); }}>
+          <MenuItem icon={<ThemeIcon palette={themePref === 'system' ? 'system' : palette} size={16} />} onSelect={() => { toggleTheme(); setToolsAnchor(null); }}>
             {theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
           </MenuItem>
           {/* В приложении для компьютера уведомления показывает само приложение — пункт только для браузера. */}
