@@ -17,7 +17,7 @@ export function BrandMark({ id, size = 16, className }: { id: string; size?: num
   // DeepSeek — кит из фирменного знака, БЕЗ синего квадрата: рисуем маской, цвет берём из текста.
   if (id === 'deepseek') {
     // Кит в брендбуке нарисован с полями внутри 32×32 — в ряду с другими знаками кажется мельче.
-    const px = Math.round(size * 1.18);
+    const px = Math.round(size * 1.45);
     return <span className={className ? `brand-glyph ${className}` : 'brand-glyph'} style={{ width: px, height: px }} aria-hidden="true" />;
   }
   const mark = MARKS[id as BrandId];
