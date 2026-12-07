@@ -10,7 +10,7 @@ import {
 import { askConfirm } from '@/shared/ui/overlay';
 import { loadChatAssets, type ChatAssets } from '../api';
 import { Group, Row, Slider, Switch } from '@/shared/ui/controls';
-import { setNavSide, useNavSide } from '@/shared/settings/navSide';
+import { setNavSide, setNavSideLabels, useNavSide } from '@/shared/settings/navSide';
 
 const PALETTE_NAMES = { light: 'светлая', gray: 'серая', graphite: 'графитовая', black: 'чёрная' } as const;
 const EMPTY_ASSETS: ChatAssets = { light: { backgrounds: [], overlays: [] }, dark: { backgrounds: [], overlays: [] } };
@@ -91,6 +91,7 @@ function ColorPicker({ label, value, options, onChange, defaultLabel, defaultSwa
 export default function AppearanceSection() {
   const { theme, palette, themePref } = useTheme();
   const navSide = useNavSide((s) => s.side);
+  const navLabels = useNavSide((s) => s.labels);
   const [prefs, setPrefs] = useState(readChatPrefs);
   const [look, setLook] = useState<ChatAppearance>(readAppearance);
   // Какую тему оформляем. По умолчанию — ту, что сейчас на экране.
@@ -135,6 +136,9 @@ export default function AppearanceSection() {
       <Group title="Навигация" note="На телефоне и в узком окне меню остаётся снизу — парящей капсулой.">
         <Row label="Нижняя панель сбоку" hint="Разделы уезжают в левую полосу — удобно на широком экране">
           <Switch checked={navSide} onChange={setNavSide} label="Нижняя панель сбоку" />
+        </Row>
+        <Row label="Показывать подписи значков" hint="Подпись встанет под значком, полоса станет чуть шире">
+          <Switch checked={navLabels} onChange={setNavSideLabels} disabled={!navSide} label="Показывать подписи значков" />
         </Row>
       </Group>
 
