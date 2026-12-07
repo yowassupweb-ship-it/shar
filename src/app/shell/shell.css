@@ -292,3 +292,92 @@
 /* «Ядро»: картинка сама — плитка, без цветной подложки. */
 .nx-nav-tool[data-image] { background: none; box-shadow: none; }
 .nx-core-icon { display: inline-block; flex: none; max-width: none; object-fit: contain; vertical-align: middle; }
+
+/* ── Внешний вид: «Нижняя панель сбоку» ────────────────────────────────────
+   Настройка (shared/settings/navSide.ts) переносит навигацию в левую колонку на всю
+   высоту: каркас становится «полоса | раздел | Ядро», раздел сдвигается вправо и ничем
+   не перекрыт, --nx-nav-space остаётся нулём — снизу больше ничего не висит.
+   Подпись — только у открытого раздела (как в узком окне, data-compact), остальные
+   узнаются по значку и title: постоянные подписи под каждым значком сделали бы полосу
+   вдвое шире, а она и так отнимает место у раздела.
+   Только от 760px: на телефоне и в узком окне настройка не применяется — там
+   остаётся парящая капсула со своим data-nav-hidden и поведением клавиатуры. */
+@media (min-width: 760px) {
+  .nx-app[data-nav-side="true"] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .nx-app[data-nav-side="true"] .nx-app-main { grid-column: 2; grid-row: 1; }
+  /* «Ядро» остаётся крайней правой колонкой, полоса — крайней левой. */
+  .nx-app[data-nav-side="true"] .nx-core-panel { grid-column: 3; }
+
+  .nx-app[data-nav-side="true"] .nx-nav {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 72px;
+    padding: var(--space-2) 0;
+    border-top: 0;
+    border-right: 1px solid var(--border-color);
+  }
+
+  /* Лента пунктов — столбик. Если разделов и инструментов больше высоты окна,
+     она прокручивается; горизонтальная прокрутка из нижней полосы здесь не нужна. */
+  .nx-app[data-nav-side="true"] .nx-nav-list {
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
+    gap: 2px;
+    padding: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-block: contain;
+  }
+
+  /* Пункт — квадрат под значок; подпись открытого раздела встаёт под значком. */
+  .nx-app[data-nav-side="true"] .nx-nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 60px;
+    height: 48px;
+    padding: 0 2px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-2xs);
+    line-height: 1.1;
+  }
+  .nx-app[data-nav-side="true"] .nx-nav-label {
+    max-width: 100%;
+    padding: 0 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-app[data-nav-side="true"] .nx-nav-item:not([aria-current="page"]) .nx-nav-label { visibility: hidden; }
+
+  /* Счётчик — уголком на значке, как в капсуле телефона: справа от подписи в столбик он не влезает. */
+  .nx-app[data-nav-side="true"] .nx-nav-badge {
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-shadow: 0 0 0 2px var(--surface-chrome);
+  }
+
+  /* «Агент» — та же кнопка, но без подписи и сочетания клавиш: в 68px они не влезают.
+     Подсказку даёт её title, а аватар ниже остаётся прежним. */
+  .nx-app[data-nav-side="true"] .nx-agent-btn {
+    flex: none;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+  }
+  .nx-app[data-nav-side="true"] .nx-agent-btn > span,
+  .nx-app[data-nav-side="true"] .nx-agent-btn > kbd { display: none; }
+}
