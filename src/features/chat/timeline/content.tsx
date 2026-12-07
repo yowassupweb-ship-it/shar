@@ -5,10 +5,12 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import {
-  ArrowRight, Bell, Calendar, CheckSquare, Eye, File as FileIcon, FileText, Folder, FolderOpen, Image as ImageIcon, MessageSquare, Mic,
+  ArrowRight, Eye, File as FileIcon, FileText, Folder, FolderOpen, Image as ImageIcon, MessageSquare, Mic,
   PhoneMissed, PhoneOff, Video,
 } from 'lucide-react';
 import { viewKindOf } from '@/features/workspace';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
+import { SettingsNotificationsIcon } from '@/features/settings/settingsIcons';
 import { FileGlyph, kindOf, useAttachmentMenu } from '@/features/files';
 import type { Message, User } from '@/shared/types/chat';
 import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
@@ -374,16 +376,16 @@ export function notificationInfo(m: Message) {
 
   let action: { label: string; icon: ReactNode; run: () => void } | null = null;
   const go = (url: string) => () => { navigate(url); };
-  if (actionUrl) action = { label: str(md.actionLabel).trim() || 'Открыть в менеджерке', icon: <Bell size={14} />, run: () => { window.open(actionUrl, '_blank', 'noopener,noreferrer'); } };
+  if (actionUrl) action = { label: str(md.actionLabel).trim() || 'Открыть в менеджерке', icon: <SettingsNotificationsIcon size={14} />, run: () => { window.open(actionUrl, '_blank', 'noopener,noreferrer'); } };
   else if (leadId) action = { label: 'Открыть заявку', icon: <ArrowRight size={14} />, run: go(links.lead(leadId)) };
-  else if (taskId) action = { label: 'Открыть задачу', icon: <CheckSquare size={14} />, run: go(links.task(taskId)) };
+  else if (taskId) action = { label: 'Открыть задачу', icon: <SectionGlyph id="tasks" size={14} />, run: go(links.task(taskId)) };
   // Событие открывается здесь же, в редакторе календаря, — без ухода со страницы.
-  else if (eventId) action = { label: 'Открыть событие', icon: <Calendar size={14} />, run: () => { void openEventById(eventId); } };
+  else if (eventId) action = { label: 'Открыть событие', icon: <SectionGlyph id="calendar" size={14} />, run: () => { void openEventById(eventId); } };
   else if (chatId) action = { label: 'Открыть чат', icon: <ArrowRight size={14} />, run: go(links.chat(chatId)) };
   else if (fileId) action = { label: 'Открыть файл', icon: <FileIcon size={14} />, run: go(links.file(fileId)) };
   else if (folderId) action = { label: 'Открыть папку', icon: <FolderOpen size={14} />, run: go(links.folder(folderId)) };
 
-  const icon = taskId ? <CheckSquare size={12} /> : eventId ? <Calendar size={12} /> : <Bell size={12} />;
+  const icon = taskId ? <SectionGlyph id="tasks" size={14} /> : eventId ? <SectionGlyph id="calendar" size={14} /> : <SettingsNotificationsIcon size={14} />;
   // Вид — для значка и его цвета в карточке (NoticeCard).
   const kind: NoticeKind = manager ? 'manager'
     : type.includes('comment') || type === 'mention' ? 'comment'
@@ -401,8 +403,14 @@ const KIND_LABEL: Record<NoticeKind, string> = {
   manager: 'Колокольчик', info: 'Уведомление',
 };
 const KIND_ICON: Record<NoticeKind, ComponentType<{ size?: number }>> = {
-  event: Calendar, task: CheckSquare, comment: MessageSquare, post: FileText, chat: MessageSquare, file: FolderOpen,
-  manager: Bell, info: Bell,
+  event: (p) => <SectionGlyph id="calendar" {...p} />,
+  task: (p) => <SectionGlyph id="tasks" {...p} />,
+  comment: MessageSquare,
+  post: FileText,
+  chat: MessageSquare,
+  file: FolderOpen,
+  manager: SettingsNotificationsIcon,
+  info: SettingsNotificationsIcon,
 };
 
 /** Эмодзи в начале строки — сервер ставит их вместо значка вида; у нас значок свой. */
