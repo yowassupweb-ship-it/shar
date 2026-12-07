@@ -159,3 +159,18 @@ export const listLeadAssignments = (range: AssignmentRange, signal?: AbortSignal
   if (range.site) qs.set('site', range.site);
   return call<{ assignments: LeadAssignment[]; revision: number }>(`/api/leads/assignments?${qs}`, 'GET', undefined, signal);
 };
+
+export interface AssignmentDraft {
+  site: string;
+  userIds: string[];
+  /** «2026-12-07»; end можно не передавать — назначим на один день. */
+  start: string;
+  end?: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  kind?: AssignmentKind;
+  leadId?: string | null;
+}
+
+export const createLeadAssignments = (draft: AssignmentDraft) =>
+  call<{ assignments: LeadAssignment[]; revision: number }>('/api/leads/assignments', 'POST', draft);

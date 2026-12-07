@@ -201,6 +201,24 @@
 .nled-add{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-1);min-height:var(--control-h);margin-top:auto;border:1px dashed var(--border-color);border-radius:var(--radius-sm);background:transparent;color:var(--text-muted);font:inherit;font-size:var(--text-xs);cursor:pointer}
 .nled-add:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .nled-week[data-readonly="true"] .nled-week-body{padding-bottom:0}
+.nled-create{display:inline-flex;align-items:center;gap:var(--space-1);min-height:var(--control-h);padding:0 var(--space-3)}
+
+.nled-form{display:grid;gap:var(--space-4);min-width:0}
+.nled-form-block{display:grid;gap:var(--space-2);min-width:0}
+.nled-form-block h3{display:flex;align-items:center;gap:var(--space-1);margin:0;font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--text-2)}
+.nled-form-block h3 svg{color:var(--text-muted)}
+.nled-people{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:var(--space-1)}
+.nled-person{display:flex;align-items:center;gap:var(--space-2);min-height:var(--control-h);padding:var(--space-1) var(--space-2);border:1px solid var(--border-color);border-radius:var(--radius-md);background:var(--surface-panel);color:var(--text-main);font:inherit;font-size:var(--text-sm);cursor:pointer}
+.nled-person input{flex:none}
+.nled-person span:not([class]){min-width:0;flex:1;overflow-wrap:anywhere}
+.nled-person[data-checked="true"]{background:var(--surface-selected);border-color:var(--accent-color)}
+.nled-person[data-checked="true"]>svg{color:var(--accent-color);flex:none}
+.nled-date-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:var(--space-2)}
+.nled-date-pair .nx-select{width:100%}
+.nled-quick{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.nled-quick .nx-ghost{min-height:var(--control-h);padding:0 var(--space-2);font-size:var(--text-sm)}
+.nled-checkbox{display:flex;align-items:center;gap:var(--space-2);min-height:var(--control-h);font-size:var(--text-sm);color:var(--text-main);cursor:pointer}
+.nled-form .nld-hint{margin:0}
 
 @media(hover:hover){
   .nled-cell:hover{background:var(--surface-hover)}

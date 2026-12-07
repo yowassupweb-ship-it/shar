@@ -313,6 +313,97 @@ def list_assignments(
     return {"assignments": items, "revision": state["revision"]}
 
 
+def _clock(value: Any, title: str) -> Optional[str]:
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+        raise HTTPException(400, f"Укажите {title} в формате ЧЧ:ММ")
+    return value
+
+
+def _sync_weekly_duty(site: str, user_id: str, start: date, end: date) -> int:
+    """Назначение на целую неделю одному человеку — это и есть недельный график дежурств.
+
+    Так автоназначение заявок (routing.assign) видит новые назначения без отдельной миграции.
+    Дробные недели и несколько человек в недельном графике не выражаются — остаются в календаре.
+    """
+    monday = start + timedelta(days=(7 - start.weekday()) % 7)
+    weeks = []
+    while monday + WEEK <= end:
+        weeks.append(monday.isoformat())
+        monday += timedelta(days=7)
+    if not weeks:
+        return 0
+
+    def save(raw):
+        state = settings(raw)
+        rule = state["rules"].get(site) or {"mode": "manual", "queue": [], "duty": {}}
+        duty = dict(rule.get("duty") or {})
+        changed = False
+        for week in weeks:
+            if duty.get(week) != user_id:
+                duty[week] = user_id
+                changed = True
+        if not changed:
+            return state
+        return {**state, "rules": {**state["rules"], site: {**rule, "duty": duty}}, "revision": state["revision"] + 1}
+
+    kv.update(SETTINGS_KEY, {}, save)
+    return len(weeks)
+
+
+@router.post("/api/leads/assignments")
+def create_assignments(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_management)):
+    """Назначить людей на сайт в дни [start..end]; время необязательно."""
+    if not table_ready("lead_assignments"):
+        raise HTTPException(503, "Календарь назначений станет доступен после обновления схемы")
+    state = settings()
+    site = str(body.get("site") or "")
+    if site not in state["sources"]:
+        raise HTTPException(400, "Выберите сайт")
+    raw_users = body.get("userIds")
+    if not isinstance(raw_users, list) or not raw_users or len(raw_users) > 50:
+        raise HTTPException(400, "Выберите хотя бы одного сотрудника")
+    eligible = managers()
+    user_ids: list[str] = []
+    for raw in raw_users:
+        uid = str(raw or "")
+        if uid not in eligible:
+            raise HTTPException(400, "У сотрудника должен быть доступ к «Заявкам»")
+        if uid not in user_ids:
+            user_ids.append(uid)
+    start, end = _assignment_range(str(body.get("start") or ""), str(body.get("end") or body.get("start") or ""))
+    start_time = _clock(body.get("startTime"), "начало времени")
+    end_time = _clock(body.get("endTime"), "конец времени")
+    if (start_time is None) != (end_time is None):
+        raise HTTPException(400, "Укажите и начало, и конец времени — или оставьте день без времени")
+    if start_time and end_time and end_time <= start_time:
+        raise HTTPException(400, "Конец времени должен быть позже начала")
+    kind = str(body.get("kind") or "duty")
+    if kind not in ASSIGNMENT_KINDS:
+        raise HTTPException(400, "Неизвестный вид назначения")
+    lead_id = str(body.get("leadId") or "").strip() or None
+    if kind == "lead" and not lead_id:
+        raise HTTPException(400, "Для назначения по заявке укажите заявку")
+
+    rows = []
+    for uid in user_ids:
+        row = db.conn.fetch_one(
+            "INSERT INTO lead_assignments (id, site, user_id, start_date, end_date, start_time, end_time, kind, lead_id, created_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            (str(uuid.uuid4()), site, uid, start, end, start_time, end_time, kind, lead_id, me.user_id),
+        )
+        rows.append(row)
+    if kind == "duty" and len(user_ids) == 1:
+        _sync_weekly_duty(site, user_ids[0], start, end)
+    _changed(None)
+    users = _users_by_id()
+    return {
+        "assignments": [_assignment_view(dict(row), users) for row in rows],
+        "revision": settings()["revision"],
+    }
+
+
 # ─── Приём с сайта ───────────────────────────────────────────────────────────
 
 def _clean(payload: Dict[str, Any], sources: dict) -> Dict[str, Any]:

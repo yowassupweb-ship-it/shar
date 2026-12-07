@@ -45,3 +45,54 @@ def test_legacy_duty_is_read_as_assignments(admin, anna, clara, assignment_manag
     assert anna.get(f"/api/leads/assignments?from={monday}&to={sunday}").status_code == 200
     assert clara.get(f"/api/leads/assignments?from={monday}&to={sunday}").status_code == 403
     assert admin.get(f"/api/leads/assignments?from={sunday}&to={monday}").status_code == 400
+
+
+def test_create_assignment_calendar_and_weekly_duty(admin, anna, boris, clara, assignment_managers):
+    from app.core.db import db
+
+    owner, other = assignment_managers
+    monday = RANGE_START.isoformat()
+    sunday = (RANGE_START + timedelta(days=6)).isoformat()
+    try:
+        response = admin.post("/api/leads/assignments", json={
+            "site": "corp", "userIds": [owner], "start": monday, "end": sunday,
+        })
+        assert response.status_code == 200, response.text
+        created = response.json()["assignments"]
+        assert len(created) == 1 and created[0]["userId"] == owner
+        assert created[0]["startTime"] is None and created[0]["legacy"] is False
+
+        got = admin.get(f"/api/leads/assignments?from={monday}&to={sunday}").json()["assignments"]
+        assert [item["id"] for item in got if item["userId"] == owner] == [created[0]["id"]]
+        # Неделя целиком одному человеку — это и есть недельный график: автоназначение его увидит.
+        rules = admin.get("/api/leads/settings").json()["rules"]
+        assert rules["corp"]["duty"][monday] == owner
+
+        # Несколько человек на день с временем — отдельные строки.
+        day = (RANGE_START + timedelta(days=1)).isoformat()
+        response = admin.post("/api/leads/assignments", json={
+            "site": "cruise", "userIds": [owner, other], "start": day, "end": day,
+            "startTime": "09:00", "endTime": "18:00",
+        })
+        assert response.status_code == 200, response.text
+        assert len(response.json()["assignments"]) == 2
+        assert all(item["startTime"] == "09:00" for item in response.json()["assignments"])
+
+        # Создавать может только руководитель; кривые входные данные — 400.
+        assert anna.post("/api/leads/assignments", json={"site": "corp", "userIds": [owner], "start": monday}).status_code == 403
+        assert clara.post("/api/leads/assignments", json={"site": "corp", "userIds": [owner], "start": monday}).status_code == 403
+        bad = [
+            {"site": "corp", "userIds": [], "start": monday},
+            {"site": "corp", "userIds": ["nobody"], "start": monday},
+            {"site": "unknown", "userIds": [owner], "start": monday},
+            {"site": "corp", "userIds": [owner], "start": sunday, "end": monday},
+            {"site": "corp", "userIds": [owner], "start": monday, "startTime": "09:00"},
+            {"site": "corp", "userIds": [owner], "start": monday, "startTime": "18:00", "endTime": "09:00"},
+        ]
+        for payload in bad:
+            assert admin.post("/api/leads/assignments", json=payload).status_code == 400, payload
+    finally:
+        db.conn.execute_query(
+            "DELETE FROM lead_assignments WHERE start_date >= %s AND start_date <= %s",
+            (RANGE_START, RANGE_END + timedelta(days=31)),
+        )

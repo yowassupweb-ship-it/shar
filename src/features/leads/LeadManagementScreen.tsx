@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { AlertCircle, ChevronLeft, ChevronRight, Inbox, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Inbox, Plus, SlidersHorizontal } from 'lucide-react';
 import { addDays, dayIso, MiniMonth, MONTHS, MONTHS_GEN, monthGrid, startOfMonth, startOfWeek, WEEKDAYS_FULL, weekdayIndex } from '@/features/calendar';
 import { useChatStore } from '@/features/chat';
 import { useCompactLayout } from '@/shared/layout/policy';
@@ -9,7 +9,9 @@ import { realtime } from '@/shared/realtime/realtime';
 import { Avatar } from '@/shared/ui/Avatar';
 import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
+import { showToast } from '@/shared/ui/Toast';
 import { listLeadAssignments, loadLeadSettings, type LeadAssignment, type LeadManagement } from './api';
+import { LeadAssignmentEditor } from './LeadAssignmentEditor';
 import { assignmentColor, assignmentEvents, AssignmentCalendar, assignmentSiteLabel } from './AssignmentCalendar';
 import './leads.css';
 
@@ -58,6 +60,7 @@ export default function LeadManagementScreen() {
   const [listError, setListError] = useState('');
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [editor, setEditor] = useState<{ start: string; end?: string; site?: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,6 +123,11 @@ export default function LeadManagementScreen() {
     setSelected(day);
     if (view === 'month' && (day.getMonth() !== anchor.getMonth() || day.getFullYear() !== anchor.getFullYear())) setAnchor(startOfMonth(day));
     if (view === 'week') setAnchor(startOfWeek(day));
+  }
+
+  function openEditor(day: Date | string = selected, end?: string) {
+    const start = typeof day === 'string' ? day : dayIso(day);
+    setEditor({ start, end, site: site || undefined });
   }
 
   function pickMiniMonth(month: Date) {
@@ -211,6 +219,9 @@ export default function LeadManagementScreen() {
             {narrow && (
               <Select label="Сайт назначений" value={site} onChange={setSite} groups={[{ options: siteOptions }]} />
             )}
+            <button type="button" className="nx-primary nled-create" onClick={() => openEditor()}>
+              <Plus size={16} aria-hidden="true" /> Назначить
+            </button>
             <Link className="nx-icon-btn nled-settings" to={paths.leadSettings} aria-label="Настройки распределения и источников" title="Настройки">
               <SlidersHorizontal size={17} />
             </Link>
@@ -226,7 +237,7 @@ export default function LeadManagementScreen() {
         ) : (
           <div className="nled-calendar" data-loading={loading ? 'true' : undefined} aria-busy={loading}>
             <AssignmentCalendar assignments={assignments} view={view} anchor={anchor} selected={selected} today={today}
-              sites={sites} compact={narrow} onSelect={pick} onActivate={pick} />
+              sites={sites} compact={narrow} onSelect={pick} onActivate={(day) => openEditor(day)} onCreate={(day) => openEditor(day)} />
           </div>
         )}
 
@@ -236,6 +247,15 @@ export default function LeadManagementScreen() {
           <span>{MONTHS_GEN[anchor.getMonth()]} {anchor.getFullYear()}</span>
         </p>
       </main>
+
+      {editor && (
+        <LeadAssignmentEditor key={`${editor.start}:${editor.end || ''}:${editor.site || ''}`} management={management}
+          initial={editor} onClose={() => setEditor(null)} onSaved={(count) => {
+            setEditor(null);
+            setRevision(revision + 1);
+            showToast(count > 1 ? `Назначено: ${count} человека` : 'Назначение создано', 'success');
+          }} />
+      )}
     </div>
   );
 }
