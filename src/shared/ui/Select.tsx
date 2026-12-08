@@ -10,7 +10,7 @@ export interface SelectGroup { label?: string; options: SelectOption[] }
  * заголовки групп, управление с клавиатуры (↑ ↓ Enter Esc). Список не уже своей кнопки.
  * `placeholder` показывается, пока значение не выбрано (пустая строка).
  */
-export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel, preferBelow }: {
+export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel, preferBelow, compactMenu }: {
   value: string;
   onChange: (value: string) => void;
   groups: SelectGroup[];
@@ -21,6 +21,8 @@ export function Select({ value, onChange, groups, label, placeholder, className,
   disabled?: boolean;
   searchLabel?: string;
   preferBelow?: boolean;
+  /** Короткий список — ширина по подписи самого длинного пункта. */
+  compactMenu?: boolean;
 }) {
   const [anchor, setAnchor] = useState<(MenuAnchor & { element: HTMLElement }) | null>(null);
   const [query, setQuery] = useState('');
@@ -56,7 +58,7 @@ export function Select({ value, onChange, groups, label, placeholder, className,
       {anchor && (
         // Меню не уже 220 px, даже если кнопка-триггер узкая: иначе «Тщательно», «Без ограничений» и длинные модели
         // обрезаются справа. Шире триггера — можно, уже общего минимума меню — нет.
-        <Menu anchor={anchor} label={label} onClose={close} minWidth={Math.max(220, anchor.element.getBoundingClientRect().width)}
+        <Menu anchor={anchor} label={label} onClose={close} compact={compactMenu} minWidth={Math.max(compactMenu ? 0 : 220, anchor.element.getBoundingClientRect().width)}
           search={searchLabel ? { label: searchLabel, value: query, onChange: setQuery } : undefined}>
           {!shown.length && <div className="nx-menu-label" role="status">Ничего не найдено</div>}
           {shown.map((group, i) => (

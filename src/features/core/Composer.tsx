@@ -376,7 +376,7 @@ export const Composer = forwardRef<ComposerHandle, {
             </span>
           )}
           {agent && (agent.models.length > 1 || agent.how === 'login') && (
-            <Select className="ncore-picker ncore-model-picker" label={`Модель ${agent.name}`} value={agentValue}
+            <Select className="ncore-picker ncore-model-picker" label={`Модель ${agent.name}`} value={agentValue} compactMenu
               onChange={(v) => { if (v === `${agent.id}:${CUSTOM}`) { setCustomName(''); setCustomOpen(true); } else setPicked(v); }}
               groups={modelGroups(agent, customs[agent.id] ?? [])} />
           )}

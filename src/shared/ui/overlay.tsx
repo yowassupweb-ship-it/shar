@@ -94,7 +94,9 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       const cs = getComputedStyle(el);
       const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
       const widest = [...el.children].reduce((max, child) => Math.max(max, child.getBoundingClientRect().width), 0);
-      if (widest > 0) el.style.width = `${Math.ceil(widest + pad) + 1}px`;
+      // Вложенные группы и системный масштаб оставляют дробный остаток: небольшой запас
+      // сохраняет последнюю букву пункта видимой, не растягивая короткое меню до 220 px.
+      if (widest > 0) el.style.width = `${Math.ceil(widest + pad) + 9}px`;
     }
     const margin = 8;
     const { width, height } = el.getBoundingClientRect();
