@@ -54,7 +54,9 @@ export function Select({ value, onChange, groups, label, placeholder, className,
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       {anchor && (
-        <Menu anchor={anchor} label={label} onClose={close} minWidth={anchor.element.getBoundingClientRect().width}
+        // Меню не уже 220 px, даже если кнопка-триггер узкая: иначе «Тщательно», «Без ограничений» и длинные модели
+        // обрезаются справа. Шире триггера — можно, уже общего минимума меню — нет.
+        <Menu anchor={anchor} label={label} onClose={close} minWidth={Math.max(220, anchor.element.getBoundingClientRect().width)}
           search={searchLabel ? { label: searchLabel, value: query, onChange: setQuery } : undefined}>
           {!shown.length && <div className="nx-menu-label" role="status">Ничего не найдено</div>}
           {shown.map((group, i) => (
