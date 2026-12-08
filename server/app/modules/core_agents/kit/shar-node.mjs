@@ -547,7 +547,7 @@ const HINTS = {
   file_read: "Читает файл", file_write: "Кладёт файл", file_edit: "Правит файл", file_versions: "Смотрит версии файла", file_restore_version: "Возвращает версию файла", image_attach: "Отдаёт картинку", file_update: "Меняет файл", file_delete: "Удаляет файл", people_search: "Ищет сотрудника", memory_search: "Вспоминает",
   memory_add: "Запоминает", profile_note: "Учится у вас", skill_read: "Читает навык", skill_write: "Записывает навык",
   ask_user: "Спрашивает вас", WebSearch: "Ищет в интернете", WebFetch: "Читает страницу", web_search: "Ищет в интернете",
-  google_web_search: "Ищет в интернете", web_fetch: "Читает страницу",
+  google_web_search: "Ищет в интернете", web_fetch: "Читает страницу", shell: "Выполняет команду", file_change: "Правит файлы",
 };
 
 function hintOf(name, input) {
@@ -952,6 +952,31 @@ function reasoningText(item) {
   return parts.join("\n\n").replace(/\*\*/g, "").trim();
 }
 
+/** Необязательные события текста: exec --json обычно отдаёт ответ целиком, но адаптер не теряет дельты. */
+function codexTextEvent(event, state, report) {
+  if (event.type === "agent_message.delta") {
+    const chunk = typeof event.delta === "string" ? event.delta : String(event.delta?.text || event.text || "");
+    if (chunk) {
+      state.partial = `${state.partial || ""}${chunk}`;
+      state.text = state.partial;
+      report.send({ type: "progress", body: state.partial, phase: "пишет" });
+    }
+    return true;
+  }
+  if (event.item?.type !== "agent_message" || !["item.updated", "item.completed"].includes(event.type)) return false;
+  const next = String(event.item.text || "");
+  if (next) {
+    state.partial = next;
+    state.text = next.trim();
+    report.send({ type: "progress", body: next, phase: "пишет" });
+  }
+  if (event.type === "item.completed") {
+    if (state.text) addStep(state, { kind: "text", text: clip(state.text, MAX_STEP_TEXT) }, report);
+    state.partial = "";
+  }
+  return true;
+}
+
 async function runCodex(job, dirs, resumeId, report, entry) {
   // Вся настройка — флагами: личный config.toml машины (модель по умолчанию, свои MCP) ноде не указ.
   // Ключ MCP — в переменной окружения запуска, во флагах только адрес.
@@ -983,7 +1008,8 @@ async function runCodex(job, dirs, resumeId, report, entry) {
   // У Codex нет отдельного системного промпта в exec: правила — в начале первого сообщения сессии.
   const prompt = resumeId ? `${currentRules(job)}\n\n${promptText(job, true)}` : `${job.system}\n\n${OFFICE_GUIDE}\n\n---\n\n${promptText(job, false)}`;
   report.send({ type: "progress", phase: "запускается" });
-  const toolName = (item) => (item.tool ? String(item.tool) : item.type === "web_search" ? "web_search" : item.command ? "shell" : "");
+  const toolName = (item) => (item.type === "file_change" ? "file_change"
+    : item.tool ? toolLabel(item.tool) : item.type === "web_search" ? "web_search" : item.command ? "shell" : "");
   const handle = (event) => {
     if (!event.type && event.msg?.type) event = event.msg;
     if (event.type === "image_generation_begin") {
@@ -998,6 +1024,8 @@ async function runCodex(job, dirs, resumeId, report, entry) {
     } else if (event.type === "agent_message" && event.message && !event.item) {
       event = { type: "item.completed", item: { type: "agent_message", text: event.message } };
     }
+    // Если CLI прислал дельты, показываем их; item.completed остаётся окончательным ответом.
+    if (codexTextEvent(event, state, report)) return;
     if (event.type === "thread.started" && event.thread_id) { state.sessionId = String(event.thread_id); return; }
     if (event.type === "turn.started") { report.send({ type: "progress", phase: "думает" }); return; }
     if (event.type === "turn.completed") {
@@ -1010,8 +1038,9 @@ async function runCodex(job, dirs, resumeId, report, entry) {
       state.contextTokens = state.work.context_tokens;
       return;
     }
-    if ((event.type === "item.started" || event.type === "item.completed") && event.item) {
+    if ((event.type === "item.started" || event.type === "item.updated" || event.type === "item.completed") && event.item) {
       const item = event.item;
+      if (event.type === "item.updated" && item.type !== "agent_message") return;
       if (item.type === "image_generation" || item.type === "imageGeneration") {
         const key = String(item.id || item.call_id || "image");
         if (event.type === "item.started") {
@@ -1050,12 +1079,6 @@ async function runCodex(job, dirs, resumeId, report, entry) {
         }
         return;
       }
-      if (item.type === "agent_message" && event.type === "item.completed") {
-        state.text = String(item.text || "").trim();
-        if (state.text) addStep(state, { kind: "text", text: clip(state.text, MAX_STEP_TEXT) }, report);
-        report.send({ type: "progress", body: state.text, phase: "пишет" });
-        return;
-      }
       if (item.type === "reasoning" && event.type === "item.completed") {
         const text = reasoningText(item);
         if (text) addStep(state, { kind: "text", text: clip(text, MAX_STEP_TEXT) }, report);
@@ -1067,16 +1090,24 @@ async function runCodex(job, dirs, resumeId, report, entry) {
       const key = String(item.id || item.call_id || "");
       const known = key ? pending.get(key) : null;
       if (event.type === "item.started" || !known) {
-        const input = item.arguments ?? item.input ?? item.query ?? item.command ?? "";
-        const step = known || addStep(state, { kind: "tool", name, hint: hintOf(name, typeof input === "object" ? input : { query: input }), input: clip(stringify(input), MAX_STEP_INPUT), at: Date.now() }, report, entry);
+        const input = item.arguments ?? item.input ?? item.query ?? item.command ?? item.changes ?? "";
+        const target = Array.isArray(item.changes) ? item.changes.map((change) => change.path).filter(Boolean).join(", ") : "";
+        const step = known || addStep(state, { kind: "tool", name, hint: hintOf(name, target ? { name: target } : typeof input === "object" ? input : { query: input }), input: clip(stringify(input), MAX_STEP_INPUT), at: Date.now() }, report, entry);
         if (step && key && event.type === "item.started") pending.set(key, step);
         report.send({ type: "progress", phase: HINTS[name]?.toLowerCase() || "работает" });
         if (event.type === "item.started") return;
       }
       const step = known || state.steps[state.steps.length - 1];
       if (key) pending.delete(key);
-      const result = item.result?.content ?? item.output ?? item.aggregated_output ?? item.error ?? item.status ?? "";
-      step.output = clip(Array.isArray(result) ? result.map((p) => p.text || "").join("\n") : stringify(result), MAX_STEP_OUTPUT);
+      if (!step) return;
+      if (item.type === "file_change" && Array.isArray(item.changes)) {
+        const files = item.changes.map((change) => String(change.path || "")).filter(Boolean);
+        step.hint = hintOf(name, { name: files.length === 1 ? files[0] : files.length ? `${files.length} файла` : "" });
+        step.output = clip(item.changes.map((change) => `${change.kind || "изменён"}: ${change.path || "файл"}`).join("\n"), MAX_STEP_OUTPUT);
+      } else {
+        const result = item.result?.content ?? item.output ?? item.aggregated_output ?? item.error ?? item.status ?? "";
+        step.output = clip(Array.isArray(result) ? result.map((p) => p.text || "").join("\n") : stringify(result), MAX_STEP_OUTPUT);
+      }
       step.is_error = Boolean(item.error || item.status === "failed");
       step.ms = step.at ? Date.now() - step.at : 0;
       delete step.at;
@@ -1690,6 +1721,7 @@ async function deepseekChat(job, model, messages, tools, state, report, signal) 
   let usage = null;
   let finish = "";
   let thoughtAt = 0;
+  let toolsAnnounced = false;
   const feed = (payload) => {
     if (!payload || payload === "[DONE]") return;
     const data = JSON.parse(payload);
@@ -1711,6 +1743,10 @@ async function deepseekChat(job, model, messages, tools, state, report, signal) 
       state.partial = text;
       state.text = text.trim();
       report.send({ type: "progress", body: state.partial, phase: "пишет" });
+    }
+    if (delta.tool_calls?.length && !toolsAnnounced) {
+      toolsAnnounced = true;
+      report.send({ type: "progress", phase: "готовит инструменты" });
     }
     for (const call of delta.tool_calls || []) {
       const index = Number(call.index) || 0;
@@ -2253,4 +2289,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek, deepseekSystem };
+export { runDeepSeek, deepseekSystem, codexTextEvent };

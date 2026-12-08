@@ -155,12 +155,13 @@ test('DeepSeek: вызовы одного ответа идут параллел
   process.env.SHAR_DEEPSEEK_API = api.url;
   const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const progress = [];
   const state = await runDeepSeek(
     { id: 'job-2', provider: 'deepseek', userId: 'u1', threadId: 't2', apiKey: 'sk-test', model: 'deepseek-chat', prompt: 'Прочитай два материала',
       system: 'Ты агент.', mcp: { url: mcp.url, token: 'test' } },
     { base },
     '',
-    { send: async () => {} },
+    { send: async (event) => { if (event.phase) progress.push(event.phase); } },
     { child: null, stopped: false, kill() {} },
   );
   api.server.close();
@@ -169,6 +170,7 @@ test('DeepSeek: вызовы одного ответа идут параллел
   // Параллельно — оба вызова стартуют почти одновременно; по очереди разница была бы не меньше 400 мс.
   assert.ok(Math.abs(mcpCalls[1].at - mcpCalls[0].at) < 150, `разница старта ${mcpCalls[1].at - mcpCalls[0].at} мс`);
   assert.equal(state.text, 'Готово');
+  assert.ok(progress.includes('готовит инструменты'), 'до вызова инструментов виден промежуточный этап');
   // По протоколу после assistant.tool_calls идут tool-сообщения в том же порядке, что и вызовы.
   const messages = apiBodies[1].messages;
   const assistant = messages.find((message) => message.role === 'assistant' && message.tool_calls);

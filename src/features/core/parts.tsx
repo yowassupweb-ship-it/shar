@@ -2,7 +2,7 @@ import { memo, useEffect, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
-import { AlertTriangle, Check, ChevronRight, Copy, FileText, Globe, Pencil, Search, Table2, Wrench } from 'lucide-react';
+import { AlertTriangle, Brain, Check, ChevronRight, Copy, FileText, Globe, Pencil, Search, Table2, Wrench } from 'lucide-react';
 import { plural } from '@/shared/ui/format';
 import type { CoreStep, CoreWork } from './api';
 
@@ -103,22 +103,29 @@ const iconFor = (name = '') => STEP_ICON.find(([re]) => re.test(name))?.[1] ?? W
 
 /** Что агент делал: шаги с аргументами и результатом. Пока работает — развёрнуто (видно, что происходит); готово —
  *  одна строка «Сделано: N шагов · время», раскрывается по щелчку. Длинную цепочку сворачиваем до последних шагов. */
-export function Chain({ steps, live, durationMs }: { steps: CoreStep[]; live?: boolean; durationMs?: number }) {
+export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; live?: boolean; durationMs?: number; body?: string }) {
   const [full, setFull] = useState(false);
   const [open, setOpen] = useState(Boolean(live));
   useEffect(() => { setOpen(Boolean(live)); }, [live]);
+  // Некоторые CLI присылают финальный ответ ещё и как шаг. В ленте он не нужен второй раз.
+  const visible = steps.filter((step) => {
+    if (step.kind !== 'text' || !body) return true;
+    const note = (step.text || '').trim().replace(/…$/, '');
+    return !note || !body.trim().startsWith(note);
+  });
   const seconds = Math.round((durationMs || 0) / 1000);
-  const hidden = full ? 0 : Math.max(0, steps.length - VISIBLE_STEPS);
-  const shown = hidden ? steps.slice(hidden) : steps;
-  const tools = steps.filter((s) => s.kind === 'tool').length;
+  const hidden = full ? 0 : Math.max(0, visible.length - VISIBLE_STEPS);
+  const shown = hidden ? visible.slice(hidden) : visible;
+  const tools = visible.filter((s) => s.kind === 'tool').length;
   // Сервер не пустил без разрешения человека — это не сбой, а остановка «спросить»: считаем отдельно.
   const gated = (s: CoreStep) => Boolean(s.is_error && s.output?.startsWith('Нужно разрешение'));
-  const errors = steps.filter((s) => s.is_error && !gated(s)).length;
+  const errors = visible.filter((s) => s.is_error && !gated(s)).length;
+  if (!visible.length) return null;
   return (
     <div className="ncore-chain" data-live={live || undefined} data-open={open || undefined}>
       <button type="button" className="ncore-chain-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <ChevronRight size={13} className="ncore-chain-chevron" aria-hidden="true" />
-        <strong>{tools ? `Ход работы · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : 'Ход работы'}</strong>
+        <strong>{live ? 'Работает' : 'Ход работы'}{tools ? ` · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : ''}</strong>
         <span className="ncore-chain-count">
           {errors ? `${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}` : ''}{errors && seconds ? ' · ' : ''}{!live && seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : ''}
         </span>
@@ -133,19 +140,24 @@ export function Chain({ steps, live, durationMs }: { steps: CoreStep[]; live?: b
           <ol className="ncore-chain-list">
             {shown.map((step, index) => {
               if (step.kind === 'text') {
-                return <li key={hidden + index} className="ncore-chain-say"><p>{step.text}</p></li>;
+                const note = (step.text || '').trim();
+                return <li key={hidden + index} className="ncore-chain-say">
+                  <details><summary><span className="ncore-chain-node"><Brain size={11} aria-hidden="true" /></span><span>Обдумал задачу</span></summary>
+                    <p>{note}</p>
+                  </details>
+                </li>;
               }
               const Icon = iconFor(step.name);
-              const running = Boolean(live && hidden + index === steps.length - 1 && !step.ms && !step.output && !step.is_error);
+              const running = Boolean(live && hidden + index === visible.length - 1 && !step.ms && !step.output && !step.is_error);
               return (
                 <li key={hidden + index} data-error={(step.is_error && !gated(step)) || undefined} data-running={running || undefined}>
                   <details className="ncore-chain-step">
                     <summary title={step.name}>
-                      <Icon size={13} className="ncore-chain-icon" aria-hidden="true" />
+                      <span className="ncore-chain-node"><Icon size={12} className="ncore-chain-icon" aria-hidden="true" /></span>
                       <b>{step.hint || step.name}</b>
                       {step.is_error && !gated(step) && <em className="ncore-chain-err"><AlertTriangle size={11} aria-hidden="true" /> ошибка</em>}
                       {gated(step) && <em className="ncore-chain-gate">нужно разрешение</em>}
-                      {running && <em className="ncore-chain-running">выполняется</em>}
+                      {running && <em className="ncore-chain-running">выполняется<span className="ncore-chain-dots" aria-hidden="true">•••</span></em>}
                       {step.ms ? <time>{step.ms >= 1000 ? `${Math.round(step.ms / 1000)} с` : `${step.ms} мс`}</time> : null}
                     </summary>
                     {step.input && <pre className="ncore-chain-io" data-label="Вход">{step.input}</pre>}

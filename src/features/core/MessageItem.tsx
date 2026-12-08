@@ -217,7 +217,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             </button>
           </div>
         )}
-        {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} />}
+        {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} body={message.body} />}
         {drawing && <GenDots chat label="Создаёт изображение" />}
         {message.status === 'cancelled' && <p className="ncore-note"><X size={12} aria-hidden="true" /> Остановлено</p>}
         {(message.body || p.attachments?.length || (quote && p.replyTo)) && (
@@ -230,7 +230,9 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
               </button>
             )}
             {failed && <span className="ncore-failed-title"><AlertTriangle size={13} aria-hidden="true" /> Ответ не получен</span>}
-            {message.body && (mine ? <div className="ncore-text">{message.body}</div> : <MarkdownText text={message.body} />)}
+            {message.body && (mine ? <div className="ncore-text">{message.body}</div>
+              : working ? <div className="ncore-stream-text">{message.body}</div>
+                : <MarkdownText text={message.body} />)}
             {!!p.attachments?.length && <Attachments files={p.attachments} />}
           </div>
         )}
