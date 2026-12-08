@@ -490,7 +490,8 @@ export function SharedItemCard({ md, onOpenImage }: { md: AnyMeta; onOpenImage: 
       className="cxm-shared"
       onClick={(e) => {
         e.stopPropagation();
-        if (type === 'image') onOpenImage(preview || url);
+        // Превью нужно только карточке. Просмотр и буфер обмена должны получать оригинал.
+        if (type === 'image') onOpenImage(url);
         else if (itemId) navigate(type === 'folder' ? links.folder(itemId) : links.file(itemId));
         else window.open(url, '_blank', 'noopener');
       }}

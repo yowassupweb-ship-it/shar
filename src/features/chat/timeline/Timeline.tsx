@@ -585,8 +585,10 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
           });
         }
       }
-      const start = Math.max(0, items.findIndex((it) => it.url === url));
-      setViewer({ items: items.length ? items : [{ url }], start: items.length ? start : 0 });
+      const start = items.findIndex((it) => it.url === url);
+      // Общая картинка из «Файлов» не лежит во вложениях ленты. Показываем именно её,
+      // иначе просмотр перескакивал на первое фото чата и копировал его вместо выбранного.
+      setViewer(start >= 0 ? { items, start } : { items: [{ url }], start: 0 });
     },
     onJump: jumpTo,
     onAvatar,
