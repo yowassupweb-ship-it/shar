@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, MessageSquareText, X } from 'lucide-react';
 import { thumbUrl } from './media';
-import { downloadOnClick } from '@/shared/platform/download';
+import { downloadFile } from '@/shared/platform/download';
 
 /**
  * Просмотр фото на весь экран.
@@ -81,6 +81,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
   // Отбивка действий: кнопка сама показывает, что произошло (копируется → скопировано / не вышло), а короткая плашка сверху
   // говорит словами — масштаб, скачивание. Тосты Шара поверх просмотрщика не всегда видны, поэтому ответ — здесь же.
   const [copyState, setCopyState] = useState<'idle' | 'busy' | 'ok' | 'fail'>('idle');
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(0);
   const copyTimer = useRef(0);
@@ -99,6 +100,17 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
     say(ok ? 'Картинка скопирована' : 'Не удалось скопировать', 1800);
     window.clearTimeout(copyTimer.current);
     copyTimer.current = window.setTimeout(() => setCopyState('idle'), 1800);
+  };
+  const download = async () => {
+    if (saving) return;
+    setSaving(true);
+    if (window.sharDesktop?.downloadFile) say('Скачиваю картинку…', 30_000);
+    const result = await downloadFile(item.url, item.name);
+    setSaving(false);
+    if (result === 'saved') say('Картинка сохранена');
+    else if (result === 'started') say('Скачивание началось');
+    else if (result === 'canceled') say('Сохранение отменено');
+    else say('Не удалось скачать картинку', 2500);
   };
 
   const apply = useCallback((animate = false) => {
@@ -360,7 +372,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
               {copyState === 'ok' ? <Check size={18} /> : copyState === 'fail' ? <X size={18} /> : <Copy size={18} />}
             </button>
           )}
-          <a className="nxv-btn" href={item.url} download={item.name || true} onClick={(e) => { downloadOnClick(item.url, item.name)(e); say(window.sharDesktop?.downloadFile ? 'Сохранение…' : 'Скачивание началось', 1800); }} aria-label="Скачать" title="Скачать"><Download size={18} /></a>
+          <button type="button" className="nxv-btn" data-state={saving ? 'busy' : undefined} disabled={saving} onClick={() => void download()} aria-label="Скачать" title={saving ? 'Скачивается…' : 'Скачать'}><Download size={18} /></button>
           <a className="nxv-btn" href={item.url} target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал" title="Открыть оригинал"><ExternalLink size={18} /></a>
           <button ref={closeRef} type="button" className="nxv-btn" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)"><X size={20} /></button>
         </div>
