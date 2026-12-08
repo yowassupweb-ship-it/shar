@@ -115,10 +115,10 @@ export function Chain({ steps, live, status, durationMs }: { steps: CoreStep[]; 
   const gated = (s: CoreStep) => Boolean(s.is_error && s.output?.startsWith('Нужно разрешение'));
   const errors = steps.filter((s) => s.is_error && !gated(s)).length;
   return (
-    <div className="ncore-chain" data-live={live || undefined}>
+    <div className="ncore-chain" data-live={live || undefined} data-open={open || undefined}>
       <button type="button" className="ncore-chain-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <ChevronRight size={13} className="ncore-chain-chevron" aria-hidden="true" />
-        {status ?? <strong>{tools ? `Сделано: ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : 'Ход мысли'}</strong>}
+        {status ?? <strong>{tools ? `Ход работы · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : 'Ход работы'}</strong>}
         <span className="ncore-chain-count">
           {errors ? `${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}` : ''}{errors && seconds ? ' · ' : ''}{!live && seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : ''}
         </span>

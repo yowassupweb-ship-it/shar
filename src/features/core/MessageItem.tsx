@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { AlertTriangle, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { CoreMini } from '@/shared/ui/CoreIcon';
 import { lazyComponent } from '@/shared/ui/lazy';
 import { formatTime } from '@/shared/ui/format';
@@ -142,7 +142,7 @@ function AskButtons({ message, onAnswer }: { message: CoreMessage; onAnswer: (va
   }
   return (
     <div className="ncore-actions">
-      {actions.map((a) => <button key={a.value} type="button" className="ncore-action" onClick={() => onAnswer(a.value)}>{a.label}</button>)}
+      {actions.map((a) => <button key={a.value} type="button" className="ncore-action" onClick={() => onAnswer(a.value)}><span>{a.label}</span><ArrowUpRight size={14} aria-hidden="true" /></button>)}
     </div>
   );
 }
@@ -255,14 +255,21 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
           </div>
         )}
         {p.rateLimit && <p className="ncore-limit" role="status"><Hourglass size={12} aria-hidden="true" /> {rateLimitText(p.rateLimit, message.createdAt)}</p>}
+        {!!p.actions?.length && !working && p.ask?.kind !== 'permission' && !p.answered && (
+          <section className="ncore-choice" aria-label="Варианты ответа агенту">
+            <span className="ncore-choice-label">Выберите ответ</span>
+            {!!p.ask?.question && <p className="ncore-ask">{p.ask.question}</p>}
+            <AskButtons message={message} onAnswer={(value) => h.answer(message, value)} />
+          </section>
+        )}
+        {!!p.ask?.question && p.ask.kind !== 'permission' && !working && !p.actions?.length && !p.answered && <p className="ncore-ask">{p.ask.question}</p>}
+        {!!p.actions?.length && !working && (p.ask?.kind === 'permission' || !!p.answered) && <AskButtons message={message} onAnswer={(value) => h.answer(message, value)} />}
         {!!p.reasoning?.length && (
           <details className="ncore-reasoning">
             <summary><Brain size={12} aria-hidden="true" /> Ход мысли</summary>
             {p.reasoning.map((text, i) => <p key={i}>{text}</p>)}
           </details>
         )}
-        {!!p.ask?.question && p.ask.kind !== 'permission' && !working && !p.answered && <p className="ncore-ask">{p.ask.question}</p>}
-        {!!p.actions?.length && !working && <AskButtons message={message} onAnswer={(value) => h.answer(message, value)} />}
         {!mine && !message.local && !working && (
           <div className="ncore-tools">
             {!!message.body && <button type="button" onClick={copy} aria-label="Копировать" title="Копировать текст"><Copy size={13} aria-hidden="true" /></button>}
