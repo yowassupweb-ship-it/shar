@@ -65,12 +65,17 @@
 .ncore-chat-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.015em; line-height: 1.35; }
 .ncore-chat-title > span { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-chat-tools { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
+.ncore-expand { flex: none; margin-left: auto; }
+.ncore-expand + .ncore-chat-tools { margin-left: 0; }
 .ncore-head-more { width: 28px; height: 28px; }
 .ncore-meter { display: inline-flex; align-items: center; gap: 10px; height: 24px; padding: 0 9px; border: 0; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ncore-line); background: none; color: var(--text-muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
+.ncore-panel-usage { display: flex; align-items: center; gap: var(--space-2); flex: none; padding: 6px var(--space-3); border-bottom: 1px solid var(--ncore-line); color: var(--text-muted); font-size: var(--text-xs); }
 @media (hover: hover) { .ncore-meter:hover { background: var(--ncore-soft); color: var(--text-main); } }
 .ncore-meter[aria-pressed="true"] { background: var(--ncore-soft); box-shadow: inset 0 0 0 1px var(--text-muted); color: var(--text-main); }
 .ncore-meter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ncore-limits { display: inline-flex; align-items: center; gap: 9px; }
+.ncore-usage-badge { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ncore-usage-badge strong { color: var(--text-main); font-weight: var(--weight-medium); }
 .ncore-limit-badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ncore-limit-badge svg { flex: none; transform: rotate(-90deg); }
 .ncore-limit-badge circle { fill: none; stroke-width: 2; }
@@ -367,16 +372,8 @@
 @container ncomp (max-width: 640px) {
   .ncore-wide { display: none; }
   .ncore-more { display: grid; }
-  /* В панели выбор агента и модели занимает свою строку; действия не сдавливают название модели. */
-  .ncore-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 5px; }
-  .ncore-bar > .ncore-agents { grid-column: 1 / 3; grid-row: 1; justify-self: start; }
-  .ncore-bar > .nx-select.ncore-picker { grid-column: 3 / 5; grid-row: 1; justify-self: end; min-width: 0; max-width: 100%; }
-  .ncore-bar > .ncore-tool:first-child { grid-column: 1; grid-row: 2; }
-  .ncore-bar > .ncore-connect { grid-column: 2 / 4; grid-row: 2; }
-  .ncore-bar > .ncore-plan { grid-column: 2; grid-row: 2; justify-self: start; }
-  .ncore-bar > .ncore-more { grid-column: 3; grid-row: 2; }
-  .ncore-bar > .ncore-send { grid-column: 4; grid-row: 2; }
-  .ncore-bar .nx-select.ncore-picker .nx-select-trigger { max-width: 100%; }
+  /* Модель сжимается первой; действия и отправка остаются в одной строке. */
+  .ncore-bar .nx-select.ncore-picker { flex: 0 1 auto; min-width: 0; max-width: none; }
   .ncore-bar .nx-select.ncore-picker .nx-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @container ncomp (max-width: 380px) {

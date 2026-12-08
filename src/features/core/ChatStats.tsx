@@ -1,6 +1,6 @@
 import { Hourglass } from 'lucide-react';
 import { plural } from '@/shared/ui/format';
-import type { CoreLimit, CoreMessage, CoreThread } from './api';
+import type { CoreLimit, CoreMessage, CoreThread, CoreUsageRow } from './api';
 import { formatTokens, modelLabel } from './parts';
 
 const AGENT_NAME: Record<string, string> = { gemini: 'Gemini', deepseek: 'DeepSeek', claude: 'Claude', codex: 'GPT', kimi: 'Kimi' };
@@ -49,6 +49,19 @@ export function LimitBadges({ limits, agent, model }: { limits?: CoreLimit[]; ag
   );
 }
 
+/** Расход выбранного агента за 30 дней. Для ключевых провайдеров сервер хранит оценку стоимости. */
+export function UsageBadge({ usage, agent }: { usage: CoreUsageRow; agent: string }) {
+  const tokens = usage.inputTokens + usage.outputTokens;
+  const priced = usage.provider === 'deepseek' || (usage.provider === 'gemini' && usage.costUsd > 0);
+  const cost = usage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: usage.costUsd < 0.01 ? 4 : 2 });
+  return (
+    <span className="ncore-usage-badge" title={`${agent} · за 30 дней: ${tokens.toLocaleString('ru-RU')} токенов, ${usage.runs} ответов${priced ? `, ориентировочно $${cost}` : ', по подписке'}`}
+      aria-label={`Расход ${agent} за 30 дней: ${formatTokens(tokens)} токенов${priced ? `, ориентировочно ${cost} долларов` : ''}`}>
+      <span>{formatTokens(tokens)} ток.</span>{priced && <strong>≈ ${cost}</strong>}
+    </span>
+  );
+}
+
 function seconds(ms: number): string {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)} мин ${s % 60} с` : `${s} с`;
@@ -56,10 +69,9 @@ function seconds(ms: number): string {
 
 /**
  * Статистика чата — по открытым сообщениям: загрузка контекста (сколько агент перечитывает на каждом шаге), токены,
- * доля из кэша, ответы и их время по агентам, последний лимит подписки. Денег нет: Claude и GPT — по подписке,
- * расход Gemini по ключу — в Настройки → Ядро.
+ * доля из кэша, ответы и их время по агентам, лимит подписки и оценка стоимости там, где сервер знает тариф.
  */
-export function ChatStats({ thread, messages, limits, agent }: { thread: CoreThread | null; messages: CoreMessage[]; limits?: CoreLimit[]; agent?: string }) {
+export function ChatStats({ thread, messages, limits, agent, usage }: { thread: CoreThread | null; messages: CoreMessage[]; limits?: CoreLimit[]; agent?: string; usage?: CoreUsageRow | null }) {
   const answers = messages.filter((m) => m.role === 'agent' && m.status !== 'queued' && m.status !== 'working');
   const total = { input: 0, cached: 0, output: 0, ms: 0, steps: 0, failed: 0 };
   const byAgent = new Map<string, { runs: number; ms: number; model: string }>();
@@ -84,6 +96,16 @@ export function ChatStats({ thread, messages, limits, agent }: { thread: CoreThr
 
   return (
     <section className="ncore-stats" aria-label="Статистика чата">
+      {usage && (
+        <div className="ncore-stat" data-wide="">
+          <span className="ncore-stat-label">{agent || AGENT_NAME[usage.provider] || usage.provider} · 30 дней</span>
+          <b>{formatTokens(usage.inputTokens + usage.outputTokens)} <small>токенов</small></b>
+          <span className="ncore-stat-hint">вход {formatTokens(usage.inputTokens)} · выход {formatTokens(usage.outputTokens)} · кэш {formatTokens(usage.cachedTokens)} · {usage.runs} {plural(usage.runs, ['ответ', 'ответа', 'ответов'])}</span>
+          <span className="ncore-stat-hint">{usage.provider === 'deepseek' || (usage.provider === 'gemini' && usage.costUsd > 0)
+            ? `Оценка стоимости: ${usage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} $`
+            : usage.provider === 'gemini' ? 'Стоимость уточняйте в Google AI Studio' : 'Работает по подписке'}</span>
+        </div>
+      )}
       <div className="ncore-stat" data-wide="">
         <span className="ncore-stat-label">Контекст</span>
         <b>{context ? formatTokens(context) : '—'}{window ? <small> из {formatTokens(window)}</small> : null}</b>

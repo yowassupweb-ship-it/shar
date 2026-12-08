@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
@@ -11,14 +11,14 @@ import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { dayKey, formatDay, formatListTime, plural } from '@/shared/ui/format';
-import { coreApi, type CoreLimit, type CoreMessage, type CoreThread, type ProviderId } from './api';
-import { ChatStats, LimitBadges, limitsForModel } from './ChatStats';
+import { coreApi, type CoreLimit, type CoreMessage, type CoreThread, type CoreUsageRow, type ProviderId } from './api';
+import { ChatStats, LimitBadges, UsageBadge, limitsForModel } from './ChatStats';
 import { LIMIT_PROVIDERS } from './effort';
 import { Composer, COMMANDS, type ComposerHandle, type SendOptions } from './Composer';
 import { MessageItem, type MessageHandlers } from './MessageItem';
 import { BrandMark } from './brands';
 import { formatTokens, modelLabel } from './parts';
-import { setCorePanelThread, useCorePanel } from './panel';
+import { closeCorePanel, setCorePanelThread, useCorePanel } from './panel';
 import {
   createThread, loadAll, loadArchived, loadMessages, loadOlder, patchThread, retryMessage, sendMessage, upsertMessage, upsertThread, useCore,
 } from './store';
@@ -92,6 +92,10 @@ export default function CoreScreen({ embedded = false, onClose }: { embedded?: b
     else setParams(id ? { thread: id } : {}, { replace: false });
     setListOpen(false);
   }, [embedded, setParams]);
+  const expand = useCallback((id: string | null) => {
+    closeCorePanel();
+    navigate(id ? `${paths.core}?thread=${encodeURIComponent(id)}` : paths.core);
+  }, [navigate]);
 
   if (denied) {
     return (
@@ -110,15 +114,15 @@ export default function CoreScreen({ embedded = false, onClose }: { embedded?: b
   const showChat = !narrow || !listOpen;
   return (
     <div className="ncore" data-narrow={narrow || undefined}>
-      {showList && <ThreadList activeId={threadId} onSelect={select} onBack={leave} embedded={embedded} />}
-      {showChat && <Conversation key={threadId || 'new'} threadId={threadId} onSelect={select} narrow={narrow} onList={() => setListOpen(true)} />}
+      {showList && <ThreadList activeId={threadId} onSelect={select} onBack={leave} embedded={embedded} onExpand={embedded ? () => expand(threadId) : undefined} />}
+      {showChat && <Conversation key={threadId || 'new'} threadId={threadId} onSelect={select} narrow={narrow} onList={() => setListOpen(true)} onExpand={embedded ? () => expand(threadId) : undefined} />}
     </div>
   );
 }
 
 // ── Список чатов ─────────────────────────────────────────────────────────────
 
-function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string | null; onSelect: (id: string | null) => void; onBack: () => void; embedded: boolean }) {
+function ThreadList({ activeId, onSelect, onBack, embedded, onExpand }: { activeId: string | null; onSelect: (id: string | null) => void; onBack: () => void; embedded: boolean; onExpand?: () => void }) {
   const threads = useCore((s) => s.threads) ?? [];
   const archived = useCore((s) => s.archived);
   const [showArchive, setShowArchive] = useState(false);
@@ -142,6 +146,7 @@ function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string
       <header className="ncore-list-head">
         {!embedded && <button type="button" className="nx-icon-btn ncore-back" onClick={onBack} aria-label="Назад в «Ещё»"><ChevronLeft size={20} /></button>}
         <span className="ncore-brand"><CoreContour size={20} /> Ядро</span>
+        {onExpand && <button type="button" className="nx-icon-btn" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
         {embedded && <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Закрыть Ядро" title="Закрыть"><X size={18} /></button>}
       </header>
       <button type="button" className="ncore-new" onClick={newChat}><MessageSquarePlus size={17} aria-hidden="true" /><span>Новый чат</span></button>
@@ -197,7 +202,7 @@ const HELP = [
   'Enter — отправить, Shift+Enter — новая строка, ↑ в пустом поле — прошлое сообщение. Файл можно перетащить в переписку или вставить из буфера.',
 ].join('\n');
 
-function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string | null; onSelect: (id: string | null) => void; narrow: boolean; onList: () => void }) {
+function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { threadId: string | null; onSelect: (id: string | null) => void; narrow: boolean; onList: () => void; onExpand?: () => void }) {
   const catalog = useCore((s) => s.catalog);
   // Лимиты подписок обновляются сами, пока Ядро открыто: раз в 5 минут спрашиваем Claude, GPT и Kimi их же запросом
   // /usage (нода, без траты лимита). Ответ приходит событием core_account — шапка перерисуется сама.
@@ -219,6 +224,13 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
   const thread = useCore((s) => [...(s.threads ?? []), ...(s.archived ?? [])].find((t) => t.id === threadId) ?? null);
   const log = useCore((s) => (threadId ? s.logs[threadId] : undefined));
   const messages = log?.messages ?? EMPTY;
+  const [usage, setUsage] = useState<CoreUsageRow[] | null>(null);
+  const lastDoneId = [...messages].reverse().find((m) => m.role === 'agent' && m.status === 'done')?.id;
+  useEffect(() => {
+    let active = true;
+    void coreApi.usage(30).then((result) => { if (active) setUsage(result.usage); }).catch(() => { if (active) setUsage(null); });
+    return () => { active = false; };
+  }, [lastDoneId]);
   const [replyTo, setReplyTo] = useState<CoreMessage | null>(null);
   const [forwarding, setForwarding] = useState<CoreMessage | null>(null);
   const [headMenu, setHeadMenu] = useState<MenuAnchor | null>(null);
@@ -354,21 +366,30 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
     },
   }), []);
 
-  const contextLoad = thread?.lastWork?.context_tokens && thread.lastWork.context_window
-    ? { tokens: thread.lastWork.context_tokens, share: thread.lastWork.context_tokens / thread.lastWork.context_window } : null;
-
-  const headAgent = catalog?.agents.find((a) => a.id === thread?.peer) ?? (thread ? undefined : catalog?.agents[0]);
-  const headModel = [...messages].reverse().find((m) => m.role === 'agent' && m.props.model)?.props.model || headAgent?.model;
-  // Использование — по выбранной в поле ввода модели: сменили Sonnet на Opus — в шапке окно Opus (limitsForModel).
   const selectedAgent = catalog?.agents.find((a) => a.id === selected.split(':')[0]);
+  const shownAgent = selectedAgent ?? catalog?.agents.find((a) => a.id === thread?.peer) ?? (thread ? undefined : catalog?.agents[0]);
   const selectedModel = selected.includes(':') ? selected.slice(selected.indexOf(':') + 1) : selectedAgent?.model || '';
-  const limitAgent = selectedAgent?.limits?.length ? selectedAgent
-    : headAgent?.limits?.length ? headAgent : catalog?.agents.find((a) => a.limits?.length);
-  const limitModel = limitAgent && limitAgent.id === selectedAgent?.id ? selectedModel : limitAgent?.model;
-  const shownLimits = limitsForModel(limitAgent?.limits, limitModel);
-  // «Проверить лимиты» — у выбранного агента, если у него есть окна подписки (Claude, GPT, Kimi), иначе у первого такого.
-  const limitTarget = (selectedAgent && LIMIT_PROVIDERS.includes(selectedAgent.id as ProviderId) ? selectedAgent : null)
-    ?? catalog?.agents.find((a) => LIMIT_PROVIDERS.includes(a.id as ProviderId)) ?? null;
+  const shownModel = selectedAgent ? selectedModel : [...messages].reverse().find((m) => m.role === 'agent' && m.props.model)?.props.model || shownAgent?.model;
+  const lastWorkProvider = [...messages].reverse().find((m) => m.role === 'agent' && m.props.work)?.props.provider;
+  const contextLoad = (!selectedAgent || !lastWorkProvider || selectedAgent.id === lastWorkProvider) && thread?.lastWork?.context_tokens && thread.lastWork.context_window
+    ? { tokens: thread.lastWork.context_tokens, share: thread.lastWork.context_tokens / thread.lastWork.context_window } : null;
+  const shownLimits = limitsForModel(shownAgent?.limits, shownModel);
+  const shownUsage = usage?.find((row) => row.provider === shownAgent?.id);
+  const limitTarget = shownAgent && LIMIT_PROVIDERS.includes(shownAgent.id as ProviderId) ? shownAgent : null;
+  const meter = thread ? (
+    <button type="button" className="ncore-meter" aria-pressed={showStats} onClick={() => setShowStats((v) => !v)} aria-label="Статистика чата"
+      title={shownAgent ? `Расход ${shownAgent.name} и статистика чата` : 'Статистика чата'}>
+      {shownUsage && shownAgent && <UsageBadge usage={shownUsage} agent={shownAgent.name} />}
+      {shownAgent && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
+      {contextLoad && (
+        <span className="ncore-context" data-heavy={contextLoad.share >= 0.6 || undefined}>
+          <i><i style={{ width: `${Math.max(2, Math.min(100, Math.round(contextLoad.share * 100)))}%` }} /></i>
+          {formatTokens(contextLoad.tokens)}
+        </span>
+      )}
+      {!shownUsage && !shownLimits.length && !contextLoad && <BarChart3 size={14} aria-hidden="true" />}
+    </button>
+  ) : null;
 
   let lastDay = 0;
   return (
@@ -381,7 +402,7 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
     >
       <header className="ncore-chat-head">
         {narrow && <button type="button" className="nx-icon-btn" onClick={onList} aria-label="Все чаты" title="Все чаты"><ChevronLeft size={20} /></button>}
-        {headAgent && <span className="ncore-chat-mark" aria-hidden="true"><BrandMark id={headAgent.id} size={20} /></span>}
+        {shownAgent && <span className="ncore-chat-mark" aria-hidden="true"><BrandMark id={shownAgent.id} size={20} /></span>}
         {renaming && thread ? (
           <input className="ncore-rename" autoFocus defaultValue={thread.title} maxLength={120} aria-label="Название чата"
             onBlur={(e) => { const v = e.currentTarget.value.trim(); setRenaming(false); if (v && v !== thread.title) void patchThread(thread.id, { title: v }); }}
@@ -390,24 +411,15 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
           <button type="button" className="ncore-chat-title" onDoubleClick={() => thread && setRenaming(true)} title={thread ? 'Двойной щелчок — переименовать' : undefined}>
             <b>{thread?.title || 'Новый чат'}</b>
             <span>
-              {headAgent ? <>{headAgent.name}{headModel ? ` ${modelLabel(headModel)}` : ''}</> : null}
-              {thread ? <>{headAgent ? ' · ' : ''}{thread.messages} {plural(thread.messages, ['сообщение', 'сообщения', 'сообщений'])}{thread.archived ? ' · в архиве' : ''}</> : null}
+              {shownAgent ? <>{shownAgent.name}{shownModel ? ` ${modelLabel(shownModel)}` : ''}</> : null}
+              {thread ? <>{shownAgent ? ' · ' : ''}{thread.messages} {plural(thread.messages, ['сообщение', 'сообщения', 'сообщений'])}{thread.archived ? ' · в архиве' : ''}</> : null}
             </span>
           </button>
         )}
+        {onExpand && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
         {thread && (
           <span className="ncore-chat-tools">
-            <button type="button" className="ncore-meter" aria-pressed={showStats} onClick={() => setShowStats((v) => !v)} aria-label="Статистика чата"
-              title={contextLoad ? `Статистика чата · контекст ${formatTokens(contextLoad.tokens)} токенов — столько агент перечитывает на каждом шаге${contextLoad.share >= 0.6 ? '. Для новой темы лучше начать новый чат' : ''}` : 'Статистика чата'}>
-              {limitAgent && <LimitBadges limits={shownLimits} agent={limitAgent.name} model={modelLabel(limitModel || '')} />}
-              {contextLoad && (
-                <span className="ncore-context" data-heavy={contextLoad.share >= 0.6 || undefined}>
-                  <i><i style={{ width: `${Math.max(2, Math.min(100, Math.round(contextLoad.share * 100)))}%` }} /></i>
-                  {formatTokens(contextLoad.tokens)}
-                </span>
-              )}
-              {!limitAgent && !contextLoad && <BarChart3 size={14} aria-hidden="true" />}
-            </button>
+            {!onExpand && meter}
             <button type="button" className="nx-icon-btn ncore-head-more" aria-label="Действия с чатом" title="Переименовать, архив"
               onClick={(e) => setHeadMenu(headMenu ? null : { element: e.currentTarget, align: 'end' })}>
               <MoreHorizontal size={16} />
@@ -418,7 +430,7 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
                 {limitTarget && (
                   <MenuItem icon={<Hourglass size={15} />} onSelect={() => {
                     setHeadMenu(null);
-                    coreApi.checkLimits(limitTarget.id as ProviderId, limitTarget.id === selectedAgent?.id ? selectedModel : '')
+                    coreApi.checkLimits(limitTarget.id as ProviderId, shownModel || '')
                       .then(() => showToast(`Спрашиваю у ${limitTarget.name}, сколько осталось, — лимиты в шапке обновятся через несколько секунд`, 'info'))
                       .catch((cause) => showToast(cause instanceof Error ? cause.message : 'Не получилось', 'error'));
                   }}>Проверить лимиты {limitTarget.name}</MenuItem>
@@ -432,8 +444,9 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
           </span>
         )}
       </header>
+      {onExpand && meter && <div className="ncore-panel-usage"><span>30 дней</span>{meter}</div>}
 
-      {showStats && <ChatStats thread={thread} messages={messages} limits={shownLimits} agent={limitAgent?.name} />}
+      {showStats && <ChatStats thread={thread} messages={messages} limits={shownLimits} agent={shownAgent?.name} usage={shownUsage} />}
       <div className="ncore-log nx-scroll-y" ref={scroller} onScroll={onScroll} role="log" aria-label="Сообщения">
         <div className="ncore-log-inner">
           {log?.loadingOlder && <div className="ncore-older"><Spinner size={16} label="Загружаю историю" /></div>}
