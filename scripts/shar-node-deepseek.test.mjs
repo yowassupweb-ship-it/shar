@@ -57,6 +57,17 @@ function callsStream(res) {
 
 // ── системный промпт ────────────────────────────────────────────────────────
 
+test('DeepSeek: схемы правки подгружаются сразу только для запрошенного вида', async () => {
+  const { deepseekFirstTools } = await import('../server/app/modules/core_agents/kit/shar-node.mjs');
+  const ordinary = deepseekFirstTools({ workKinds: [] });
+  assert.ok(ordinary.has('read_item'));
+  assert.ok(!ordinary.has('edit_document'));
+  const focused = deepseekFirstTools({ workKinds: ['document', 'task'] });
+  assert.ok(focused.has('edit_document') && focused.has('update_document'));
+  assert.ok(focused.has('task_read') && focused.has('task_edit'));
+  assert.ok(!focused.has('edit_note'));
+});
+
 test('DeepSeek: устойчивые правила первыми, время и память — хвостом', async () => {
   const { deepseekSystem } = await import('../server/app/modules/core_agents/kit/shar-node.mjs');
   const system = [

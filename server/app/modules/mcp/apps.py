@@ -284,7 +284,8 @@ def _task_fields(args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ── Поток агента в задаче: текст появляется у открывших на глазах ──────────────────────────────────────────
-STREAM_BUDGET_S = 1.6
+# Живой текст остаётся заметным, но не задерживает каждую запись задачи на полторы секунды.
+STREAM_BUDGET_S = 0.8
 STREAM_MIN_CHARS = 24
 
 
@@ -310,7 +311,7 @@ def _stream_task_text(access, task_id: str, md: str, title: str | None = None) -
     if not task:
         return
     tokens = re.findall(r"\S+\s*|\s+", md)
-    steps = max(1, min(28, len(tokens)))
+    steps = max(1, min(16, len(tokens)))
     per = max(1, -(-len(tokens) // steps))
     pause = STREAM_BUDGET_S / steps
     agent = _agent_name(access)

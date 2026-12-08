@@ -107,6 +107,20 @@ def refers_to_screen(text: str) -> bool:
     return bool(_DEIXIS.search(text or ""))
 
 
+def work_kinds(ask: str, context: list[dict]) -> list[str]:
+    """Подсказать ноде только нужные инструменты правки до первого запроса к модели.
+
+    Фоновые открытые окна не считаем частью просьбы: иначе обычный разговор раздувает набор схем DeepSeek.
+    """
+    named = [kind for kind, pattern in (("document", r"\bдокумент\w*"), ("note", r"\bзаметк\w*"),
+                                        ("task", r"\bзадач\w*")) if re.search(pattern, ask or "", re.I)]
+    if named:
+        return named
+    if refers_to_screen(ask):
+        return list(dict.fromkeys(c.get("kind") for c in context if c.get("kind") in {"document", "note", "task"}))[:3]
+    return []
+
+
 def _short(where: str, limit: int = 8) -> str:
     """В справке — не больше нескольких строк: пять окон «на фоне» уже сами по себе тянут внимание агента."""
     return "\n".join(where.splitlines()[:limit])
@@ -256,7 +270,8 @@ def build_run(job: dict, warm: bool = False) -> dict:
     out: dict[str, Any] = {
         "id": str(job["id"]), "kind": "run", "provider": provider, "userId": user_id, "messageId": job["message_id"],
         "threadId": thread.get("id"), "model": payload.get("model") or "", "effort": payload.get("effort") or "medium",
-        "system": system, "prompt": text, "attachments": attachments, "plan": bool(payload.get("plan")) and provider == "kimi",
+        "system": system, "prompt": text, "attachments": attachments, "workKinds": work_kinds(ask, props.get("context") or []),
+        "plan": bool(payload.get("plan")) and provider == "kimi",
         "history": _history(thread.get("id") or "", message.get("id") or ""),
         "resume": ((thread.get("sessions") or {}).get(provider) or "") if thread else "",
         "mcp": {"url": _public_url("/api/mcp"), **({"lazy": True} if lazy else {"token": token})},

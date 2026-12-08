@@ -2,8 +2,9 @@ import { memo, useEffect, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
-import { AlertTriangle, Brain, Check, ChevronRight, Copy, FileText, Globe, Pencil, Search, Table2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Brain, Check, ChevronRight, Copy, FileText, Globe, Pencil, Search, Table2, Wrench } from 'lucide-react';
 import { plural } from '@/shared/ui/format';
+import { links } from '@/shared/navigation/routes';
 import type { CoreStep, CoreWork } from './api';
 
 export const EFFORT_LABEL: Record<string, string> = { low: 'быстро', medium: 'обычно', high: 'тщательно' };
@@ -101,6 +102,33 @@ const STEP_ICON: Array<[RegExp, typeof Search]> = [
 ];
 const iconFor = (name = '') => STEP_ICON.find(([re]) => re.test(name))?.[1] ?? Wrench;
 
+/** Из результата шага берём проверенный id объекта, чтобы сразу открыть то, что агент читает или меняет. */
+function stepTarget(step: CoreStep): string | null {
+  if (step.kind !== 'tool' || step.is_error) return null;
+  const name = (step.name || '').replace(/^mcp__shar__/, '').replace(/^shar__/, '');
+  const task = /^task_(read|edit|update|create)$/.test(name);
+  const document = /^(edit|update|create)_document$/.test(name);
+  const note = /^(edit|update|create)_note$/.test(name);
+  if (!task && !document && !note && name !== 'read_item') return null;
+  const parse = (value?: string): Record<string, unknown> => {
+    try { const data = JSON.parse(value || '{}'); return data && typeof data === 'object' && !Array.isArray(data) ? data : {}; }
+    catch { return {}; }
+  };
+  const input = parse(step.input);
+  const output = name === 'read_item' || name.startsWith('create_') || name === 'task_create' ? parse(step.output) : {};
+  const created = output.created && typeof output.created === 'object' ? output.created as Record<string, unknown> : {};
+  const id = String(input.id || output.id || created.id || '');
+  if (!id) return null;
+  if (task) return links.task(id);
+  if (name === 'read_item') {
+    const kind = String(output.kind || '');
+    return ['note', 'document'].includes(kind) ? links.office(kind, id) : null;
+  }
+  if (document) return links.office('document', id);
+  if (note) return links.office('note', id);
+  return null;
+}
+
 /** Что агент делал: шаги с аргументами и результатом. Пока работает — развёрнуто (видно, что происходит); готово —
  *  одна строка «Сделано: N шагов · время», раскрывается по щелчку. Длинную цепочку сворачиваем до последних шагов. */
 export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; live?: boolean; durationMs?: number; body?: string }) {
@@ -148,6 +176,7 @@ export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; li
                 </li>;
               }
               const Icon = iconFor(step.name);
+              const target = stepTarget(step);
               const running = Boolean(live && hidden + index === visible.length - 1 && !step.ms && !step.output && !step.is_error);
               return (
                 <li key={hidden + index} data-error={(step.is_error && !gated(step)) || undefined} data-running={running || undefined}>
@@ -155,6 +184,7 @@ export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; li
                     <summary title={step.name}>
                       <span className="ncore-chain-node"><Icon size={12} className="ncore-chain-icon" aria-hidden="true" /></span>
                       <b>{step.hint || step.name}</b>
+                      {target && <a className="ncore-chain-target" href={target} onClick={(e) => e.stopPropagation()} aria-label="Открыть материал или задачу" title="Открыть в Шаре"><ArrowUpRight size={13} aria-hidden="true" /></a>}
                       {step.is_error && !gated(step) && <em className="ncore-chain-err"><AlertTriangle size={11} aria-hidden="true" /> ошибка</em>}
                       {gated(step) && <em className="ncore-chain-gate">нужно разрешение</em>}
                       {running && <em className="ncore-chain-running">выполняется<span className="ncore-chain-dots" aria-hidden="true">•••</span></em>}

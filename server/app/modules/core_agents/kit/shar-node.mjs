@@ -1533,6 +1533,17 @@ const DEEPSEEK_TOOLS = {
 // вместе с версией ноды, поэтому повторное получение по трём HTTP-запросам на каждом ходе не нужно.
 const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item",
   "tasks_list", "files_list", "calendar_list"]);
+const DEEPSEEK_WORK_TOOLS = {
+  document: ["edit_document", "update_document", "create_document"],
+  note: ["edit_note", "update_note", "create_note"],
+  task: ["task_read", "task_edit", "task_update", "task_create"],
+};
+/** Узкая подборка для первого хода: правка не ждёт дополнительного tool_search, обычный чат не платит за эти схемы. */
+function deepseekFirstTools(job) {
+  const selected = new Set(DEEPSEEK_FIRST_TOOLS);
+  for (const kind of job.workKinds || []) for (const name of DEEPSEEK_WORK_TOOLS[kind] || []) selected.add(name);
+  return selected;
+}
 let sharToolCatalog = null;
 let sharToolCatalogAt = 0;
 
@@ -1799,6 +1810,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     }
     for (const m of extraMcp(job)) if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
     const tools = []; // схемы первого запроса к DeepSeek
+    const firstTools = deepseekFirstTools(job);
     const allTools = new Map(); // полный каталог — для добавления схем после tool_search
     const readOnly = new Set(); // инструменты с readOnlyHint — их безопасно запускать параллельно
     const owners = new Map(); // имя функции в запросе → { server, tool }: у личных серверов имена с префиксом
@@ -1823,7 +1835,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         const schema = { type: "function", function: { name, description: String(tool.description || tool.name),
           parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } };
         allTools.set(name, schema);
-        if (server.name !== "shar" || DEEPSEEK_FIRST_TOOLS.has(name)) tools.push(schema);
+        if (server.name !== "shar" || firstTools.has(name)) tools.push(schema);
       }
     }
     let toolsOn = tools.length > 0;
@@ -1940,7 +1952,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     state.contextTokens = totals.context;
     state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
       thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds,
-      setup_ms: setupMs, initial_tools: allTools.size ? [...allTools.keys()].filter((name) => DEEPSEEK_FIRST_TOOLS.has(name)).length : 0 };
+      setup_ms: setupMs, initial_tools: allTools.size ? [...allTools.keys()].filter((name) => firstTools.has(name)).length : 0 };
     // Разговор продолжается: храним текст обеих сторон. Неудачный ход не запоминаем — его повторят как новый.
     if (!state.failure && state.text) {
       saveDeepseekHistory(dirs, job.threadId, [...history, { role: "user", content: prompt }, { role: "assistant", content: state.text }]);
@@ -2289,4 +2301,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek, deepseekSystem, codexTextEvent };
+export { runDeepSeek, deepseekSystem, deepseekFirstTools, codexTextEvent };

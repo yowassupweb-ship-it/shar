@@ -322,10 +322,12 @@ export function useItemSession(source: Source) {
     if ('token' in sourceRef.current) return undefined;
     const id = String(sourceRef.current.id);
     const off = realtime.subscribe((event) => {
-      const e = event as { type?: string; reason?: string; itemId?: string };
+      const e = event as { type?: string; reason?: string; itemId?: string; byId?: string };
       if (e.type !== 'workspace_changed' || e.reason !== 'content' || String(e.itemId) !== id) return;
       window.clearTimeout(liveTimer.current);
-      liveTimer.current = window.setTimeout(() => void pullLive(), 700);
+      // Правка агента уже сохранена до события: показываем её почти сразу. Чужие ручные правки
+      // продолжаем группировать, чтобы не перезагружать редактор на каждый короткий пакет.
+      liveTimer.current = window.setTimeout(() => void pullLive(), e.byId === 'mcp' ? 80 : 700);
     });
     return () => { off(); window.clearTimeout(liveTimer.current); };
   }, [key, pullLive]);

@@ -492,6 +492,16 @@ def test_open_item_is_background_unless_request_points_at_it():
         assert not refers_to_screen(unrelated), unrelated
 
 
+def test_work_kinds_prefers_named_material_and_ignores_background():
+    from app.modules.core_agents.dispatch import work_kinds
+
+    background = [{"kind": "note", "id": "1"}, {"kind": "task", "id": "2"}]
+    assert work_kinds("как приготовить борщ", background) == []
+    assert work_kinds("исправь документ", background) == ["document"]
+    assert work_kinds("создай задачу", background) == ["task"]
+    assert work_kinds("посмотри здесь", background) == ["note", "task"]
+
+
 def test_memory_recall_dedupe_and_feedback_lessons(admin):
     """Обучение: память по теме просьбы сама попадает агенту, повторы не копятся, оценка ответа становится уроком."""
     from app.core.db import db as _db
