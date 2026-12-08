@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { startUsageTracker, trackSection } from '@/shared/usage/tracker';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import type { User } from '@/shared/types/chat';
@@ -29,7 +29,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { SpotlightHost, useVisitTracker } from '@/features/spotlight';
 import { ChatFrame, chatFrameOpen, subscribeChatFrame } from '@/features/chat';
 import CorePanel, { CORE_PANEL_ID } from '@/features/core/CorePanel';
-import { closeCorePanel, toggleCorePanel, useCorePanel } from '@/features/core/panel';
+import { closeCorePanel, setCorePanelThread, toggleCorePanel, useCorePanel } from '@/features/core/panel';
 import { setAgentAvailable } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
 
@@ -69,7 +69,7 @@ type DesktopBridge = {
 };
 
 function Workspace({ me }: { me: User }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const section = sectionFor(pathname);
   const chatFrame = useSyncExternalStore(subscribeChatFrame, chatFrameOpen, () => false);
@@ -100,7 +100,26 @@ function Workspace({ me }: { me: User }) {
   const coreAvailable = tools.some((t) => t.id === 'core');
   const coreOpen = useCorePanel((s) => s.open);
   // Прямая ссылка /core открывает полный экран Ядра. Не оставляем поверх него вторую копию в панели.
-  useEffect(() => { if (pathname === paths.core && coreOpen) closeCorePanel(); }, [pathname, coreOpen]);
+  // Ушли с полного экрана в материал (документ, файл, задачу, встречу) — агент сворачивается в боковую панель
+  // и остаётся под рукой вместе с разговором, а не исчезает.
+  const coreThread = useRef<string | null>(null);
+  const wasCore = useRef(false);
+  useEffect(() => {
+    if (pathname === paths.core) {
+      coreThread.current = new URLSearchParams(search).get('thread');
+      wasCore.current = true;
+      if (useCorePanel.getState().open) closeCorePanel();
+      return;
+    }
+    const params = new URLSearchParams(search);
+    const material = /^\/(office|files|tasks|calendar)$/.test(pathname)
+      && (params.has('id') || params.has('file') || params.has('task') || params.has('event'));
+    if (wasCore.current && material) {
+      if (coreThread.current) setCorePanelThread(coreThread.current);
+      useCorePanel.setState({ open: true });
+    }
+    wasCore.current = false;
+  }, [pathname, search]);
   // Чаты показывают «Переслать агенту» только тем, кому «Ядро» включено; пересланное открывает панель.
   useEffect(() => { setAgentAvailable(coreAvailable); }, [coreAvailable]);
   // Shar OS: агент «Ядра» может управлять этим компьютером, только если человек сам включил (Настройки → Устройства).
