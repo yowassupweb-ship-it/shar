@@ -103,7 +103,7 @@ const iconFor = (name = '') => STEP_ICON.find(([re]) => re.test(name))?.[1] ?? W
 
 /** Что агент делал: шаги с аргументами и результатом. Пока работает — развёрнуто (видно, что происходит); готово —
  *  одна строка «Сделано: N шагов · время», раскрывается по щелчку. Длинную цепочку сворачиваем до последних шагов. */
-export function Chain({ steps, live, status, durationMs }: { steps: CoreStep[]; live?: boolean; status?: ReactNode; durationMs?: number }) {
+export function Chain({ steps, live, durationMs }: { steps: CoreStep[]; live?: boolean; durationMs?: number }) {
   const [full, setFull] = useState(false);
   const [open, setOpen] = useState(Boolean(live));
   useEffect(() => { setOpen(Boolean(live)); }, [live]);
@@ -118,7 +118,7 @@ export function Chain({ steps, live, status, durationMs }: { steps: CoreStep[]; 
     <div className="ncore-chain" data-live={live || undefined} data-open={open || undefined}>
       <button type="button" className="ncore-chain-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <ChevronRight size={13} className="ncore-chain-chevron" aria-hidden="true" />
-        {status ?? <strong>{tools ? `Ход работы · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : 'Ход работы'}</strong>}
+        <strong>{tools ? `Ход работы · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : 'Ход работы'}</strong>
         <span className="ncore-chain-count">
           {errors ? `${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}` : ''}{errors && seconds ? ' · ' : ''}{!live && seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : ''}
         </span>
@@ -136,14 +136,16 @@ export function Chain({ steps, live, status, durationMs }: { steps: CoreStep[]; 
                 return <li key={hidden + index} className="ncore-chain-say"><p>{step.text}</p></li>;
               }
               const Icon = iconFor(step.name);
+              const running = Boolean(live && hidden + index === steps.length - 1 && !step.ms && !step.output && !step.is_error);
               return (
-                <li key={hidden + index} data-error={(step.is_error && !gated(step)) || undefined}>
+                <li key={hidden + index} data-error={(step.is_error && !gated(step)) || undefined} data-running={running || undefined}>
                   <details className="ncore-chain-step">
                     <summary title={step.name}>
                       <Icon size={13} className="ncore-chain-icon" aria-hidden="true" />
                       <b>{step.hint || step.name}</b>
                       {step.is_error && !gated(step) && <em className="ncore-chain-err"><AlertTriangle size={11} aria-hidden="true" /> ошибка</em>}
                       {gated(step) && <em className="ncore-chain-gate">нужно разрешение</em>}
+                      {running && <em className="ncore-chain-running">выполняется</em>}
                       {step.ms ? <time>{step.ms >= 1000 ? `${Math.round(step.ms / 1000)} с` : `${step.ms} мс`}</time> : null}
                     </summary>
                     {step.input && <pre className="ncore-chain-io" data-label="Вход">{step.input}</pre>}

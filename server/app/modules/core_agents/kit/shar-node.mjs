@@ -75,7 +75,7 @@ async function shar(pathname, body, timeoutMs = 40_000) {
   }
 }
 
-/** События задачи копятся и уходят пачкой не чаще раза в 700 мс; итог (done/failed) — сразу. */
+/** Поток текста доходит до чата примерно три раза в секунду; итог (done/failed) — сразу. */
 function reporter(job, onStop) {
   let queue = [];
   let timer = null;
@@ -113,7 +113,7 @@ function reporter(job, onStop) {
         firstTextSent = true;
         return flush(); // первый видимый текст не ждёт 700 мс пачки
       }
-      if (!timer) timer = setTimeout(flush, 700);
+      if (!timer) timer = setTimeout(flush, 300);
       return sending;
     },
     flush,

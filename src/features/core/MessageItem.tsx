@@ -150,7 +150,7 @@ function AskButtons({ message, onAnswer }: { message: CoreMessage; onAnswer: (va
 /**
  * Сообщение «Ядра». Свои — пузырём справа, как в чатах Шара. Ответ агента — слева: над ним цепочка шагов
  * (что делал), в пузыре — ответ, под ним — ход работы, ход мысли, вопрос с кнопками. Пока агент работает,
- * цепочка растёт на глазах, рядом — «думает… N с» и кнопка «Остановить».
+ * сверху видны этап, время и остановка; цепочка растёт на глазах.
  */
 export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   message: CoreMessage;
@@ -161,6 +161,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const p = message.props;
   const mine = message.role === 'user';
   const working = message.role === 'agent' && (message.status === 'working' || message.status === 'queued');
+  const phase = message.status === 'queued' ? 'Ждёт подключения' : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
   const failed = message.status === 'failed' || p.failed;
   const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
   const stats = workParts(p.work);
@@ -203,24 +204,20 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             <time title={new Date(message.createdAt).toLocaleString('ru-RU')}>{formatTime(message.createdAt)}</time>
           </div>
         )}
-        {!!p.steps?.length && (
-          <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms}
-            status={working ? <strong className="ncore-phase">{p.phase || 'работает'}… <Elapsed since={message.createdAt} /></strong> : undefined} />
-        )}
-        {working && !p.steps?.length && (
-          <div className="ncore-thinking" role="status">
-            <span className="ncore-dots" aria-hidden="true"><i /><i /><i /></span>
-            {message.status === 'queued' ? 'в очереди' : p.phase || 'думает'}… <Elapsed since={message.createdAt} />
+        {working && (
+          <div className="ncore-live">
+            <span className="ncore-live-indicator" aria-hidden="true" />
+            <span className="ncore-live-phase" role="status">{phase}</span>
+            <time className="ncore-live-time" aria-hidden="true"><Elapsed since={message.createdAt} /></time>
+            <button type="button" className="ncore-stop" onClick={() => h.cancel(message)} title="Остановить ответ агента" aria-label="Остановить ответ агента">
+              <Square size={10} aria-hidden="true" /> Остановить
+            </button>
           </div>
         )}
-        {working && (
-          <button type="button" className="ncore-stop" onClick={() => h.cancel(message)} title="Остановить: агент перестанет ждать этот ответ">
-            <Square size={10} aria-hidden="true" /> Остановить
-          </button>
-        )}
+        {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} />}
         {message.status === 'cancelled' && <p className="ncore-note"><X size={12} aria-hidden="true" /> Остановлено</p>}
         {(message.body || p.attachments?.length || (quote && p.replyTo)) && (
-          <div className="ncore-bubble" data-failed={failed || undefined}>
+          <div className="ncore-bubble" data-failed={failed || undefined} data-streaming={working && !!message.body || undefined}>
             {quote && p.replyTo && (
               <button type="button" className="ncore-quote" onClick={() => h.jump(p.replyTo!.id)} title="Показать исходное сообщение">
                 <CornerDownRight size={11} aria-hidden="true" />
@@ -245,10 +242,6 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
                 {!!message.body && <button type="button" onClick={copy} aria-label="Копировать" title="Копировать текст"><Copy size={13} aria-hidden="true" /></button>}
                 {!!message.body && <button type="button" onClick={() => h.forward(message)} aria-label="Переслать в чат" title="Переслать в чат Шара"><Forward size={13} aria-hidden="true" /></button>}
                 <button type="button" onClick={() => h.reply(message)} aria-label="Ответить" title="Ответить на это сообщение"><Reply size={13} aria-hidden="true" /></button>
-            {!failed && (<>
-              <button type="button" className="ncore-rate" aria-pressed={p.feedback?.rating === 1} onClick={() => { setWhy(null); rate(p.feedback?.rating === 1 ? 0 : 1); }} aria-label="Хороший ответ" title="Хороший ответ — агент запомнит"><ThumbsUp size={13} aria-hidden="true" /></button>
-              <button type="button" className="ncore-rate" data-bad="" aria-pressed={p.feedback?.rating === -1} onClick={() => { if (p.feedback?.rating === -1) { rate(0); setWhy(null); } else setWhy(p.feedback?.reason || ''); }} aria-label="Плохой ответ" title="Не так — расскажите, и агент не повторит"><ThumbsDown size={13} aria-hidden="true" /></button>
-            </>)}
               </span>
             )}
             {!message.local && <time>{formatTime(message.createdAt)}</time>}
@@ -275,6 +268,10 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             {!!message.body && <button type="button" onClick={copy} aria-label="Копировать" title="Копировать текст"><Copy size={13} aria-hidden="true" /></button>}
             {!!message.body && <button type="button" onClick={() => h.forward(message)} aria-label="Переслать в чат" title="Переслать в чат Шара"><Forward size={13} aria-hidden="true" /></button>}
             <button type="button" onClick={() => h.reply(message)} aria-label="Ответить" title="Ответить на это сообщение"><Reply size={13} aria-hidden="true" /></button>
+            {!failed && <>
+              <button type="button" className="ncore-rate" aria-pressed={p.feedback?.rating === 1} onClick={() => { setWhy(null); rate(p.feedback?.rating === 1 ? 0 : 1); }} aria-label="Хороший ответ" title="Хороший ответ — агент запомнит"><ThumbsUp size={13} aria-hidden="true" /></button>
+              <button type="button" className="ncore-rate" data-bad="" aria-pressed={p.feedback?.rating === -1} onClick={() => { if (p.feedback?.rating === -1) { rate(0); setWhy(null); } else setWhy(p.feedback?.reason || ''); }} aria-label="Плохой ответ" title="Не так — расскажите, и агент не повторит"><ThumbsDown size={13} aria-hidden="true" /></button>
+            </>}
             {stats.length > 0 && <span className="ncore-tools-meta" title={stats.join(' · ')}>{workBrief(p.work)}</span>}
           </div>
         )}
