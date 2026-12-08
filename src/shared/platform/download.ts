@@ -5,12 +5,14 @@ import type { MouseEvent } from 'react';
  * /api/uploads уходит редиректом на хранилище (другой домен), браузер игнорирует download, а Electron уводил
  * переход во внешний браузер. В браузере — обычная ссылка со скачиванием.
  */
-export function downloadFile(url: string, name?: string): void {
-  if (!url) return;
+export async function downloadFile(url: string, name?: string): Promise<'saved' | 'started' | 'canceled' | 'failed'> {
+  if (!url) return 'failed';
   const desktop = window.sharDesktop?.downloadFile;
   if (desktop) {
-    void desktop(new URL(url, window.location.href).href, name || '');
-    return;
+    try {
+      const result = await desktop(new URL(url, window.location.href).href, name || '');
+      return result?.saved ? 'saved' : result?.canceled ? 'canceled' : 'failed';
+    } catch { return 'failed'; }
   }
   const link = document.createElement('a');
   link.href = url;
@@ -19,6 +21,7 @@ export function downloadFile(url: string, name?: string): void {
   document.body.append(link);
   link.click();
   link.remove();
+  return 'started';
 }
 
 /** Для <a href download>: в приложении перехватывает клик и качает через окно; в браузере ссылка работает сама. */
@@ -27,7 +30,7 @@ export function downloadOnClick(url: string, name?: string) {
     event.stopPropagation();
     if (!window.sharDesktop?.downloadFile) return;
     event.preventDefault();
-    downloadFile(url, name);
+    void downloadFile(url, name);
   };
 }
 

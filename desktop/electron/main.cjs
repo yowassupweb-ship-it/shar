@@ -11,6 +11,7 @@ const dns = require('dns');
 const { visibleFraction } = require('./occlusion.cjs');
 const { copyFiles: copyFilesToClipboard } = require('./fileclip.cjs');
 const computerControl = require('./computer.cjs');
+const { saveDownloadResponse } = require('./download-atomic.cjs');
 
 // Same IPv6-first-then-timeout-then-fallback issue as the bundled server (see its
 // NODE_OPTIONS below) — but THIS process isn't spawned with its own env, it's the
@@ -852,24 +853,33 @@ function registerWindowControls(mainWindow) {
   // Скачивание файлов из интерфейса. Ссылка <a download> на /api/uploads уходила редиректом на хранилище
   // (другой домен) — download игнорировался, переход уводил во внешний браузер. Здесь качает само окно:
   // «Сохранить как» с именем файла из интерфейса (а не uuid из адреса хранилища).
-  const downloadNames = new Map();
   if (!mainWindow.webContents.session.__sharDownloads) {
     mainWindow.webContents.session.__sharDownloads = true;
     mainWindow.webContents.session.on('will-download', (_event, item) => {
-      const chain = item.getURLChain ? item.getURLChain() : [item.getURL()];
-      const name = chain.map((u) => downloadNames.get(u)).find(Boolean);
-      chain.forEach((u) => downloadNames.delete(u));
-      const fileName = (name || item.getFilename()).replace(/[\\/:*?"<>|]+/g, ' ').trim() || item.getFilename();
+      const fileName = item.getFilename().replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'file';
       item.setSaveDialogOptions({ title: 'Сохранить файл', defaultPath: path.join(app.getPath('downloads'), fileName) });
     });
   }
-  ipcMain.handle('file:download', (_event, url, name) => {
-    if (mainWindow.isDestroyed() || !url) return;
+  ipcMain.handle('file:download', async (_event, url, name) => {
+    if (mainWindow.isDestroyed() || !url) return { saved: false };
     let absolute;
-    try { absolute = new URL(url, mainWindow.webContents.getURL()).href; } catch { return; }
-    if (!/^https?:/i.test(absolute)) return;
-    if (name) downloadNames.set(absolute, name);
-    mainWindow.webContents.downloadURL(absolute);
+    try { absolute = new URL(url, mainWindow.webContents.getURL()).href; } catch { return { saved: false }; }
+    if (!/^https?:/i.test(absolute)) return { saved: false };
+    let fallback = new URL(absolute).pathname.split('/').pop() || 'file';
+    try { fallback = decodeURIComponent(fallback); } catch { /* имя из URL уже пригодно */ }
+    const fileName = String(name || fallback).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'file';
+    const pick = await dialog.showSaveDialog(mainWindow, {
+      title: 'Сохранить файл', defaultPath: path.join(app.getPath('downloads'), fileName),
+    });
+    if (pick.canceled || !pick.filePath) return { saved: false, canceled: true };
+    try {
+      const response = await mainWindow.webContents.session.fetch(absolute);
+      await saveDownloadResponse(response, pick.filePath);
+      return { saved: true };
+    } catch (error) {
+      console.error('[download] failed:', error?.message || error);
+      return { saved: false };
+    }
   });
 
   // Скачать несколько файлов по отдельности: папку спрашиваем один раз, а не окно «Сохранить как» на каждый файл.
