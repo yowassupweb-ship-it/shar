@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
+import './genDots.css';
 
 /**
  * «Идёт генерация»: поле из сотен точек, по которому бегут волны света — картинка как будто проявляется из шума.
  * Холст, а не сотни DOM-узлов: один кадр — один проход по массиву. Уважает «уменьшить движение» (тогда точки лишь мерцают
  * медленно). Цвета — из темы (акцент), поэтому выглядит своим и в светлой, и в тёмной.
  */
-export function GenDots({ label = 'Создаю изображение', compact = false }: { label?: string; compact?: boolean }) {
+export function GenDots({ label = 'Создаю изображение', compact = false, chat = false }: { label?: string; compact?: boolean; chat?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -72,7 +73,7 @@ export function GenDots({ label = 'Создаю изображение', compact
   }, [compact]);
 
   return (
-    <div className="nst-dots" data-compact={compact || undefined} role="status" aria-live="polite">
+    <div className="nst-dots" data-compact={compact || undefined} data-chat={chat || undefined} role="status" aria-live="polite">
       <canvas ref={ref} aria-hidden="true" />
       {label && <span className="nst-dots-label">{label}</span>}
     </div>

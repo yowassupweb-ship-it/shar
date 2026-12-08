@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { CoreMini } from '@/shared/ui/CoreIcon';
 import { lazyComponent } from '@/shared/ui/lazy';
+import { GenDots } from '@/features/studio';
 import { formatTime } from '@/shared/ui/format';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -86,7 +87,7 @@ function rateLimitText(limit: NonNullable<CoreMessage['props']['rateLimit']>, se
   return `${who} исчерпан${limit.detail ? `: ${limit.detail}` : ''}${until ? ` — снова можно в ${until}` : ''}`;
 }
 
-/** Агент просит разрешения (режим «Осторожно» / «Спрашивать всегда»): без «Разрешить» сервер действие не пустит. */
+/** Агент просит разрешения (режим «Спрашивать важное» / «Спрашивать всегда»): без «Разрешить» сервер действие не пустит. */
 function PermissionCard({ message, onAnswer }: { message: CoreMessage; onAnswer: (value: string) => void }) {
   const ask = message.props.ask!;
   const answered = message.props.answered;
@@ -161,6 +162,8 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const p = message.props;
   const mine = message.role === 'user';
   const working = message.role === 'agent' && (message.status === 'working' || message.status === 'queued');
+  const drawing = working && p.provider === 'codex' && !p.attachments?.some((file) => file.type.startsWith('image/'))
+    && ((p.phase || '').includes('картинк') || p.steps?.some((step) => step.name === 'image_gen' && !step.ms && !step.output));
   const phase = message.status === 'queued' ? 'Ждёт подключения' : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
   const failed = message.status === 'failed' || p.failed;
   const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
@@ -215,6 +218,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
           </div>
         )}
         {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} />}
+        {drawing && <GenDots chat label="Создаёт изображение" />}
         {message.status === 'cancelled' && <p className="ncore-note"><X size={12} aria-hidden="true" /> Остановлено</p>}
         {(message.body || p.attachments?.length || (quote && p.replyTo)) && (
           <div className="ncore-bubble" data-failed={failed || undefined} data-streaming={working && !!message.body || undefined}>

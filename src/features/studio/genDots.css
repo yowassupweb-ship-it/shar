@@ -1,0 +1,9 @@
+/* Одно поле точек для Студии и генерации GPT в чате Ядра. */
+.nst-dots { position: relative; display: grid; place-items: center; min-height: 320px; border-radius: var(--radius-lg); overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 50%, color-mix(in srgb, var(--accent-color) 10%, transparent), transparent 70%), var(--surface-hover);
+  --gen-second: #c026d3; }
+.nst-dots canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.nst-dots-label { position: relative; padding: 6px 14px; border-radius: 999px; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-main, var(--text-color));
+  background: color-mix(in srgb, var(--bg-color) 70%, transparent); backdrop-filter: blur(6px); box-shadow: 0 0 0 1px var(--border-color); }
+.nst-dots[data-compact] { position: absolute; inset: 0; min-height: 0; border-radius: inherit; background: color-mix(in srgb, var(--bg-color) 45%, transparent); }
+.nst-dots[data-chat] { min-height: 160px; max-width: 440px; border: 1px solid var(--border-color); border-radius: 12px; }

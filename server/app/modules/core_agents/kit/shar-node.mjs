@@ -1015,7 +1015,7 @@ async function runCodex(job, dirs, resumeId, report, entry) {
       if (item.type === "image_generation" || item.type === "imageGeneration") {
         const key = String(item.id || item.call_id || "image");
         if (event.type === "item.started") {
-          const step = addStep(state, { kind: "tool", name: "image_gen", hint: "Рисует картинку", input: clip(stringify({ prompt: item.revised_prompt || "" }), MAX_STEP_INPUT), at: Date.now() }, report, entry);
+          const step = addStep(state, { kind: "tool", name: "image_gen", hint: "Создаёт картинку", input: clip(stringify({ prompt: item.revised_prompt || "" }), MAX_STEP_INPUT), at: Date.now() }, report, entry);
           if (step) pending.set(key, step);
           return;
         }
