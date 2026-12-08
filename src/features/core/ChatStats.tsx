@@ -52,12 +52,14 @@ export function LimitBadges({ limits, agent, model }: { limits?: CoreLimit[]; ag
 /** Расход выбранного агента за 30 дней. Для ключевых провайдеров сервер хранит оценку стоимости. */
 export function UsageBadge({ usage, agent }: { usage: CoreUsageRow; agent: string }) {
   const tokens = usage.inputTokens + usage.outputTokens;
+  const [amount, unit] = formatTokens(tokens).split(' ');
   const priced = usage.provider === 'deepseek' || (usage.provider === 'gemini' && usage.costUsd > 0);
   const cost = usage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: usage.costUsd < 0.01 ? 4 : 2 });
   return (
     <span className="ncore-usage-badge" title={`${agent} · за 30 дней: ${tokens.toLocaleString('ru-RU')} токенов, ${usage.runs} ответов${priced ? `, ориентировочно $${cost}` : ', по подписке'}`}
       aria-label={`Расход ${agent} за 30 дней: ${formatTokens(tokens)} токенов${priced ? `, ориентировочно ${cost} долларов` : ''}`}>
-      <span>{formatTokens(tokens)} ток.</span>{priced && <strong>≈ ${cost}</strong>}
+      <span className="ncore-usage-circle" aria-hidden="true"><b>{amount}</b><small>{unit || 'ток.'}</small></span>
+      <span className="ncore-usage-detail" aria-hidden="true"><small>30 дней · токены</small><strong>{priced ? `≈ $${cost}` : `${usage.runs} ${plural(usage.runs, ['ответ', 'ответа', 'ответов'])}`}</strong></span>
     </span>
   );
 }

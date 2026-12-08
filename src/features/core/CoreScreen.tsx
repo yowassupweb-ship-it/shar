@@ -377,7 +377,8 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const shownUsage = usage?.find((row) => row.provider === shownAgent?.id);
   const limitTarget = shownAgent && LIMIT_PROVIDERS.includes(shownAgent.id as ProviderId) ? shownAgent : null;
   const meter = thread ? (
-    <button type="button" className="ncore-meter" aria-pressed={showStats} onClick={() => setShowStats((v) => !v)} aria-label="Статистика чата"
+    <button type="button" className="ncore-meter" data-usage={shownUsage ? '' : undefined} aria-pressed={showStats} onClick={() => setShowStats((v) => !v)}
+      aria-label={shownUsage && shownAgent ? `Статистика чата. Расход ${shownAgent.name} за 30 дней: ${(shownUsage.inputTokens + shownUsage.outputTokens).toLocaleString('ru-RU')} токенов${shownUsage.provider === 'deepseek' || (shownUsage.provider === 'gemini' && shownUsage.costUsd > 0) ? `, ориентировочно ${shownUsage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} долларов` : ''}` : 'Статистика чата'}
       title={shownAgent ? `Расход ${shownAgent.name} и статистика чата` : 'Статистика чата'}>
       {shownUsage && shownAgent && <UsageBadge usage={shownUsage} agent={shownAgent.name} />}
       {shownAgent && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
@@ -444,7 +445,7 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
           </span>
         )}
       </header>
-      {onExpand && meter && <div className="ncore-panel-usage"><span>30 дней</span>{meter}</div>}
+      {onExpand && meter && <div className="ncore-panel-usage">{meter}</div>}
 
       {showStats && <ChatStats thread={thread} messages={messages} limits={shownLimits} agent={shownAgent?.name} usage={shownUsage} />}
       <div className="ncore-log nx-scroll-y" ref={scroller} onScroll={onScroll} role="log" aria-label="Сообщения">
