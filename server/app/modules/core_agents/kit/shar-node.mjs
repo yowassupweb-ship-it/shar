@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.3"; // 1.5.3 — быстрый старт DeepSeek с загрузкой инструментов по запросу; 1.5.2 — выдача доступов; 1.5.0 — DeepSeek по ключу человека
+const VERSION = "1.5.4"; // 1.5.4 — DeepSeek: кэш системного промпта, предел ответа 8192, параллельные инструменты; 1.5.3 — быстрый старт DeepSeek с загрузкой инструментов по запросу; 1.5.2 — выдача доступов; 1.5.0 — DeepSeek по ключу человека
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -266,7 +266,7 @@ const OFFICE_GUIDE = `Актуальные возможности Шара: list
 Для изменений с прошлого визита — changes_list(since=время прошлого визита), затем item_versions и diff_item; перед рискованной записью — dry_run (он показывает diff). Ответ записи содержит updatedAt.
 edit_note и edit_document сначала ищут точное совпадение, затем безопасно учитывают типографские пробелы, тире и кавычки; если совпадений несколько — уточните фрагмент.
 Задачи: tasks_list → task_read; task_edit меняет один точный фрагмент описания без замены всей задачи, task_update меняет поля или всё описание. Для старого HTML-описания используйте task_update.
-Доступы: people_search даёт id человека/отдела; item_access, office_folder_access, task_folder_access, file_access, file_folder_access без role показывают текущие права. role=view/edit выдаёт доступ, role=null снимает прямой; у папки «Офиса» role=move позволяет перемещать и добавлять. В «Осторожно» перед изменением прав запросите разрешение человека.
+Доступы: people_search даёт id человека/отдела; item_access, office_folder_access, task_folder_access, file_access, file_folder_access без role показывают текущие права. role=view/edit выдаёт доступ, role=null снимает прямой; у папки «Офиса» role=move позволяет перемещать и добавлять. В «Спрашивать важное» перед изменением прав запросите разрешение человека.
 Файлы: files_list → file_read (в ответе rights, canEdit, editable, editWith, encoding); file_write создаёт новый или заменяет байты по id + base_updated_at; file_edit правит на месте: текст и код (replace, lines по номерам строк из file_read from_line, append; кодировка и CRLF сохраняются), docx/pptx (replace внутри абзаца, оформление остаётся; docx ещё append), xlsx (cells и append_rows). Править можно свой файл и файл, где вам дано право редактирования (в том числе через папку). Каждая замена оставляет версию: file_versions, file_restore_version. file_update меняет имя/папку своего файла, file_delete удаляет свой после подтверждения.
 Картинки рисуйте сами, своим средством: проще всего SVG-файл, записанный прямо в папку «Готовые картинки» из сообщения, — Шар сам покажет его в чате, без рендера и base64. image_attach (base64) — только если папки нет; image_generate (Gemini) — запасной путь при подключённом ключе.
 Одобренный approval_id действует 15 минут для повторных вызовов того же инструмента; request_permission(tools=[...], summary=конкретный план) позволяет одним согласием открыть несколько перечисленных инструментов.`;
@@ -1615,7 +1615,23 @@ function deepseekHistoryNote(job) {
 function deepseekSystem(job, tools) {
   // Схемы всех инструментов уже в запросе, а ToolSearch (его упоминает общий промпт, написанный под Claude) здесь нет:
   // без этой поправки модель ищет несуществующий инструмент вместо того, чтобы сразу вызвать нужный.
-  return `${job.system || ""}\n\n${OFFICE_GUIDE}\n\n${tools}`;
+  //
+  // DeepSeek кэширует только совпадающее начало запроса, а в общем промпте время идёт второй строкой и меняется
+  // каждую минуту — из-за него кэш промахивался на всём тексте. Поэтому устойчивые правила и памятку ставим первыми,
+  // а время, режим и память — хвостом: они меняются, но уже не портят кэш того, что перед ними.
+  const source = String(job.system || "");
+  const lines = source.split("\n");
+  const memoryAt = lines.findIndex((line) => line.startsWith("## "));
+  const cut = memoryAt >= 0 ? memoryAt : lines.length;
+  const stable = [];
+  const variable = [];
+  for (const line of lines.slice(0, cut)) {
+    if (/^Сейчас .+$/u.test(line) || /^- Режим разрешений человека: /u.test(line)) variable.push(line);
+    else stable.push(line);
+  }
+  const memory = memoryAt >= 0 ? lines.slice(memoryAt).join("\n") : "";
+  const head = stable.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return [head, OFFICE_GUIDE, tools, variable.join("\n"), memory].filter(Boolean).join("\n\n");
 }
 
 /** Ошибка API — человеку одной фразой. Тело ответа разбираем: DeepSeek присылает {"error": {"message": …}}. */
@@ -1644,7 +1660,9 @@ function deepseekError(status, raw) {
  * Возвращает { text, toolCalls, usage, finish }.
  */
 async function deepseekChat(job, model, messages, tools, state, report, signal) {
-  const body = { model, messages, stream: true };
+  // 8192 — предел ответа deepseek-chat. Без него API отдаёт по умолчанию 4096 и длинный ответ приходит обрезанным
+  // (finish_reason=length): человек видит половину письма или документа. Меньше модель просто не напишет.
+  const body = { model, messages, stream: true, max_tokens: 8192 };
   if (tools.length) {
     body.tools = tools;
     body.tool_choice = "auto";
@@ -1746,6 +1764,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     for (const m of extraMcp(job)) if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
     const tools = []; // схемы первого запроса к DeepSeek
     const allTools = new Map(); // полный каталог — для добавления схем после tool_search
+    const readOnly = new Set(); // инструменты с readOnlyHint — их безопасно запускать параллельно
     const owners = new Map(); // имя функции в запросе → { server, tool }: у личных серверов имена с префиксом
     const catalogs = await Promise.all(servers.map(async (server) => {
       try {
@@ -1764,6 +1783,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         const name = (server.name === "shar" ? tool.name : `${server.name}__${tool.name}`).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
         if (owners.has(name)) continue;
         owners.set(name, { server, tool: tool.name });
+        if (tool.annotations?.readOnlyHint) readOnly.add(name);
         const schema = { type: "function", function: { name, description: String(tool.description || tool.name),
           parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } };
         allTools.set(name, schema);
@@ -1822,8 +1842,14 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
       // Пустой content при вызовах не передаём: часть API такой текст отвергает.
       messages.push({ role: "assistant", ...(turn.text ? { content: turn.text } : {}),
         tool_calls: turn.toolCalls.map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments || "{}" } })) });
-      for (const call of turn.toolCalls) {
-        if (entry.stopped || state.failure) break;
+      if (entry.stopped || state.failure) break;
+      // Вызовы одного ответа независимы: три чтения документа не должны ждать друг друга. Параллельно пускаем только
+      // чтение (MCP помечает его readOnlyHint): две правки одного материала, наоборот, лучше делать по очереди, иначе
+      // вторая пришла бы со старым base_updated_at. Спрашивающие инструменты тоже по очереди — их ответ меняет ход
+      // разговора. Результаты кладём в messages в исходном порядке вызовов: API этого требует.
+      const oneByOne = turn.toolCalls.some((call) => call.name === "ask_user" || call.name === "request_permission")
+        || !turn.toolCalls.every((call) => readOnly.has(call.name));
+      const runCall = async (call) => {
         const name = toolLabel(call.name);
         let args = {};
         try { args = call.arguments ? JSON.parse(call.arguments) : {}; } catch { /* параметры не JSON — скажет сам инструмент */ }
@@ -1839,12 +1865,12 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
           failed = Boolean(result?.isError);
           if (!failed && owner.server.name === "shar" && owner.tool === "tool_search") {
             // Схемы найденного показываем модели уже на следующем раунде. Серверный поиск проверил права ключа;
-            // полный каталог держим только внутри ноды и не посылаем модели без нужды.
+            // полный каталог держим только внутри ноды и не посылаем модели без нужды. Повторную схему не добавляем:
+            // два поиска в одном ответе могут найти один и тот же инструмент.
             const found = result?.structuredContent?.tools || [];
-            const loaded = new Set(tools.map((item) => item.function.name));
             for (const item of found) {
               const schema = allTools.get(item.name);
-              if (schema && !loaded.has(item.name)) { tools.push(schema); loaded.add(item.name); }
+              if (schema && !tools.some((tool) => tool.function.name === item.name)) tools.push(schema);
             }
           }
         } catch (error) {
@@ -1859,6 +1885,18 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
           delete step.at;
         }
         report.send({ type: "progress", steps: state.steps, phase: "думает" });
+        return { call, output };
+      };
+      const done = [];
+      if (oneByOne) {
+        for (const call of turn.toolCalls) {
+          if (entry.stopped || state.failure) break;
+          done.push(await runCall(call));
+        }
+      } else {
+        done.push(...await Promise.all(turn.toolCalls.map(runCall)));
+      }
+      for (const { call, output } of done) {
         messages.push({ role: "tool", tool_call_id: call.id, content: clip(output || "(пусто)", DEEPSEEK_TOOL_CHARS) });
       }
     }
@@ -2215,4 +2253,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek };
+export { runDeepSeek, deepseekSystem };
