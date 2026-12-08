@@ -4,8 +4,9 @@ import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronDow
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
+import { attachToAgent, isHiddenFromAgent, useAgentBridge } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
-import { paths } from '@/shared/navigation/routes';
+import { links, paths } from '@/shared/navigation/routes';
 import { useCompactLayout } from '@/shared/layout/policy';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';
@@ -28,6 +29,8 @@ const EMPTY: CoreMessage[] = [];
 /** Сколько последних сообщений на экране сразу и на сколько окно растёт при прокрутке вверх. */
 const WINDOW = 60;
 const WINDOW_STEP = 40;
+const CLOUD_DRAG_TYPE = 'application/x-shar-cloud-item';
+const OFFICE_DRAG_TYPE = 'application/x-shar-office-agent-item';
 
 function useNarrow() {
   return useCompactLayout();
@@ -269,7 +272,7 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const [headMenu, setHeadMenu] = useState<MenuAnchor | null>(null);
   const [showStats, setShowStats] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const [dropping, setDropping] = useState(false);
+  const [dropping, setDropping] = useState<'cloud' | 'office' | 'device' | null>(null);
   const [farFromBottom, setFarFromBottom] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -416,14 +419,68 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
     </button>
   ) : null;
 
+  function dropCloud(raw: string) {
+    try {
+      const payload = JSON.parse(raw) as { kind?: string; id?: string; name?: string; items?: Array<{ kind?: string; id?: string; name?: string }> };
+      const list = Array.isArray(payload.items) ? payload.items : [payload];
+      const valid = list.filter((item) => (item.kind === 'file' || item.kind === 'folder') && typeof item.id === 'string' && item.id.length > 0 && item.id.length < 128);
+      const allowed = valid.filter((item) => !isHiddenFromAgent(item.kind === 'folder' ? 'cloud_folder' : 'file', item.id!));
+      if (!allowed.length) { showToast('Эти материалы скрыты от агента или недоступны', 'info'); return; }
+      const existing = new Set(useAgentBridge.getState().attached.map((item) => item.url));
+      const seen = new Set(existing);
+      const unique = allowed.filter((item) => {
+        const url = item.kind === 'folder' ? links.folder(item.id!) : links.file(item.id!);
+        if (seen.has(url)) return false;
+        seen.add(url);
+        return true;
+      });
+      const room = Math.max(0, 10 - existing.size);
+      if (!room) { showToast('В сообщении уже 10 материалов — уберите один, чтобы добавить новый', 'info'); return; }
+      attachToAgent(unique.slice(0, room).map((item) => ({ kind: item.kind!, id: item.id!, title: typeof item.name === 'string' && item.name ? item.name.slice(0, 255) : (item.kind === 'folder' ? 'Папка' : 'Файл'),
+        url: item.kind === 'folder' ? links.folder(item.id!) : links.file(item.id!) })));
+      if (unique.length > room) showToast(`Добавлены первые ${room} материалов`, 'info');
+      else if (allowed.length < valid.length) showToast('Скрытые от агента материалы пропущены', 'info');
+      composer.current?.focus();
+    } catch { showToast('Не удалось добавить материалы из Облака', 'error'); }
+  }
+
+  function dropOffice(raw: string) {
+    try {
+      const item = JSON.parse(raw) as { kind?: string; id?: string; title?: string };
+      if (!['folder', 'note', 'document', 'table', 'presentation'].includes(item.kind || '') || typeof item.id !== 'string' || !item.id || item.id.length >= 128) throw new Error('invalid office item');
+      if (isHiddenFromAgent(item.kind === 'folder' ? 'office_folder' : 'office_item', item.id)) { showToast('Этот материал скрыт от агента', 'info'); return; }
+      const url = item.kind === 'folder' ? `${links.office()}?folder=${encodeURIComponent(item.id)}` : links.office(item.kind, item.id);
+      const existing = useAgentBridge.getState().attached;
+      if (existing.length >= 10 && !existing.some((a) => a.url === url)) { showToast('В сообщении уже 10 материалов — уберите один, чтобы добавить новый', 'info'); return; }
+      attachToAgent([{ kind: item.kind!, id: item.id, title: typeof item.title === 'string' && item.title ? item.title.slice(0, 255) : 'Материал Офиса', url }]);
+      composer.current?.focus();
+    } catch { showToast('Не удалось добавить материал из Офиса', 'error'); }
+  }
+
   let lastDay = 0;
   return (
     <section
       className="ncore-chat"
       data-dropping={dropping || undefined}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true); } }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
-      onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDropping(false); composer.current?.addFiles([...e.dataTransfer.files]); }}
+      onDragOver={(e) => {
+        const cloud = e.dataTransfer.types.includes(CLOUD_DRAG_TYPE);
+        const office = e.dataTransfer.types.includes(OFFICE_DRAG_TYPE);
+        if (!cloud && !office && !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setDropping(cloud ? 'cloud' : office ? 'office' : 'device');
+      }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(null); }}
+      onDrop={(e) => {
+        const cloud = e.dataTransfer.getData(CLOUD_DRAG_TYPE);
+        const office = e.dataTransfer.getData(OFFICE_DRAG_TYPE);
+        if (!cloud && !office && !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDropping(null);
+        if (cloud) dropCloud(cloud);
+        else if (office) dropOffice(office);
+        else composer.current?.addFiles([...e.dataTransfer.files]);
+      }}
     >
       <header className="ncore-chat-head">
         {narrow && <button type="button" className="nx-icon-btn" onClick={onList} aria-label="Все чаты" title="Все чаты"><ChevronLeft size={20} /></button>}
@@ -511,7 +568,7 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
           <ArrowDown size={18} />
         </button>
       )}
-      {dropping && <div className="ncore-drop" aria-hidden="true">Отпустите, чтобы приложить файлы</div>}
+      {dropping && <div className="ncore-drop" aria-hidden="true">{dropping === 'device' ? 'Отпустите, чтобы приложить файлы' : 'Отпустите, чтобы добавить в сообщение'}</div>}
       <Composer ref={composer} threadId={threadId} catalog={catalog} replyTo={replyTo} onCancelReply={() => setReplyTo(null)}
         history={history} peer={thread?.peer || ''} onSend={send} onCommand={onCommand} onSelect={setSelected} />
       {forwarding && <ForwardSheet text={forwarding.body} onClose={() => setForwarding(null)} />}

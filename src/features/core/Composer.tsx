@@ -2,8 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, u
 import { ArrowUp, CalendarDays, Check, Dumbbell, MoreHorizontal, Plus, ShieldCheck, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
-import { CoreMini } from '@/shared/ui/CoreIcon';
-import { clearAgentAttached, clearAgentForward, detachFromAgent, useAgentBridge, type AgentForward } from '@/shared/core/agentBridge';
+import { clearAgentAttached, clearAgentForward, detachFromAgent, useAgentBridge, type AgentAttach, type AgentForward } from '@/shared/core/agentBridge';
 import { navigate } from '@/shared/navigation/navigate';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { paths } from '@/shared/navigation/routes';
@@ -94,11 +93,16 @@ function ForwardCard({ items }: { items: AgentForward[] }) {
 }
 
 /** Плашки «где я»: что открыто у человека. Щелчок — зачеркнуть (агенту не уйдёт), ещё раз — вернуть. */
-function WhereChips({ items, struck, onToggle }: { items: WhereItem[]; struck: Set<string>; onToggle: (key: string) => void }) {
-  if (!items.length) return null;
+function WhereChips({ items, attached, struck, onToggle }: { items: WhereItem[]; attached: AgentAttach[]; struck: Set<string>; onToggle: (key: string) => void }) {
+  if (!items.length && !attached.length) return null;
   return (
-    <div className="ncore-where" aria-label="Что агент увидит из открытого у вас">
-      <span className="ncore-where-label" role="img" aria-label="Агент видит" title="Агент видит, что у вас открыто. Лишнее — зачеркните щелчком."><Eye size={14} aria-hidden="true" /></span>
+    <div className="ncore-where" aria-label="Что агент увидит">
+      <span className="ncore-where-label" role="img" aria-label="Агент видит" title="Приложенное можно убрать крестиком. Открытое можно скрыть щелчком."><Eye size={14} aria-hidden="true" /></span>
+      {attached.map((item) => <span key={item.url} className="ncore-where-chip" data-pinned="" title={`Приложено: ${item.title}`}>
+        {item.kind === 'folder' ? <Folder size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+        <span>{item.title}</span>
+        <button type="button" onClick={() => detachFromAgent(item.url)} aria-label={`Убрать «${item.title}» из сообщения`}><X size={11} /></button>
+      </span>)}
       {items.map((item) => {
         const Icon = WHERE_ICON[item.kind] || LayoutGrid;
         const off = struck.has(item.key);
@@ -237,7 +241,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const canSend = (text.trim() || ready.length || forwarded.length || attached.length) && !uploading;
 
   async function submit(override?: string) {
-    const body = (override ?? text).trim();
+    const body = (override ?? text).trim() || (attached.length ? 'Посмотри приложенные материалы.' : '');
     if (override === undefined ? !canSend : !body) return;
     // Команды чата выполняет сам интерфейс; /demo и неизвестные уходят на сервер как сообщение.
     if (body.startsWith('/')) {
@@ -299,18 +303,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const toggleWhere = (key: string) => setStruck((cur) => { const next = new Set(cur); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   return (
     <div className="ncore-composer">
-      {attached.length > 0 && (
-        <div className="ncore-where" aria-label="Отправлено агенту">
-          <span className="ncore-where-label"><CoreMini size={12} aria-hidden="true" /> Агенту</span>
-          {attached.map((a) => (
-            <span key={a.url} className="ncore-where-chip" data-pinned="">
-              <span>{a.title}</span>
-              <button type="button" onClick={() => detachFromAgent(a.url)} aria-label={`Не отправлять «${a.title}»`}><X size={11} /></button>
-            </span>
-          ))}
-        </div>
-      )}
-      <WhereChips items={where} struck={struck} onToggle={toggleWhere} />
+      <WhereChips items={where} attached={attached} struck={struck} onToggle={toggleWhere} />
       {forwarded.length > 0 && <ForwardCard items={forwarded} />}
       {suggestions.length > 0 && (
         <div className="ncore-suggest" role="listbox" aria-label="Команды">

@@ -26,7 +26,7 @@ import { isWorkspaceEvent } from './live';
 import { readPlace, writePlace } from './lib/officeMemory';
 import { canSticky, dragNoteOut, forgetSticky, openSticky, stickyLabel } from './lib/sticky';
 import type { Folder, Item, Kind, Viewer } from './types';
-import { canArrange, FOLDER_DRAG, FOLDER_ROLE_NOTE, FolderRow, isFolderDrag, isItemDrag, ITEM_DRAG, zoneOf, type DropZone } from './Folders';
+import { canArrange, FOLDER_DRAG, FOLDER_ROLE_NOTE, FolderRow, isFolderDrag, isItemDrag, ITEM_DRAG, OFFICE_AGENT_DRAG, zoneOf, type DropZone } from './Folders';
 import { PresenceStack } from './PresenceStack';
 import { FolderShareDialog } from './FolderShareDialog';
 import { TrashSheet } from './TrashSheet';
@@ -115,8 +115,13 @@ const ItemRow = memo(function ItemRow({ item, active, terms, snippet, onOpen, on
       onPointerEnter={() => preloadEditor(item.kind)}
       // Заметку можно вытащить за пределы окна — она станет окном на рабочем столе (только в приложении для компьютера).
       // Строку можно перетащить в папку; заметку — ещё и за пределы окна: она станет окном на рабочем столе.
-      draggable
-      onDragStart={(e) => { e.dataTransfer.setData(ITEM_DRAG, item.id); e.dataTransfer.setData('text/plain', item.title || info.untitled); e.dataTransfer.effectAllowed = 'copyMove'; }}
+      draggable={!renaming}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(ITEM_DRAG, item.id);
+        e.dataTransfer.setData(OFFICE_AGENT_DRAG, JSON.stringify({ kind: item.kind, id: item.id, title: item.title || info.untitled }));
+        e.dataTransfer.setData('text/plain', item.title || info.untitled);
+        e.dataTransfer.effectAllowed = 'copyMove';
+      }}
       onDragEnd={(e) => { if (canSticky(item.kind)) dragNoteOut(e, item.id, item.kind); }}
       onContextMenu={(e) => { e.preventDefault(); onMenu(item, { x: e.clientX, y: e.clientY }); }}
       {...press}

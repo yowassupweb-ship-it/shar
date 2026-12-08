@@ -39,11 +39,23 @@ export function forwardToAgent(items: AgentForward[]) {
 
 export const clearAgentForward = () => useAgentBridge.setState({ pending: [] });
 
-/** Отправить агенту материал или файл: плашка над полем ввода «Ядра», панель открывается. */
-export function sendToAgent(item: AgentAttach) {
-  useAgentBridge.setState((s) => ({ attached: [...s.attached.filter((a) => a.url !== item.url), item].slice(-10) }));
-  window.dispatchEvent(new Event('shar:agent-forward'));
+/** Добавить несколько материалов в композер без копирования содержимого в облаке. */
+export function attachToAgent(items: AgentAttach[], openPanel = false) {
+  if (!items.length) return;
+  useAgentBridge.setState((s) => {
+    const attached = [...s.attached];
+    for (const item of items) {
+      const old = attached.findIndex((a) => a.url === item.url);
+      if (old >= 0) attached.splice(old, 1);
+      attached.push(item);
+    }
+    return { attached: attached.slice(-10) };
+  });
+  if (openPanel) window.dispatchEvent(new Event('shar:agent-forward'));
 }
+
+/** Отправить агенту материал или файл из меню: плашка над полем ввода, панель открывается. */
+export const sendToAgent = (item: AgentAttach) => attachToAgent([item], true);
 
 export const detachFromAgent = (url: string) => useAgentBridge.setState((s) => ({ attached: s.attached.filter((a) => a.url !== url) }));
 export const clearAgentAttached = () => useAgentBridge.setState({ attached: [] });

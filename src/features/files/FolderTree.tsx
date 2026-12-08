@@ -139,7 +139,8 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, 
     if (!raw) return;
     e.preventDefault();
     try {
-      const { kind, id } = JSON.parse(raw) as { kind: 'file' | 'folder'; id: string };
+      const { kind, id, movable } = JSON.parse(raw) as { kind: 'file' | 'folder'; id: string; movable?: boolean };
+      if (movable === false) return; // общий файл можно передать агенту, но нельзя перенести в другую папку
       if (kind === 'folder' && id === dest?.id) return;
       if (kind === 'file') await moveFile(id, dest?.id ?? null); else await moveFolder(id, dest?.id ?? null);
       showToast(`Перемещено в «${dest?.name || 'Мои файлы'}»`, 'success');

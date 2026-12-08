@@ -620,11 +620,16 @@ ${url}` });
   };
 
   const dragSource = (t: Target) => ({
-    draggable: canDelete(t.item) && renaming !== t.item.id,
+    // Читать и приложить к агенту можно и общий файл без права перемещения.
+    draggable: renaming !== t.item.id,
     onDragStart: (e: React.DragEvent) => {
       dragged.current = t;
-      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: t.kind, id: t.item.id }));
-      e.dataTransfer.effectAllowed = 'move';
+      const picked: Target[] = selected[t.item.id]
+        ? [...selectedFolders().map((item): Target => ({ kind: 'folder', item })), ...selectedFiles().map((item): Target => ({ kind: 'file', item }))]
+        : [t];
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: t.kind, id: t.item.id, movable: canDelete(t.item),
+        items: picked.map(({ kind, item }) => ({ kind, id: item.id, name: item.name })) }));
+      e.dataTransfer.effectAllowed = canDelete(t.item) ? 'copyMove' : 'copy';
     },
     onDragEnd: () => { dragged.current = null; setDropKey(null); },
   });
@@ -635,6 +640,7 @@ ${url}` });
       const own = dragged.current;
       const files = e.dataTransfer.types.includes('Files');
       if (!files && !own) return;
+      if (own && !canDelete(own.item)) return;
       // На саму себя и в ту же папку не кладём: подсветка там только вводила бы в заблуждение.
       if (own && ((own.kind === 'folder' && own.item.id === dest) || (own.kind === 'file' ? own.item.folderId : own.item.parentId) === dest || (!(own.kind === 'file' ? own.item.folderId : own.item.parentId) && dest === null))) return;
       e.preventDefault();

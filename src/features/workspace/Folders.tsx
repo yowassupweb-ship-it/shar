@@ -9,6 +9,8 @@ import { Highlight } from './lib/highlight';
 
 /** Тип данных при перетаскивании строки материала (id материала). */
 export const ITEM_DRAG = 'application/x-shar-item';
+/** Ссылка на материал или папку «Офиса» для композера агента. */
+export const OFFICE_AGENT_DRAG = 'application/x-shar-office-agent-item';
 
 export const isItemDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(ITEM_DRAG);
 
@@ -121,8 +123,12 @@ export function FolderRow({ folder, count, empty, otherKinds, open, terms, editi
             className="nws-folder-toggle"
             aria-expanded={open}
             onClick={onToggle}
-            draggable={arrange}
-            onDragStart={(e) => { e.dataTransfer.setData(FOLDER_DRAG, folder.id); e.dataTransfer.effectAllowed = 'move'; }}
+            draggable
+            onDragStart={(e) => {
+              if (arrange) e.dataTransfer.setData(FOLDER_DRAG, folder.id);
+              e.dataTransfer.setData(OFFICE_AGENT_DRAG, JSON.stringify({ kind: 'folder', id: folder.id, title: folder.title }));
+              e.dataTransfer.effectAllowed = arrange ? 'copyMove' : 'copy';
+            }}
             {...press}
           >
             <ChevronRight size={14} className="nws-folder-chevron" aria-hidden="true" />
