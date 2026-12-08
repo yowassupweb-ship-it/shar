@@ -26,9 +26,14 @@
 /* ── Список чатов ─────────────────────────────────────────────────────── */
 .ncore-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ncore-line); }
 .ncore[data-narrow] .ncore-list { border-right: 0; }
-.ncore-list-head { display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: 0 var(--space-2) 0 var(--space-3); }
+.ncore-list-head { display: flex; align-items: center; gap: var(--space-2); min-height: 58px; padding: 0 var(--space-3); }
 .ncore-brand { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
 .ncore-brand svg { color: var(--text-main); }
+.ncore-new { display: flex; align-items: center; gap: 9px; width: calc(100% - var(--space-6)); min-height: 38px; margin: 2px var(--space-3) var(--space-3); padding: 0 12px; border: 1px solid var(--ncore-line); border-radius: 9px; background: var(--bg-color); color: var(--text-main); font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium); text-align: left; cursor: pointer; transition: background var(--duration-fast), border-color var(--duration-fast), transform var(--duration-fast); }
+.ncore-new svg { color: var(--text-2); }
+@media (hover: hover) { .ncore-new:hover { background: var(--ncore-soft); border-color: var(--border-strong); transform: translateY(-1px); } }
+.ncore-new:active { transform: translateY(0); }
+.ncore-new:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 .ncore-search { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 var(--space-3) var(--space-2); padding: 0 10px; border-radius: 8px; background: var(--ncore-soft); color: var(--text-muted); }
 .ncore-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--text-sm); }
 /* Фокус — на всей плашке, как у полей Шара (.nx-field), а не прямоугольником вокруг самого поля. */
@@ -36,9 +41,12 @@
 .ncore-search:focus-within { box-shadow: var(--focus-ring); }
 .ncore-tabs { margin: 0 var(--space-3) var(--space-2); }
 .ncore-threads { flex: 1; min-height: 0; padding: 0 var(--space-2) var(--space-4); }
-.ncore-thread { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-main); font: inherit; text-align: left; cursor: pointer; }
+.ncore-thread-group { margin-top: var(--space-2); }
+.ncore-thread-group-label { position: sticky; top: 0; z-index: 1; padding: 8px 10px 5px; background: var(--surface-panel); color: var(--text-muted); font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: .06em; text-transform: uppercase; }
+.ncore-thread { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; width: 100%; padding: 9px 10px 9px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-main); font: inherit; text-align: left; cursor: pointer; transition: background var(--duration-fast); }
 @media (hover: hover) { .ncore-thread:hover { background: var(--ncore-soft); } }
 .ncore-thread[aria-current="true"] { background: var(--surface-selected); }
+.ncore-thread[aria-current="true"]::before { content: ''; position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px; border-radius: 2px; background: var(--accent-color); }
 .ncore-thread-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ncore-thread-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .ncore-thread-top time { flex: none; color: var(--text-muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
@@ -51,11 +59,11 @@
 .ncore-chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ncore-chat[data-dropping]::after { content: ''; position: absolute; inset: 8px; z-index: 4; border: 1.5px dashed var(--text-muted); border-radius: var(--radius-lg); pointer-events: none; }
 .ncore-drop { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; color: var(--text-main); font-weight: var(--weight-semibold); pointer-events: none; }
-.ncore-chat-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 46px; padding: 0 var(--space-2) 0 var(--space-3); border-bottom: 1px solid var(--ncore-line); }
-.ncore-chat-mark { display: grid; flex: none; place-items: center; width: 22px; height: 22px; }
+.ncore-chat-head { display: flex; align-items: center; gap: 10px; flex: none; min-height: 56px; padding: 0 var(--space-3); border-bottom: 1px solid var(--ncore-line); }
+.ncore-chat-mark { display: grid; flex: none; place-items: center; width: 28px; height: 28px; }
 .ncore-chat-title { display: grid; gap: 0; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
-.ncore-chat-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-semibold); letter-spacing: -0.005em; line-height: 1.3; }
-.ncore-chat-title > span { overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.ncore-chat-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.015em; line-height: 1.35; }
+.ncore-chat-title > span { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-chat-tools { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 .ncore-head-more { width: 28px; height: 28px; }
 .ncore-meter { display: inline-flex; align-items: center; gap: 10px; height: 24px; padding: 0 9px; border: 0; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--ncore-line); background: none; color: var(--text-muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
@@ -105,16 +113,19 @@
 .ncore-system { margin: var(--space-3) 0; padding: var(--space-3); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--ncore-line); color: var(--text-2); font-size: var(--text-sm); white-space: pre-wrap; }
 
 /* Пустой чат: что умеет и с чего начать. */
-.ncore-empty { display: grid; justify-items: center; gap: var(--space-2); max-width: 520px; margin: 10vh auto 0; text-align: center; color: var(--text-2); }
-.ncore-empty h2 { margin: var(--space-1) 0 0; color: var(--text-main); font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
-.ncore-empty p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-normal); }
+.ncore-empty { display: grid; justify-items: center; gap: var(--space-3); max-width: 600px; margin: clamp(32px, 9vh, 96px) auto 0; text-align: center; color: var(--text-2); }
+.ncore-empty h2 { margin: var(--space-1) 0 0; color: var(--text-main); font-size: clamp(26px, 3vw, 34px); font-weight: var(--weight-semibold); letter-spacing: -0.035em; line-height: 1.12; }
+.ncore-empty p { max-width: 440px; margin: 0; font-size: var(--text-sm); line-height: var(--leading-normal); }
 .ncore-empty a { color: var(--text-main); text-decoration: underline; text-underline-offset: 2px; }
-.ncore-empty-mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--ncore-line); color: var(--text-main); }
+.ncore-empty-mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--ncore-soft); color: var(--text-main); }
 .ncore-empty-hint { font-size: var(--text-sm); }
 .ncore-empty code { padding: 1px 6px; border-radius: 5px; background: var(--ncore-soft); font-family: var(--font-mono); }
-.ncore-starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; width: 100%; margin-top: var(--space-4); }
-.ncore-starter { padding: 10px 12px; border: 0; border-radius: 10px; background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--ncore-line); color: var(--text-main); font: inherit; font-size: var(--text-sm); line-height: 1.35; text-align: left; cursor: pointer; transition: box-shadow var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
-@media (hover: hover) { .ncore-starter:hover { background: var(--ncore-soft); box-shadow: inset 0 0 0 1px var(--border-strong); } }
+.ncore-starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; margin-top: var(--space-4); }
+.ncore-starter { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 14px; border: 1px solid var(--ncore-line); border-radius: 10px; background: var(--surface-panel); color: var(--text-main); font: inherit; font-size: var(--text-sm); line-height: 1.35; text-align: left; cursor: pointer; transition: border-color var(--duration-fast), background var(--duration-fast), transform var(--duration-fast); }
+.ncore-starter svg { flex: none; color: var(--text-muted); }
+@media (hover: hover) { .ncore-starter:hover { background: var(--ncore-soft); border-color: var(--border-strong); transform: translateY(-2px); } .ncore-starter:hover svg { color: var(--text-main); } }
+.ncore-starter:active { transform: translateY(0); }
+.ncore-starter:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 
 /* ── Сообщение ────────────────────────────────────────────────────────── */
 .ncore-row { display: flex; gap: 9px; margin: 10px 0; }
@@ -281,8 +292,8 @@
 .ncore-forward-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 
 /* Рамка: что прикладываем, текст, панель. */
-.ncore-box { display: grid; gap: 2px; padding: 8px 8px 6px; border-radius: 14px; background: var(--bg-color); box-shadow: inset 0 0 0 1px var(--border-strong); transition: box-shadow var(--duration-fast) var(--ease-out); }
-.ncore-box:focus-within { box-shadow: inset 0 0 0 1px var(--text-muted); }
+.ncore-box { display: grid; gap: 4px; padding: 10px 10px 8px; border-radius: 15px; background: var(--bg-color); box-shadow: inset 0 0 0 1px var(--border-strong), 0 8px 24px rgb(0 0 0 / .06); transition: box-shadow var(--duration-fast) var(--ease-out); }
+.ncore-box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-color), 0 8px 24px rgb(0 0 0 / .08); }
 .ncore-input { width: 100%; max-height: 220px; min-height: 24px; margin: 0; padding: 4px 6px; border: 0; outline: none; resize: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--msg-font); line-height: 1.45; }
 .nx .ncore-input:focus-visible { box-shadow: none; }
 @media (max-width: 759.98px) { .ncore { --msg-font: var(--chat-font-size-mobile, 17px); } }
@@ -332,6 +343,8 @@
 
 /* Узко (панель справа, телефон): плотнее, имена агентов — только у выбранного. */
 @media (max-width: 759.98px) {
+  /* На полном экране нижняя навигация Шара плавает над разделом: оставляем место для всего композера. */
+  .nx-app-main .ncore-chat { padding-bottom: var(--nx-nav-space, 0px); }
   .ncore-log-inner { padding: var(--space-3) var(--space-3) var(--space-2); }
   .ncore-composer { padding-left: var(--space-3); padding-right: var(--space-3); }
   .ncore-row[data-mine] .ncore-col { max-width: 88%; }
@@ -354,8 +367,16 @@
 @container ncomp (max-width: 640px) {
   .ncore-wide { display: none; }
   .ncore-more { display: grid; }
-  /* Название модели режется, только когда места правда нет: модель сжимается первой, кнопки — нет. */
-  .ncore-bar .nx-select.ncore-picker { flex: 0 1 auto; min-width: 0; max-width: none; }
+  /* В панели выбор агента и модели занимает свою строку; действия не сдавливают название модели. */
+  .ncore-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 5px; }
+  .ncore-bar > .ncore-agents { grid-column: 1 / 3; grid-row: 1; justify-self: start; }
+  .ncore-bar > .nx-select.ncore-picker { grid-column: 3 / 5; grid-row: 1; justify-self: end; min-width: 0; max-width: 100%; }
+  .ncore-bar > .ncore-tool:first-child { grid-column: 1; grid-row: 2; }
+  .ncore-bar > .ncore-connect { grid-column: 2 / 4; grid-row: 2; }
+  .ncore-bar > .ncore-plan { grid-column: 2; grid-row: 2; justify-self: start; }
+  .ncore-bar > .ncore-more { grid-column: 3; grid-row: 2; }
+  .ncore-bar > .ncore-send { grid-column: 4; grid-row: 2; }
+  .ncore-bar .nx-select.ncore-picker .nx-select-trigger { max-width: 100%; }
   .ncore-bar .nx-select.ncore-picker .nx-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @container ncomp (max-width: 380px) {

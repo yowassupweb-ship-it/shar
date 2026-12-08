@@ -29,7 +29,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { SpotlightHost, useVisitTracker } from '@/features/spotlight';
 import { ChatFrame, chatFrameOpen, subscribeChatFrame } from '@/features/chat';
 import CorePanel, { CORE_PANEL_ID } from '@/features/core/CorePanel';
-import { toggleCorePanel, useCorePanel } from '@/features/core/panel';
+import { closeCorePanel, toggleCorePanel, useCorePanel } from '@/features/core/panel';
 import { setAgentAvailable } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
 
@@ -99,6 +99,8 @@ function Workspace({ me }: { me: User }) {
   // «Ядро» — не страница, а выдвижная панель справа: значок в меню её открывает и закрывает.
   const coreAvailable = tools.some((t) => t.id === 'core');
   const coreOpen = useCorePanel((s) => s.open);
+  // Прямая ссылка /core открывает полный экран Ядра. Не оставляем поверх него вторую копию в панели.
+  useEffect(() => { if (pathname === paths.core && coreOpen) closeCorePanel(); }, [pathname, coreOpen]);
   // Чаты показывают «Переслать агенту» только тем, кому «Ядро» включено; пересланное открывает панель.
   useEffect(() => { setAgentAvailable(coreAvailable); }, [coreAvailable]);
   // Shar OS: агент «Ядра» может управлять этим компьютером, только если человек сам включил (Настройки → Устройства).

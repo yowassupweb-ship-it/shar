@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowDown, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronLeft, Hourglass, Lock, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
@@ -125,19 +125,26 @@ function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string
   const [query, setQuery] = useState('');
   useEffect(() => { if (showArchive && !archived) void loadArchived(); }, [showArchive, archived]);
   const list = (showArchive ? archived ?? [] : threads).filter((t) => !query.trim() || t.title.toLowerCase().includes(query.trim().toLowerCase()));
-
-  async function newChat() {
-    try { onSelect((await createThread()).id); } catch (cause) { showToast(cause instanceof Error ? cause.message : 'Не удалось создать чат', 'error'); }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const groups = new Map<string, CoreThread[]>();
+  for (const thread of list) {
+    const age = Math.floor((today.getTime() - new Date(thread.updatedAt).setHours(0, 0, 0, 0)) / 86_400_000);
+    const label = age <= 0 ? 'Сегодня' : age === 1 ? 'Вчера' : age < 7 ? 'За 7 дней' : age < 30 ? 'За 30 дней' : 'Раньше';
+    groups.set(label, [...(groups.get(label) ?? []), thread]);
   }
+
+  // Пока человек не отправил сообщение, новая тема — только экран ввода: пустые чаты не захламляют историю.
+  function newChat() { onSelect(null); }
 
   return (
     <aside className="ncore-list" aria-label="Чаты Ядра">
       <header className="ncore-list-head">
         {!embedded && <button type="button" className="nx-icon-btn ncore-back" onClick={onBack} aria-label="Назад в «Ещё»"><ChevronLeft size={20} /></button>}
         <span className="ncore-brand"><CoreContour size={20} /> Ядро</span>
-        <button type="button" className="nx-icon-btn" onClick={() => void newChat()} aria-label="Новый чат" title="Новый чат"><MessageSquarePlus size={18} /></button>
         {embedded && <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Закрыть Ядро" title="Закрыть"><X size={18} /></button>}
       </header>
+      <button type="button" className="ncore-new" onClick={newChat}><MessageSquarePlus size={17} aria-hidden="true" /><span>Новый чат</span></button>
       <label className="ncore-search">
         <SearchIcon size={14} aria-hidden="true" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти чат" aria-label="Найти чат по названию" />
@@ -148,16 +155,21 @@ function ThreadList({ activeId, onSelect, onBack, embedded }: { activeId: string
       </nav>
       <div className="ncore-threads nx-scroll-y">
         {showArchive && !archived && <div className="ncore-loading"><Spinner size={18} label="Загружаю" /></div>}
-        {list.map((t) => (
-          <button key={t.id} type="button" className="ncore-thread" aria-current={t.id === activeId || undefined} onClick={() => onSelect(t.id)}>
-            <span className="ncore-thread-top">
-              <b>{t.title}</b>
-              {t.working ? <span className="ncore-thread-live" title="Агент отвечает" aria-label="Агент отвечает" /> : <time>{formatListTime(t.updatedAt)}</time>}
-            </span>
-            <span className="ncore-thread-sub">
-              {t.lastText ? `${t.lastRole === 'user' ? 'Вы: ' : ''}${t.lastText}` : 'Пока без сообщений'}
-            </span>
-          </button>
+        {[...groups].map(([label, items]) => (
+          <div className="ncore-thread-group" key={label}>
+            <div className="ncore-thread-group-label">{label}</div>
+            {items.map((t) => (
+              <button key={t.id} type="button" className="ncore-thread" aria-current={t.id === activeId || undefined} onClick={() => onSelect(t.id)}>
+                <span className="ncore-thread-top">
+                  <b>{t.title}</b>
+                  {t.working ? <span className="ncore-thread-live" title="Агент отвечает" aria-label="Агент отвечает" /> : <time>{formatListTime(t.updatedAt)}</time>}
+                </span>
+                <span className="ncore-thread-sub">
+                  {t.lastText ? `${t.lastRole === 'user' ? 'Вы: ' : ''}${t.lastText}` : 'Пока без сообщений'}
+                </span>
+              </button>
+            ))}
+          </div>
         ))}
         {!list.length && (showArchive ? archived : true) && (
           <p className="ncore-list-empty">{query ? 'Ничего не нашлось' : showArchive ? 'В архиве пусто' : 'Чатов пока нет — начните новый'}</p>
@@ -316,7 +328,7 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
   function onCommand(cmd: string, arg: string): boolean {
     const known = COMMANDS.some((c) => c.cmd === cmd);
     if (!known) return false;
-    if (cmd === '/new') { void createThread().then((t) => onSelect(t.id)).catch(() => showToast('Не удалось создать чат', 'error')); return true; }
+    if (cmd === '/new') { onSelect(null); return true; }
     if (cmd === '/help') { if (threadId) systemNote(HELP); else showToast(HELP, 'info'); return true; }
     if (cmd === '/rename') {
       if (!threadId) return true;
@@ -429,12 +441,12 @@ function Conversation({ threadId, onSelect, narrow, onList }: { threadId: string
           {(!threadId || (log?.loaded && !messages.length)) && (
             <div className="ncore-empty">
               <span className="ncore-empty-mark" aria-hidden="true"><CoreContour size={34} /></span>
-              <h2>{threadId ? 'Новый чат' : 'Ядро'}</h2>
+              <h2>{threadId ? 'Начните разговор' : 'С чего начнём?'}</h2>
               {catalog?.agents.length ? (
                 <>
-                  <p>{catalog.agents.map((a) => a.name).join(', ')} {catalog.agents.length > 1 ? 'работают' : 'работает'} с вашими правами: документы, таблицы, задачи, календарь, файлы. Видит, что у вас открыто, — лишнее зачеркните над полем ввода.</p>
+                  <p>Агенты могут работать с вашими документами, таблицами, задачами и файлами. Выберите тему или напишите свой запрос.</p>
                   <div className="ncore-starters">
-                    {STARTERS.map((s) => <button key={s} type="button" className="ncore-starter" onClick={() => composer.current?.sendText(s)}>{s}</button>)}
+                    {STARTERS.map((s) => <button key={s} type="button" className="ncore-starter" onClick={() => composer.current?.sendText(s)}><span>{s}</span><ArrowUpRight size={16} aria-hidden="true" /></button>)}
                   </div>
                 </>
               ) : (
