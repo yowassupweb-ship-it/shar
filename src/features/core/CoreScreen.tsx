@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronDown, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
@@ -124,9 +124,27 @@ export default function CoreScreen({ embedded = false, onClose }: { embedded?: b
 
 function ThreadList({ activeId, onSelect, onBack, embedded, onExpand }: { activeId: string | null; onSelect: (id: string | null) => void; onBack: () => void; embedded: boolean; onExpand?: () => void }) {
   const threads = useCore((s) => s.threads) ?? [];
+  const agents = useCore((s) => s.catalog?.agents) ?? [];
   const archived = useCore((s) => s.archived);
+  const [usage, setUsage] = useState<CoreUsageRow[] | null>(null);
+  const refreshUsageAt = threads.reduce((last, t) => t.updatedAt > last ? t.updatedAt : last, '');
+  useEffect(() => {
+    let active = true;
+    void coreApi.usage(0).then((result) => { if (active) setUsage(result.usage); }).catch(() => { if (active) setUsage(null); });
+    return () => { active = false; };
+  }, [refreshUsageAt]);
+  const connectedUsage = agents.map((agent) => ({ agent, row: usage?.find((row) => row.provider === agent.id) }));
+  const allTokens = connectedUsage.reduce((sum, { row }) => sum + (row?.inputTokens || 0) + (row?.outputTokens || 0), 0);
   const [showArchive, setShowArchive] = useState(false);
   const [query, setQuery] = useState('');
+  // Расход — сводка, а не рабочий блок: по умолчанию свёрнут, чтобы список чатов начинался выше.
+  // Открыл один раз — запомнили на этом устройстве: кто следит за расходом, не должен раскрывать его каждый раз.
+  const [usageOpen, setUsageOpen] = useState(() => { try { return localStorage.getItem('nx:core:usage-open') === '1'; } catch { return false; } });
+  const toggleUsage = () => setUsageOpen((open) => {
+    const next = !open;
+    try { localStorage.setItem('nx:core:usage-open', next ? '1' : '0'); } catch { /* приватное окно — не запомним */ }
+    return next;
+  });
   useEffect(() => { if (showArchive && !archived) void loadArchived(); }, [showArchive, archived]);
   const list = (showArchive ? archived ?? [] : threads).filter((t) => !query.trim() || t.title.toLowerCase().includes(query.trim().toLowerCase()));
   const today = new Date();
@@ -150,7 +168,29 @@ function ThreadList({ activeId, onSelect, onBack, embedded, onExpand }: { active
         {embedded && <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Закрыть Ядро" title="Закрыть"><X size={18} /></button>}
       </header>
       <button type="button" className="ncore-new" onClick={newChat}><MessageSquarePlus size={17} aria-hidden="true" /><span>Новый чат</span></button>
-      <label className="ncore-search">
+      {!!agents.length && (
+        <section className="ncore-usage" data-open={usageOpen || undefined}>
+          <button type="button" className="ncore-usage-toggle" aria-expanded={usageOpen} aria-controls="ncore-usage-body"
+            onClick={toggleUsage} title={usageOpen ? 'Свернуть расход агентов' : 'Показать расход агентов'}>
+            <b>Расход агентов</b>
+            <span className="ncore-usage-period">За всё время</span>
+            <ChevronDown size={14} className="ncore-usage-chevron" aria-hidden="true" />
+          </button>
+          {usageOpen && (
+            <div className="ncore-usage-body" id="ncore-usage-body">
+              <div className="ncore-usage-overview-total"><strong>{usage ? formatTokens(allTokens) : '—'} <small>токенов</small></strong></div>
+              <div className="ncore-usage-overview-agents">
+                {connectedUsage.map(({ agent, row }) => <div key={agent.id} className="ncore-usage-overview-agent">
+                  <span><BrandMark id={agent.id} size={14} />{agent.name}</span>
+                  <strong>{usage ? formatTokens((row?.inputTokens || 0) + (row?.outputTokens || 0)) : '—'}</strong>
+                  {agent.how === 'login' ? <small>Подписка</small> : !!row?.costUsd && <small>≈ ${row.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</small>}
+                </div>)}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+      <label className="nx-field ncore-search" data-variant="filter">
         <SearchIcon size={14} aria-hidden="true" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти чат" aria-label="Найти чат по названию" />
       </label>
@@ -224,13 +264,6 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const thread = useCore((s) => [...(s.threads ?? []), ...(s.archived ?? [])].find((t) => t.id === threadId) ?? null);
   const log = useCore((s) => (threadId ? s.logs[threadId] : undefined));
   const messages = log?.messages ?? EMPTY;
-  const [usage, setUsage] = useState<CoreUsageRow[] | null>(null);
-  const lastDoneId = [...messages].reverse().find((m) => m.role === 'agent' && m.status === 'done')?.id;
-  useEffect(() => {
-    let active = true;
-    void coreApi.usage(30).then((result) => { if (active) setUsage(result.usage); }).catch(() => { if (active) setUsage(null); });
-    return () => { active = false; };
-  }, [lastDoneId]);
   const [replyTo, setReplyTo] = useState<CoreMessage | null>(null);
   const [forwarding, setForwarding] = useState<CoreMessage | null>(null);
   const [headMenu, setHeadMenu] = useState<MenuAnchor | null>(null);
@@ -370,25 +403,16 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const shownAgent = selectedAgent ?? catalog?.agents.find((a) => a.id === thread?.peer) ?? (thread ? undefined : catalog?.agents[0]);
   const selectedModel = selected.includes(':') ? selected.slice(selected.indexOf(':') + 1) : selectedAgent?.model || '';
   const shownModel = selectedAgent ? selectedModel : [...messages].reverse().find((m) => m.role === 'agent' && m.props.model)?.props.model || shownAgent?.model;
-  const lastWorkProvider = [...messages].reverse().find((m) => m.role === 'agent' && m.props.work)?.props.provider;
-  const contextLoad = (!selectedAgent || !lastWorkProvider || selectedAgent.id === lastWorkProvider) && thread?.lastWork?.context_tokens && thread.lastWork.context_window
-    ? { tokens: thread.lastWork.context_tokens, share: thread.lastWork.context_tokens / thread.lastWork.context_window } : null;
   const shownLimits = limitsForModel(shownAgent?.limits, shownModel);
-  const shownUsage = usage?.find((row) => row.provider === shownAgent?.id);
+  const shownUsage = thread?.usage;
   const limitTarget = shownAgent && LIMIT_PROVIDERS.includes(shownAgent.id as ProviderId) ? shownAgent : null;
   const meter = thread ? (
     <button type="button" className="ncore-meter" data-usage={shownUsage ? '' : undefined} aria-pressed={showStats} onClick={() => setShowStats((v) => !v)}
-      aria-label={shownUsage && shownAgent ? `Статистика чата. Расход ${shownAgent.name} за 30 дней: ${(shownUsage.inputTokens + shownUsage.outputTokens).toLocaleString('ru-RU')} токенов${shownUsage.provider === 'deepseek' || (shownUsage.provider === 'gemini' && shownUsage.costUsd > 0) ? `, ориентировочно ${shownUsage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} долларов` : ''}` : 'Статистика чата'}
-      title={shownAgent ? `Расход ${shownAgent.name} и статистика чата` : 'Статистика чата'}>
-      {shownUsage && shownAgent && <UsageBadge usage={shownUsage} agent={shownAgent.name} />}
-      {shownAgent && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
-      {contextLoad && (
-        <span className="ncore-context" data-heavy={contextLoad.share >= 0.6 || undefined}>
-          <i><i style={{ width: `${Math.max(2, Math.min(100, Math.round(contextLoad.share * 100)))}%` }} /></i>
-          {formatTokens(contextLoad.tokens)}
-        </span>
-      )}
-      {!shownUsage && !shownLimits.length && !contextLoad && <BarChart3 size={14} aria-hidden="true" />}
+      aria-label={shownUsage ? `Статистика чата. Расход этого чата: ${(shownUsage.inputTokens + shownUsage.outputTokens).toLocaleString('ru-RU')} токенов${shownUsage.costUsd > 0 ? `, ориентировочно ${shownUsage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} долларов` : ''}` : 'Статистика чата'}
+      title="Расход этого чата и подробная статистика">
+      {shownUsage && <UsageBadge usage={shownUsage} />}
+      {shownAgent?.how === 'login' && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
+      {!shownUsage && !shownLimits.length && <BarChart3 size={14} aria-hidden="true" />}
     </button>
   ) : null;
 
@@ -417,10 +441,11 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
             </span>
           </button>
         )}
-        {onExpand && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
+        {onExpand && !thread && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
         {thread && (
           <span className="ncore-chat-tools">
-            {!onExpand && meter}
+            {meter}
+            {onExpand && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
             <button type="button" className="nx-icon-btn ncore-head-more" aria-label="Действия с чатом" title="Переименовать, архив"
               onClick={(e) => setHeadMenu(headMenu ? null : { element: e.currentTarget, align: 'end' })}>
               <MoreHorizontal size={16} />
@@ -445,8 +470,6 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
           </span>
         )}
       </header>
-      {onExpand && meter && <div className="ncore-panel-usage">{meter}</div>}
-
       {showStats && <ChatStats thread={thread} messages={messages} limits={shownLimits} agent={shownAgent?.name} usage={shownUsage} />}
       <div className="ncore-log nx-scroll-y" ref={scroller} onScroll={onScroll} role="log" aria-label="Сообщения">
         <div className="ncore-log-inner">

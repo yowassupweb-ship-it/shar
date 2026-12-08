@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, CalendarDays, Check, Dumbbell, MoreHorizontal, ShieldCheck, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
+import { ArrowUp, CalendarDays, Check, ChevronDown, Dumbbell, MoreHorizontal, Plus, ShieldCheck, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
 import { CoreMini } from '@/shared/ui/CoreIcon';
@@ -151,6 +151,7 @@ export const Composer = forwardRef<ComposerHandle, {
   });
   const [defaultAgent, setDefaultAgent] = useState(() => { try { return localStorage.getItem(DEFAULT_AGENT_KEY) || ''; } catch { return ''; } });
   const [agentMenu, setAgentMenu] = useState<{ anchor: MenuAnchor; id: string } | null>(null);
+  const [agentPick, setAgentPick] = useState<MenuAnchor | null>(null);
   const where = useWhere();
   const attached = useAgentBridge((s) => s.attached);
   const [more, setMore] = useState<MenuAnchor | null>(null);
@@ -197,7 +198,9 @@ export const Composer = forwardRef<ComposerHandle, {
     const el = area.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(200, el.scrollHeight)}px`;
+    const height = el.scrollHeight;
+    el.style.height = `${Math.min(200, height)}px`;
+    el.style.overflowY = height > 200 ? 'auto' : 'hidden';
   }, [text]);
   useEffect(() => { if (replyTo) area.current?.focus(); }, [replyTo]);
 
@@ -355,44 +358,20 @@ export const Composer = forwardRef<ComposerHandle, {
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); addFiles(files); } }}
         />
         <div className="ncore-bar">
-          <button type="button" className="ncore-tool" onClick={() => fileInput.current?.click()} aria-label="Приложить файл" title="Приложить файл — или вставьте из буфера, перетащите в переписку">
-            <Paperclip size={16} />
+          <button type="button" className="ncore-plus" onClick={() => fileInput.current?.click()} aria-label="Приложить файл" title="Приложить файл — или вставьте из буфера, перетащите в переписку">
+            <Plus size={19} />
           </button>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
-          {noAgents ? (
-            <a className="ncore-connect" href={`${paths.settings}?section=core`} title="Gemini — по ключу Google, Claude и GPT — вашей подпиской">
-              <Plug size={13} aria-hidden="true" /> Подключить агента
-            </a>
-          ) : (
-            <>
-              {/* Кто отвечает — видно и переключается одним щелчком; модель — рядом, у выбранного. */}
-              <span className="ncore-agents" role="radiogroup" aria-label="Кто отвечает">
-                {agents.map((a) => (
-                  <button key={a.id} type="button" role="radio" aria-checked={a.id === agent?.id} className="ncore-agent" data-offline={!a.online || undefined}
-                    onContextMenu={(e) => { e.preventDefault(); setAgentMenu({ anchor: { x: e.clientX, y: e.clientY }, id: a.id }); }}
-                    onClick={() => setPicked(optionOf(a))} title={a.online ? `Ответит ${a.name}` : `${a.name}: нода не на связи — ответ не придёт`}>
-                    <BrandMark id={a.id} size={14} className="ncore-agent-logo" />
-                    <span className="ncore-agent-name">{a.name}</span>
-                  </button>
-                ))}
-              </span>
-              {agent && (agent.models.length > 1 || agent.how === 'login') && (
-                <Select className="ncore-picker" label={`Модель ${agent.name}`} value={agentValue}
-                  onChange={(v) => { if (v === `${agent.id}:${CUSTOM}`) { setCustomName(''); setCustomOpen(true); } else setPicked(v); }}
-                  groups={modelGroups(agent, customs[agent.id] ?? [])} />
-              )}
-            </>
-          )}
           {agent?.id === 'kimi' && (
             <button type="button" className="ncore-tool ncore-plan" aria-pressed={plan} onClick={() => setPlan((v) => !v)}
               title="План-режим: Kimi только изучит задачу и предложит план — выполнять или нет, решаете вы">
               <ListChecks size={14} aria-hidden="true" /><span>План</span>
             </button>
           )}
+          <span className="ncore-bar-space" />
           {/* Широко — нагрузка и режим разрешений на панели; узко — в «⋯» (контейнерный запрос в core.css). */}
           {!!catalog?.efforts.length && (
             <span className="ncore-effort ncore-wide" title={`${effortTitle(effortAgent)}: ${effortChoices.find((o) => o.value === effort)?.hint || 'как долго агент думает перед ответом'}`}>
-              <Dumbbell size={14} aria-hidden="true" />
               <Select className="ncore-picker" label={effortTitle(effortAgent)} value={effort} onChange={setEffort} placeholder={effortChoices[0].label}
                 groups={[{ options: effortChoices }]} />
             </span>
@@ -403,6 +382,17 @@ export const Composer = forwardRef<ComposerHandle, {
               <Select className="ncore-picker" label="Режим разрешений" value={catalog.mode || 'careful'} onChange={setMode}
                 groups={[{ options: catalog.modes.map((m) => ({ value: m.id, label: m.label })) }]} />
             </span>
+          )}
+          {agent && (agent.models.length > 1 || agent.how === 'login') && (
+            <Select className="ncore-picker ncore-model-picker" label={`Модель ${agent.name}`} value={agentValue}
+              onChange={(v) => { if (v === `${agent.id}:${CUSTOM}`) { setCustomName(''); setCustomOpen(true); } else setPicked(v); }}
+              groups={modelGroups(agent, customs[agent.id] ?? [])} />
+          )}
+          {agent && agent.models.length === 1 && <span className="ncore-model-static">{agent.models[0].label}</span>}
+          {noAgents && (
+            <a className="ncore-connect" href={`${paths.settings}?section=core`} title="Gemini — по ключу Google, Claude и GPT — вашей подпиской">
+              <Plug size={13} aria-hidden="true" /> Подключить агента
+            </a>
           )}
           <button type="button" className="ncore-tool ncore-more" aria-label="Ещё настройки ответа" title="Нагрузка, разрешения, подключить агента"
             onClick={(e) => setMore(more ? null : { element: e.currentTarget, align: 'end', side: 'above' })}>
@@ -425,10 +415,42 @@ export const Composer = forwardRef<ComposerHandle, {
             </Menu>
           )}
           <button type="submit" className="ncore-send" disabled={!canSend} aria-label="Отправить" title={uploading ? 'Дождитесь загрузки файлов' : 'Отправить (Enter) · Shift+Enter — новая строка · / — команды'}>
-            <ArrowUp size={16} strokeWidth={2.4} />
+            <ArrowUp size={17} strokeWidth={2.4} />
           </button>
         </div>
       </form>
+      {/* Нижняя панель — что у чата «в руках»: кто отвечает, файлы и подключения. Отдельная плашка, как в настольном
+          чате: в нижней части поля ввода больше воздуха, а редкие настройки не теснят текст. */}
+      <div className="ncore-under" role="group" aria-label="Инструменты чата">
+        <button type="button" className="ncore-under-btn ncore-under-agent" aria-haspopup="menu" aria-expanded={!!agentPick}
+          onContextMenu={(e) => { e.preventDefault(); if (agent) setAgentMenu({ anchor: { x: e.clientX, y: e.clientY }, id: agent.id }); }}
+          onClick={(e) => { if (!agents.length) { navigate(`${paths.settings}?section=core`); return; } setAgentPick(agentPick ? null : { element: e.currentTarget, align: 'start', side: 'above' }); }}
+          title={agent ? `Отвечает ${agent.name} — щёлкните, чтобы сменить; правый клик — по умолчанию` : 'Подключить агента'}>
+          {agent ? <BrandMark id={agent.id} size={15} /> : <Plug size={15} aria-hidden="true" />}
+          <span>{agent?.name || 'Агент'}</span>
+          <ChevronDown size={12} className="ncore-under-chevron" aria-hidden="true" />
+        </button>
+        <button type="button" className="ncore-under-btn" onClick={() => navigate(paths.files)} title="Открыть «Файлы»">
+          <Folder size={15} aria-hidden="true" /><span>Файлы</span>
+        </button>
+        <button type="button" className="ncore-under-btn" onClick={() => navigate(`${paths.settings}?section=mcp`)} title="Плагины: MCP-серверы и подключения агента">
+          <Plug size={15} aria-hidden="true" /><span>Плагины</span>
+        </button>
+      </div>
+      {agentPick && (
+        <Menu anchor={agentPick} label="Кто отвечает" onClose={() => setAgentPick(null)} compact>
+          {agents.map((a) => (
+            <MenuItem key={a.id} checked={a.id === agent?.id}
+              icon={a.id === agent?.id ? <Check size={15} /> : <span className="ncore-menu-gap" />}
+              onSelect={() => { setPicked(optionOf(a)); setAgentPick(null); }}>
+              <span className="ncore-agent-choice"><BrandMark id={a.id} size={14} />{a.name}</span>
+              {!a.online && <em className="ncore-agent-offline"> — нода не на связи</em>}
+            </MenuItem>
+          ))}
+          <div className="nx-menu-sep" />
+          <MenuItem icon={<Plug size={15} />} onSelect={() => { setAgentPick(null); navigate(`${paths.settings}?section=core`); }}>Подключить агента</MenuItem>
+        </Menu>
+      )}
       {agentMenu && (
         <Menu anchor={agentMenu.anchor} label="Агент" onClose={() => setAgentMenu(null)} compact>
           <MenuItem icon={def.split(':')[0] === agentMenu.id ? <Check size={15} /> : <span className="ncore-menu-gap" />}

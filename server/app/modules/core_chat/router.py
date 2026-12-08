@@ -117,10 +117,13 @@ def present_message(row: dict) -> dict:
 
 def _thread_view(row: dict, stats: Optional[dict] = None) -> dict:
     stats = stats or {}
+    runs = int(stats.get("usage_runs") or 0)
+    usage = {"runs": runs, "inputTokens": int(stats.get("usage_input") or 0), "cachedTokens": int(stats.get("usage_cached") or 0),
+             "outputTokens": int(stats.get("usage_output") or 0), "costUsd": round(float(stats.get("usage_cost") or 0), 4)} if runs else None
     return {"id": row["id"], "title": row["title"] or stats.get("first_text") or "Новый чат", "customTitle": bool(row["title"]),
             "peer": row["peer"], "archived": row["archived"], "createdAt": _iso(row["created_at"]), "updatedAt": _iso(row["updated_at"]),
             "messages": int(stats.get("messages") or 0), "lastText": stats.get("last_text") or "", "lastRole": stats.get("last_role") or "",
-            "lastWork": stats.get("last_work") or None, "working": bool(stats.get("working"))}
+            "lastWork": stats.get("last_work") or None, "working": bool(stats.get("working")), "usage": usage}
 
 
 def _stats(thread_ids: list[str]) -> dict[str, dict]:
@@ -132,7 +135,12 @@ def _stats(thread_ids: list[str]) -> dict[str, dict]:
                   (array_agg(left(body, 160) ORDER BY created_at DESC))[1] AS last_text,
                   (array_agg(role ORDER BY created_at DESC))[1] AS last_role,
                   (array_agg(props->'work' ORDER BY created_at DESC) FILTER (WHERE props ? 'work'))[1] AS last_work,
-                  bool_or(role = 'agent' AND status IN ('queued', 'working')) AS working
+                  bool_or(role = 'agent' AND status IN ('queued', 'working')) AS working,
+                  count(*) FILTER (WHERE role = 'agent' AND status IN ('done', 'failed') AND props ? 'work') AS usage_runs,
+                  sum(CASE WHEN role = 'agent' AND status IN ('done', 'failed') THEN coalesce((props->'work'->>'input_tokens')::bigint, 0) ELSE 0 END) AS usage_input,
+                  sum(CASE WHEN role = 'agent' AND status IN ('done', 'failed') THEN coalesce((props->'work'->>'cached_input_tokens')::bigint, 0) ELSE 0 END) AS usage_cached,
+                  sum(CASE WHEN role = 'agent' AND status IN ('done', 'failed') THEN coalesce((props->'work'->>'output_tokens')::bigint, 0) + coalesce((props->'work'->>'thinking_tokens')::bigint, 0) ELSE 0 END) AS usage_output,
+                  sum(CASE WHEN role = 'agent' AND status IN ('done', 'failed') THEN coalesce((props->'work'->>'cost_usd')::numeric, 0) ELSE 0 END) AS usage_cost
            FROM core_messages WHERE thread_id = ANY(%s) GROUP BY thread_id""", (thread_ids,)) or []
     return {r["thread_id"]: r for r in rows}
 

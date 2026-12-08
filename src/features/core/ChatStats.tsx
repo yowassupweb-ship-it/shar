@@ -1,6 +1,6 @@
 import { Hourglass } from 'lucide-react';
 import { plural } from '@/shared/ui/format';
-import type { CoreLimit, CoreMessage, CoreThread, CoreUsageRow } from './api';
+import type { CoreChatUsage, CoreLimit, CoreMessage, CoreThread } from './api';
 import { formatTokens, modelLabel } from './parts';
 
 const AGENT_NAME: Record<string, string> = { gemini: 'Gemini', deepseek: 'DeepSeek', claude: 'Claude', codex: 'GPT', kimi: 'Kimi' };
@@ -49,17 +49,13 @@ export function LimitBadges({ limits, agent, model }: { limits?: CoreLimit[]; ag
   );
 }
 
-/** Расход выбранного агента за 30 дней. Для ключевых провайдеров сервер хранит оценку стоимости. */
-export function UsageBadge({ usage, agent }: { usage: CoreUsageRow; agent: string }) {
+/** Расход всего чата, включая ответы за пределами загруженной страницы истории. */
+export function UsageBadge({ usage }: { usage: CoreChatUsage }) {
   const tokens = usage.inputTokens + usage.outputTokens;
   const [amount, unit] = formatTokens(tokens).split(' ');
-  const priced = usage.provider === 'deepseek' || (usage.provider === 'gemini' && usage.costUsd > 0);
-  const cost = usage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: usage.costUsd < 0.01 ? 4 : 2 });
   return (
-    <span className="ncore-usage-badge" title={`${agent} · за 30 дней: ${tokens.toLocaleString('ru-RU')} токенов, ${usage.runs} ответов${priced ? `, ориентировочно $${cost}` : ', по подписке'}`}
-      aria-label={`Расход ${agent} за 30 дней: ${formatTokens(tokens)} токенов${priced ? `, ориентировочно ${cost} долларов` : ''}`}>
+    <span className="ncore-usage-badge" title={`Этот чат: ${tokens.toLocaleString('ru-RU')} токенов. Нажмите для подробностей`}>
       <span className="ncore-usage-circle" aria-hidden="true"><b>{amount}</b><small>{unit || 'ток.'}</small></span>
-      <span className="ncore-usage-detail" aria-hidden="true"><small>30 дней · токены</small><strong>{priced ? `≈ $${cost}` : `${usage.runs} ${plural(usage.runs, ['ответ', 'ответа', 'ответов'])}`}</strong></span>
     </span>
   );
 }
@@ -73,7 +69,7 @@ function seconds(ms: number): string {
  * Статистика чата — по открытым сообщениям: загрузка контекста (сколько агент перечитывает на каждом шаге), токены,
  * доля из кэша, ответы и их время по агентам, лимит подписки и оценка стоимости там, где сервер знает тариф.
  */
-export function ChatStats({ thread, messages, limits, agent, usage }: { thread: CoreThread | null; messages: CoreMessage[]; limits?: CoreLimit[]; agent?: string; usage?: CoreUsageRow | null }) {
+export function ChatStats({ thread, messages, limits, agent, usage }: { thread: CoreThread | null; messages: CoreMessage[]; limits?: CoreLimit[]; agent?: string; usage?: CoreChatUsage | null }) {
   const answers = messages.filter((m) => m.role === 'agent' && m.status !== 'queued' && m.status !== 'working');
   const total = { input: 0, cached: 0, output: 0, ms: 0, steps: 0, failed: 0 };
   const byAgent = new Map<string, { runs: number; ms: number; model: string }>();
@@ -100,12 +96,12 @@ export function ChatStats({ thread, messages, limits, agent, usage }: { thread: 
     <section className="ncore-stats" aria-label="Статистика чата">
       {usage && (
         <div className="ncore-stat" data-wide="">
-          <span className="ncore-stat-label">{agent || AGENT_NAME[usage.provider] || usage.provider} · 30 дней</span>
+          <span className="ncore-stat-label">Этот чат · все агенты</span>
           <b>{formatTokens(usage.inputTokens + usage.outputTokens)} <small>токенов</small></b>
           <span className="ncore-stat-hint">вход {formatTokens(usage.inputTokens)} · выход {formatTokens(usage.outputTokens)} · кэш {formatTokens(usage.cachedTokens)} · {usage.runs} {plural(usage.runs, ['ответ', 'ответа', 'ответов'])}</span>
-          <span className="ncore-stat-hint">{usage.provider === 'deepseek' || (usage.provider === 'gemini' && usage.costUsd > 0)
+          <span className="ncore-stat-hint">{usage.costUsd > 0
             ? `Оценка стоимости: ${usage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} $`
-            : usage.provider === 'gemini' ? 'Стоимость уточняйте в Google AI Studio' : 'Работает по подписке'}</span>
+            : 'Денежного расхода по этому чату нет'}</span>
         </div>
       )}
       <div className="ncore-stat" data-wide="">
@@ -116,17 +112,17 @@ export function ChatStats({ thread, messages, limits, agent, usage }: { thread: 
       </div>
       <div className="ncore-stat">
         <span className="ncore-stat-label">Токены</span>
-        <b>{formatTokens(total.input + total.output)}</b>
-        <span className="ncore-stat-hint">вход {formatTokens(total.input)} · выход {formatTokens(total.output)}</span>
+        <b>{formatTokens(usage ? usage.inputTokens + usage.outputTokens : total.input + total.output)}</b>
+        <span className="ncore-stat-hint">вход {formatTokens(usage?.inputTokens ?? total.input)} · выход {formatTokens(usage?.outputTokens ?? total.output)}</span>
       </div>
       <div className="ncore-stat">
         <span className="ncore-stat-label">Из кэша</span>
-        <b>{total.input ? `${Math.round((total.cached / total.input) * 100)}%` : '—'}</b>
+        <b>{(usage?.inputTokens ?? total.input) ? `${Math.round(((usage?.cachedTokens ?? total.cached) / (usage?.inputTokens ?? total.input)) * 100)}%` : '—'}</b>
         <span className="ncore-stat-hint">чем больше, тем дешевле и быстрее</span>
       </div>
       <div className="ncore-stat">
         <span className="ncore-stat-label">Ответы</span>
-        <b>{answers.length}</b>
+        <b>{usage?.runs ?? answers.length}</b>
         <span className="ncore-stat-hint">
           {answers.length ? `в среднем ${seconds(total.ms / answers.length)} · ${total.steps} ${plural(total.steps, ['шаг', 'шага', 'шагов'])}` : 'ещё не было'}
           {total.failed ? ` · ${total.failed} без ответа` : ''}

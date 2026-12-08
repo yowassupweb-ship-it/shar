@@ -12,9 +12,13 @@ export interface CoreThread {
   lastText: string;
   lastRole: string;
   lastWork: CoreWork | null;
+  /** Итог всех завершённых ответов этого чата, включая сообщения вне загруженной страницы. */
+  usage?: CoreChatUsage | null;
   /** Агент сейчас отвечает в этом чате. */
   working?: boolean;
 }
+
+export interface CoreChatUsage { runs: number; inputTokens: number; cachedTokens: number; outputTokens: number; costUsd: number }
 
 /** Шаг работы агента: вызов инструмента (с аргументами и результатом) или реплика между шагами. */
 export interface CoreStep {

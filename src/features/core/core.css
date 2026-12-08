@@ -29,16 +29,37 @@
 .ncore-list-head { display: flex; align-items: center; gap: var(--space-2); min-height: 58px; padding: 0 var(--space-3); }
 .ncore-brand { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
 .ncore-brand svg { color: var(--text-main); }
+/* Расход агентов: сводка, а не рабочий блок. Свёрнута — одна строка, раскрыта — карточка с цифрами. */
+.ncore-usage { margin: 0 var(--space-3) var(--space-2); border-radius: 10px; }
+.ncore-usage-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: inherit; font-size: var(--text-2xs); text-align: left; cursor: pointer; transition: background var(--duration-fast), color var(--duration-fast); }
+.ncore-usage-toggle b { color: var(--text-2); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.ncore-usage-period { margin-left: auto; }
+.ncore-usage-chevron { flex: none; transition: transform var(--duration-fast) var(--ease-out); }
+@media (hover: hover) { .ncore-usage-toggle:hover { background: var(--ncore-soft); color: var(--text-2); } }
+.ncore-usage-toggle:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.ncore-usage[data-open] { padding: 10px 11px 11px; background: var(--ncore-soft); }
+.ncore-usage[data-open] .ncore-usage-toggle { min-height: 20px; padding: 0; }
+.ncore-usage[data-open] .ncore-usage-toggle:hover { background: none; color: var(--text-main); }
+.ncore-usage[data-open] .ncore-usage-chevron { transform: rotate(180deg); }
+.ncore-usage-body { display: grid; gap: 7px; }
+.ncore-usage-overview-total { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 4px; color: var(--text-main); font-variant-numeric: tabular-nums; }
+.ncore-usage-overview-total strong { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.ncore-usage-overview-total small { color: var(--text-muted); font-size: var(--text-2xs); font-weight: var(--weight-regular, 400); }
+.ncore-usage-overview-agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding-top: 8px; border-top: 1px solid var(--ncore-line); }
+.ncore-usage-overview-agent { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 0 7px; border-left: 1px solid var(--ncore-line); color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.ncore-usage-overview-agent:first-child { padding-left: 0; border-left: 0; }
+.ncore-usage-overview-agent > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.ncore-usage-overview-agent svg { flex: none; }
+.ncore-usage-overview-agent strong { color: var(--text-main); font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.ncore-usage-overview-agent small { color: var(--text-muted); font-size: var(--text-2xs); }
 .ncore-new { display: flex; align-items: center; gap: 9px; width: calc(100% - var(--space-6)); min-height: 38px; margin: 2px var(--space-3) var(--space-3); padding: 0 12px; border: 1px solid var(--ncore-line); border-radius: 9px; background: var(--bg-color); color: var(--text-main); font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium); text-align: left; cursor: pointer; transition: background var(--duration-fast), border-color var(--duration-fast), transform var(--duration-fast); }
 .ncore-new svg { color: var(--text-2); }
 @media (hover: hover) { .ncore-new:hover { background: var(--ncore-soft); border-color: var(--border-strong); transform: translateY(-1px); } }
 .ncore-new:active { transform: translateY(0); }
 .ncore-new:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
-.ncore-search { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 var(--space-3) var(--space-2); padding: 0 10px; border-radius: 8px; background: var(--ncore-soft); color: var(--text-muted); }
-.ncore-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--text-sm); }
-/* Фокус — на всей плашке, как у полей Шара (.nx-field), а не прямоугольником вокруг самого поля. */
+.ncore-search { margin: 0 var(--space-3) var(--space-2); }
+/* Поиск — стандартное поле Шара (.nx-field, вариант «filter»): рамку, фон и фокус рисует оно, здесь только место. */
 .nx .ncore-search input:focus-visible { box-shadow: none; }
-.ncore-search:focus-within { box-shadow: var(--focus-ring); }
 .ncore-tabs { margin: 0 var(--space-3) var(--space-2); }
 .ncore-threads { flex: 1; min-height: 0; padding: 0 var(--space-2) var(--space-4); }
 .ncore-thread-group { margin-top: var(--space-2); }
@@ -66,22 +87,17 @@
 .ncore-chat-title > span { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-chat-tools { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 .ncore-expand { flex: none; margin-left: auto; }
-.ncore-expand + .ncore-chat-tools { margin-left: 0; }
 .ncore-head-more { width: 28px; height: 28px; }
-.ncore-meter { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; padding: 3px 7px; border: 0; border-radius: 9px; background: none; color: var(--text-muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, color .15s; }
-.ncore-meter[data-usage] { min-height: 48px; padding-left: 2px; }
-.ncore-panel-usage { display: flex; align-items: center; flex: none; min-height: 60px; padding: 4px var(--space-3); border-bottom: 1px solid var(--ncore-line); }
+.ncore-meter { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 2px 3px; border: 0; border-radius: 7px; background: none; color: var(--text-muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, color .15s; }
+.ncore-meter[data-usage] { min-height: 32px; }
 @media (hover: hover) { .ncore-meter:hover { background: var(--ncore-soft); color: var(--text-main); } }
 .ncore-meter[aria-pressed="true"] { background: var(--ncore-soft); color: var(--text-main); }
 .ncore-meter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ncore-limits { display: inline-flex; align-items: center; gap: 9px; }
-.ncore-usage-badge { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
-.ncore-usage-circle { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 44px; height: 44px; border: 2px solid var(--accent-color); border-radius: 50%; color: var(--text-main); line-height: 1.05; }
-.ncore-usage-circle b { font-size: 13px; font-weight: var(--weight-semibold); letter-spacing: -.035em; }
-.ncore-usage-circle small { margin-top: 2px; color: var(--text-muted); font-size: 9px; }
-.ncore-usage-detail { display: grid; gap: 2px; text-align: left; }
-.ncore-usage-detail small { color: var(--text-muted); font-size: 10px; }
-.ncore-usage-detail strong { color: var(--text-main); font-size: 12px; font-weight: var(--weight-medium); }
+.ncore-usage-badge { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ncore-usage-circle { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1.5px solid var(--accent-color); border-radius: 50%; color: var(--text-main); line-height: 1; }
+.ncore-usage-circle b { font-size: 9px; font-weight: var(--weight-semibold); letter-spacing: -.04em; }
+.ncore-usage-circle small { margin-top: 1px; color: var(--text-muted); font-size: 6px; }
 .ncore-limit-badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ncore-limit-badge svg { flex: none; transform: rotate(-90deg); }
 .ncore-limit-badge circle { fill: none; stroke-width: 2; }
@@ -315,32 +331,40 @@
 .ncore-forward-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 
 /* Рамка: что прикладываем, текст, панель. */
-.ncore-box { display: grid; gap: 4px; padding: 10px 10px 8px; border-radius: 15px; background: var(--bg-color); box-shadow: inset 0 0 0 1px var(--border-strong), 0 8px 24px rgb(0 0 0 / .06); transition: box-shadow var(--duration-fast) var(--ease-out); }
+.ncore-box { position: relative; z-index: 1; display: grid; gap: 6px; padding: 12px 12px 8px; border-radius: 24px; background: var(--bg-color); box-shadow: inset 0 0 0 1px var(--border-strong), 0 8px 24px rgb(0 0 0 / .06); transition: box-shadow var(--duration-fast) var(--ease-out); }
 .ncore-box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-color), 0 8px 24px rgb(0 0 0 / .08); }
-.ncore-input { width: 100%; max-height: 220px; min-height: 24px; margin: 0; padding: 4px 6px; border: 0; outline: none; resize: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--msg-font); line-height: 1.45; }
+/* Пустое поле — тоже место для мысли: строка ввода высокая, а не в пару пикселей над панелью кнопок. */
+.ncore-input { width: 100%; max-height: 220px; min-height: 52px; margin: 0; padding: 6px 8px 2px; overflow-y: hidden; border: 0; outline: none; resize: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--msg-font); line-height: 1.45; }
 .nx .ncore-input:focus-visible { box-shadow: none; }
 @media (max-width: 759.98px) { .ncore { --msg-font: var(--chat-font-size-mobile, 17px); } }
 .ncore-input::placeholder { color: var(--text-muted); }
-.ncore-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 32px; }
+.ncore-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; min-width: 0; min-height: 36px; }
+.ncore-bar-space { flex: 1; min-width: 6px; }
 .ncore-tool.ncore-plan { display: inline-flex; place-items: unset; align-items: center; gap: 4px; width: auto; padding: 0 8px; font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .ncore-tool.ncore-plan[aria-pressed="true"] { background: var(--ncore-soft); color: var(--accent-color); }
 .ncore-tool { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--text-muted); cursor: pointer; }
 @media (hover: hover) { .ncore-tool:hover { background: var(--ncore-soft); color: var(--text-main); } }
-.ncore-send { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; border-radius: 8px; background: var(--text-main); color: var(--surface-panel); cursor: pointer; transition: opacity var(--duration-fast); }
+/* «+» — приложить файл: круглый, как в настольных чатах, и заметный без подписи. */
+.ncore-plus { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-main); cursor: pointer; transition: background var(--duration-fast), color var(--duration-fast); }
+@media (hover: hover) { .ncore-plus:hover { background: var(--ncore-soft); } }
+.ncore-plus:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.ncore-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-left: 2px; padding: 0; border: 0; border-radius: 50%; background: var(--text-main); color: var(--surface-panel); cursor: pointer; transition: opacity var(--duration-fast); }
 .ncore-send:disabled { opacity: .25; cursor: default; }
+.ncore-model-static { flex: none; padding: 0 4px; color: var(--text-2); font-size: var(--text-xs); white-space: nowrap; }
 
-/* Кто отвечает: агенты рядом, выбранный — заливкой. */
-.ncore-agents { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: var(--ncore-soft); }
-.ncore-agent { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 4px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: inherit; font-size: var(--text-xs); font-weight: var(--weight-medium); cursor: pointer; }
-.ncore-agent-logo { flex: none; margin-left: 4px; color: var(--text-2); }
-.ncore-agent[aria-checked="true"] { background: var(--surface-panel); color: var(--text-main); box-shadow: 0 1px 2px rgb(0 0 0 / .08), inset 0 0 0 1px var(--ncore-line); }
-.ncore-agent[aria-checked="true"] .ncore-agent-logo { color: var(--text-main); }
-.ncore-agent[data-off] { color: var(--text-muted); text-decoration: none; opacity: .65; }
-.ncore-agent[data-off] .ncore-agent-logo { color: var(--text-muted); }
-@media (hover: hover) { .ncore-agent[data-off]:hover { opacity: 1; } }
-.ncore-agent[data-offline] .ncore-agent-name { text-decoration: line-through; text-decoration-color: var(--text-muted); }
-@media (hover: hover) { .ncore-agent:not([aria-checked="true"]):hover { color: var(--text-main); } }
-.ncore-agents .ncore-tool { width: 26px; height: 26px; border-radius: 7px; }
+/* Нижняя панель: кто отвечает, файлы и плагины. Отдельная плашка под полем — редкие входы не теснят набор. */
+.ncore-under { display: flex; align-items: center; gap: 2px; margin-top: 8px; padding: 4px; border-radius: 14px; background: var(--ncore-soft); }
+.ncore-under-btn { display: inline-flex; align-items: center; gap: 7px; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--text-2); font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; transition: background var(--duration-fast), color var(--duration-fast); }
+.ncore-under-btn > svg { flex: none; color: var(--text-muted); }
+.ncore-under-btn > span { overflow: hidden; text-overflow: ellipsis; }
+.ncore-under-agent { padding-left: 8px; }
+.ncore-under-agent > svg { color: var(--text-2); }
+.ncore-under-chevron { flex: none; margin-left: -3px; color: var(--text-muted); }
+@media (hover: hover) { .ncore-under-btn:hover { background: var(--surface-panel); color: var(--text-main); } }
+.ncore-under-btn:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.ncore-agent-offline { color: var(--text-muted); font-style: normal; }
+.ncore-agent-choice { display: inline-flex; align-items: center; gap: 7px; }
+.ncore-agent-choice svg { flex: none; color: var(--text-2); }
 .ncore-effort { display: inline-flex; align-items: center; color: var(--text-muted); }
 .ncore-effort > svg { margin: 0 -2px 0 6px; }
 .nx-select.ncore-picker { min-height: 30px; height: 30px; padding: 0 6px 0 9px; gap: 4px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: var(--text-xs); font-weight: var(--weight-medium); }
@@ -372,17 +396,14 @@
   .ncore-composer { padding-left: var(--space-3); padding-right: var(--space-3); }
   .ncore-row[data-mine] .ncore-col { max-width: 88%; }
 }
-.ncore[data-narrow] .ncore-agent:not([aria-checked="true"]) .ncore-agent-name { display: none; }
-.ncore[data-narrow] .ncore-agent:not([aria-checked="true"]) { padding: 0 5px 0 2px; }
 .ncore[data-narrow] .ncore-starters { grid-template-columns: minmax(0, 1fr); }
 @media (prefers-reduced-motion: reduce) {
   .ncore-dots i, .ncore-thread-live { animation: none; }
 }
 
-/* Узкое поле ввода (панель, телефон): одна строка — скрепка, агенты, модель, «⋯», отправка. Нагрузка и режим
-   разрешений — в «⋯». Меряем само поле, а не окно: панель «Ядра» узкая и на большом экране. */
+/* Узкое поле ввода (панель, телефон): «+», «⋯», модель и отправка. Нагрузка и режим разрешений — в «⋯».
+   Меряем само поле, а не окно: панель «Ядра» узкая и на большом экране. */
 .ncore-composer { container: ncomp / inline-size; }
-.ncore-bar { flex-wrap: nowrap; min-width: 0; }
 .ncore-more { display: none; }
 .ncore-menu-gap { display: inline-block; flex: none; width: 15px; height: 15px; }
 .ncore-menu-label { display: flex; align-items: center; gap: 6px; }
@@ -393,9 +414,6 @@
   /* Модель сжимается первой; действия и отправка остаются в одной строке. */
   .ncore-bar .nx-select.ncore-picker { flex: 0 1 auto; min-width: 0; max-width: none; }
   .ncore-bar .nx-select.ncore-picker .nx-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-@container ncomp (max-width: 380px) {
-  .ncore-agent:not([aria-checked="true"]) .ncore-agent-name { display: none; }
 }
 /* Отправлено агенту — закреплённые плашки с крестиком. */
 .ncore-where-chip[data-pinned] { gap: 4px; padding-right: 2px; color: var(--text-main); box-shadow: inset 0 0 0 1px var(--border-strong); cursor: default; }

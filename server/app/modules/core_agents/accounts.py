@@ -308,7 +308,7 @@ def put_settings(body: SettingsBody, me: Identity = Depends(current_identity)):
 @router.get("/api/core/usage")
 def get_usage(days: int = 30, all: bool = False, me: Identity = Depends(current_identity)):
     _guard(me)
-    days = max(1, min(days, 365))
+    days = max(0, min(days, 365))  # 0 — весь сохранённый расход
     if all:
         if not me.is_admin:
             raise HTTPException(status_code=403, detail="Расход всей компании видит администратор")

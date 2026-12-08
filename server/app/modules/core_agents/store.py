@@ -367,8 +367,8 @@ def add_usage(user_id: str, provider: str, model: str, work: dict) -> float:
 
 
 def usage(user_id: Optional[str], days: int = 30) -> list[dict]:
-    """Расход по дням и провайдерам; user_id = None — по всей компании (для админа), с разбивкой по людям."""
-    where, params = "day > current_date - %s", [days]
+    """Расход по дням и провайдерам; days=0 — за всё время, user_id=None — по всей компании."""
+    where, params = ("day > current_date - %s", [days]) if days else ("TRUE", [])
     if user_id:
         where += " AND user_id = %s"
         params.append(user_id)
@@ -382,7 +382,8 @@ def usage(user_id: Optional[str], days: int = 30) -> list[dict]:
 
 
 def usage_days(user_id: str, days: int = 30) -> list[dict]:
+    where, params = ("AND day > current_date - %s", [days]) if days else ("", [])
     rows = db.conn.fetch_all(
         "SELECT day, provider, runs, input_tokens + output_tokens AS tokens, cost_usd::float AS cost FROM core_usage "
-        "WHERE user_id = %s AND day > current_date - %s ORDER BY day", (user_id, days)) or []
+        f"WHERE user_id = %s {where} ORDER BY day", (user_id, *params)) or []
     return [{"day": r["day"].isoformat(), "provider": r["provider"], "runs": r["runs"], "tokens": int(r["tokens"]), "costUsd": r["cost"]} for r in rows]
