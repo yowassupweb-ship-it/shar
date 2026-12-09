@@ -11,6 +11,7 @@ import { BrandMark } from './brands';
 import { Chain, EFFORT_LABEL, formatBytes, formatTokens, MarkdownText, modelLabel, workParts } from './parts';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
+const IMAGE_PHASE = 'Создаёт изображение';
 
 export interface MessageHandlers {
   reply: (message: CoreMessage) => void;
@@ -166,7 +167,8 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const drawing = message.role === 'agent' && message.status === 'working' && p.provider === 'codex'
     && !p.attachments?.some((file) => isImage(file.type, file.name))
     && (imageSteps.length ? imageSteps.some((step) => step.ms === undefined && !step.output) : p.imageRequested);
-  const phase = message.status === 'queued' ? 'Ждёт подключения' : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
+  const phase = drawing ? IMAGE_PHASE : message.status === 'queued' ? 'Ждёт подключения'
+    : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
   const failed = message.status === 'failed' || p.failed;
   const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
   const stats = workParts(p.work);
@@ -222,7 +224,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
         {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} body={message.body} />}
         {message.status === 'cancelled' && <p className="ncore-note"><X size={12} aria-hidden="true" /> Остановлено</p>}
         {(drawing || message.body || p.attachments?.length || (quote && p.replyTo)) && (
-          <div className="ncore-bubble" data-failed={failed || undefined} data-streaming={working && !!message.body || undefined}>
+          <div className="ncore-bubble" data-failed={failed || undefined} data-streaming={(working && !drawing && !!message.body) || undefined}>
             {quote && p.replyTo && (
               <button type="button" className="ncore-quote" onClick={() => h.jump(p.replyTo!.id)} title="Показать исходное сообщение">
                 <CornerDownRight size={11} aria-hidden="true" />
@@ -234,7 +236,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             {message.body && (mine ? <div className="ncore-text">{message.body}</div>
               : working ? <div className="ncore-stream-text">{message.body}</div>
                 : <MarkdownText text={message.body} />)}
-            {drawing && <GenDots chat label="Создаёт изображение" />}
+            {drawing && <GenDots chat label={IMAGE_PHASE} />}
             {!!p.attachments?.length && <Attachments files={p.attachments} />}
           </div>
         )}

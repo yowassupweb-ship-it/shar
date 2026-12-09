@@ -73,7 +73,8 @@ export function GenDots({ label = 'Создаю изображение', compact
   }, [compact]);
 
   return (
-    <div className="nst-dots" data-compact={compact || undefined} data-chat={chat || undefined} role="status" aria-live="polite">
+    <div className="nst-dots" data-compact={compact || undefined} data-chat={chat || undefined}
+      role={chat ? undefined : 'status'} aria-hidden={chat || undefined}>
       <canvas ref={ref} aria-hidden="true" />
       {label && <span className="nst-dots-label">{label}</span>}
     </div>
