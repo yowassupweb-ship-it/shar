@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, BarChart3, ChevronDown, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, ChevronDown, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
@@ -13,7 +13,7 @@ import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { dayKey, formatDay, formatListTime, plural } from '@/shared/ui/format';
 import { coreApi, type CoreLimit, type CoreMessage, type CoreThread, type CoreUsageRow, type ProviderId } from './api';
-import { ChatStats, LimitBadges, UsageBadge, limitsForModel } from './ChatStats';
+import { ChatStats, ContextBarrel, LimitBadges, contextUsage, limitsForModel } from './ChatStats';
 import { LIMIT_PROVIDERS } from './effort';
 import { Composer, COMMANDS, type ComposerHandle, type SendOptions } from './Composer';
 import { MessageItem, type MessageHandlers } from './MessageItem';
@@ -271,6 +271,26 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const [forwarding, setForwarding] = useState<CoreMessage | null>(null);
   const [headMenu, setHeadMenu] = useState<MenuAnchor | null>(null);
   const [showStats, setShowStats] = useState(false);
+  const statsId = useId();
+  const statsButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!showStats) return undefined;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (!statsButton.current?.contains(event.target) && !document.getElementById(statsId)?.contains(event.target)) setShowStats(false);
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (document.getElementById(statsId)?.contains(document.activeElement)) statsButton.current?.focus({ preventScroll: true });
+      setShowStats(false);
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [showStats, statsId]);
   const [renaming, setRenaming] = useState(false);
   const [dropping, setDropping] = useState<'cloud' | 'office' | 'device' | null>(null);
   const [farFromBottom, setFarFromBottom] = useState(false);
@@ -384,7 +404,7 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
       return true;
     }
     if (cmd === '/archive') { if (threadId) void patchThread(threadId, { archived: true }).then(() => onSelect(null)); return true; }
-    return false; // /demo — сообщение на сервер
+    return false; // /compact обрабатывает сервер
   }
 
   const handlers = useMemo<MessageHandlers>(() => ({
@@ -409,15 +429,11 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const shownLimits = limitsForModel(shownAgent?.limits, shownModel);
   const shownUsage = thread?.usage;
   const limitTarget = shownAgent && LIMIT_PROVIDERS.includes(shownAgent.id as ProviderId) ? shownAgent : null;
-  const meter = thread ? (
-    <button type="button" className="ncore-meter" data-usage={shownUsage ? '' : undefined} aria-pressed={showStats} onClick={() => setShowStats((v) => !v)}
-      aria-label={shownUsage ? `Статистика чата. Расход этого чата: ${(shownUsage.inputTokens + shownUsage.outputTokens).toLocaleString('ru-RU')} токенов${shownUsage.costUsd > 0 ? `, ориентировочно ${shownUsage.costUsd.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} долларов` : ''}` : 'Статистика чата'}
-      title="Расход этого чата и подробная статистика">
-      {shownUsage && <UsageBadge usage={shownUsage} />}
-      {shownAgent?.how === 'login' && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
-      {!shownUsage && !shownLimits.length && <BarChart3 size={14} aria-hidden="true" />}
-    </button>
-  ) : null;
+  const lastWorkMessage = messages.findLast((m) => m.role === 'agent' && !!m.props.work);
+  const context = contextUsage(lastWorkMessage?.props.work ?? thread?.lastWork,
+    lastWorkMessage?.props.provider === 'deepseek' ? lastWorkMessage.props.model : undefined);
+  const { share, percent: contextPercent } = context;
+  const contextLabel = contextPercent === null ? 'Контекст: пока нет данных. Статистика чата' : `Контекст: ${contextPercent}. Статистика чата`;
 
   function dropCloud(raw: string) {
     try {
@@ -500,8 +516,15 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
         )}
         {onExpand && !thread && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
         {thread && (
-          <span className="ncore-chat-tools">
-            {meter}
+          <div className="ncore-chat-tools">
+            <button ref={statsButton} type="button" className="ncore-meter" data-no-press="" data-heavy={share !== null && share >= 0.6 || undefined}
+              aria-expanded={showStats} aria-controls={showStats ? statsId : undefined} onClick={() => setShowStats((v) => !v)}
+              aria-label={contextLabel} title={contextLabel}>
+              <ContextBarrel share={share} />
+              <span>{contextPercent ?? '—'}</span>
+            </button>
+            {showStats && <ChatStats id={statsId} context={context} messages={messages} limits={shownLimits} agent={shownAgent?.name} usage={shownUsage} />}
+            {shownAgent?.how === 'login' && <LimitBadges limits={shownLimits} agent={shownAgent.name} model={modelLabel(shownModel || '')} />}
             {onExpand && <button type="button" className="nx-icon-btn ncore-expand" onClick={onExpand} aria-label="Открыть Ядро на весь экран" title="Открыть на весь экран"><Maximize2 size={17} /></button>}
             <button type="button" className="nx-icon-btn ncore-head-more" aria-label="Действия с чатом" title="Переименовать, архив"
               onClick={(e) => setHeadMenu(headMenu ? null : { element: e.currentTarget, align: 'end' })}>
@@ -524,10 +547,9 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
                 </MenuItem>
               </Menu>
             )}
-          </span>
+          </div>
         )}
       </header>
-      {showStats && <ChatStats thread={thread} messages={messages} limits={shownLimits} agent={shownAgent?.name} usage={shownUsage} />}
       <div className="ncore-log nx-scroll-y" ref={scroller} onScroll={onScroll} role="log" aria-label="Сообщения">
         <div className="ncore-log-inner">
           {log?.loadingOlder && <div className="ncore-older"><Spinner size={16} label="Загружаю историю" /></div>}
@@ -546,7 +568,6 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
               ) : (
                 <p>Подключите своего агента — Gemini по ключу Google или Claude и GPT вашей подпиской — в <a href={`${paths.settings}?section=core`}>Настройки → Ядро</a>. Пока сообщения сохраняются здесь.</p>
               )}
-              {catalog?.demo && !catalog.agents.length && <p className="ncore-empty-hint">Чтобы посмотреть, как будет выглядеть ответ агента, отправьте <code>/demo</code>.</p>}
             </div>
           )}
           {shown.map((m, i) => {

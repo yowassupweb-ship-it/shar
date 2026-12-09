@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.4"; // 1.5.4 — DeepSeek: кэш системного промпта, предел ответа 8192, параллельные инструменты; 1.5.3 — быстрый старт DeepSeek с загрузкой инструментов по запросу; 1.5.2 — выдача доступов; 1.5.0 — DeepSeek по ключу человека
+const VERSION = "1.5.5"; // 1.5.5 — заполнение контекста GPT; 1.5.4 — DeepSeek: кэш промпта, предел 8192, параллельные инструменты
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -953,6 +953,46 @@ function reasoningText(item) {
 }
 
 /** Необязательные события текста: exec --json обычно отдаёт ответ целиком, но адаптер не теряет дельты. */
+/** exec --json отдаёт суммарный расход. Размер окна и объём последнего контекста Codex пишет в журнал сессии. */
+async function codexSessionContext(codexHome, sessionId, startedAt) {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(sessionId)) return null;
+  const day = (date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0")).join("/");
+  // В UUIDv7 зашито время создания. При возобновлении файл остаётся в папке того дня.
+  const createdAt = sessionId[14] === "7" ? Number.parseInt(sessionId.slice(0, 13).replace("-", ""), 16) : startedAt;
+  const days = new Set([createdAt, startedAt].flatMap((t) => (
+    [-86_400_000, 0, 86_400_000].map((delta) => day(new Date(t + delta)))
+  )));
+  for (const date of days) {
+    const dir = path.join(codexHome, "sessions", date);
+    try {
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      const filename = entries.find((file) => file.isFile() && file.name.startsWith("rollout-") && file.name.endsWith(`-${sessionId}.jsonl`));
+      if (!filename) continue;
+      const file = await fs.promises.open(path.join(dir, filename.name), "r");
+      try {
+        const { size } = await file.stat();
+        const tail = Buffer.alloc(Math.min(size, 1024 * 1024));
+        const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
+        const lines = tail.toString("utf8", 0, bytesRead).split("\n");
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (!lines[i].includes('"token_count"')) continue;
+          let record;
+          try { record = JSON.parse(lines[i]); } catch { continue; } // первая строка хвоста может быть обрезана
+          if (record.type !== "event_msg" || record.payload?.type !== "token_count" || !(Date.parse(record.timestamp) >= startedAt)) continue;
+          const info = record.payload.info;
+          const limit = info?.model_context_window;
+          const tokens = info?.last_token_usage?.total_tokens;
+          if (Number.isSafeInteger(limit) && limit > 0 && Number.isSafeInteger(tokens) && tokens >= 0) {
+            return { context_tokens: tokens, context_window: limit };
+          }
+        }
+      } finally { await file.close(); }
+    } catch { /* Сборка Codex может не сохранять журнал; ответ всё равно доставляем. */ }
+  }
+  return null;
+}
+
 function codexTextEvent(event, state, report) {
   if (event.type === "agent_message.delta") {
     const chunk = typeof event.delta === "string" ? event.delta : String(event.delta?.text || event.text || "");
@@ -1119,6 +1159,10 @@ async function runCodex(job, dirs, resumeId, report, entry) {
     }
   };
   await streamCli(CLI.codex, args, { cwd: dirs.work, env: { ...userEnv(dirs), SHAR_MCP_TOKEN: job.mcp.token, ...codexExtra(job).env }, stdin: prompt, provider: "GPT" }, entry, handle, state);
+  if (!entry.stopped) {
+    const context = await codexSessionContext(dirs.codexHome, state.sessionId || resumeId, startedAt);
+    if (context) Object.assign(state.work, context);
+  }
   // Codex CLI may omit image_gen extension events from --json even though it saves the image.
   // Recover only files from this run's session, created during this run, before the job is marked done.
   if (!entry.stopped && !deliveredImages) {
@@ -2301,4 +2345,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek, deepseekSystem, deepseekFirstTools, codexTextEvent };
+export { runDeepSeek, deepseekSystem, deepseekFirstTools, codexTextEvent, codexSessionContext };
