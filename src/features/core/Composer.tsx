@@ -186,6 +186,24 @@ export const Composer = forwardRef<ComposerHandle, {
     try { if (next) localStorage.setItem(DEFAULT_AGENT_KEY, next); else localStorage.removeItem(DEFAULT_AGENT_KEY); } catch { /* приватное окно — не запомним */ }
   };
   const agent = agents.find((a) => a.id === agentValue.split(':')[0]);
+  const agentSwitch = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const group = agentSwitch.current;
+    const selected = group?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    if (!group || !selected) {
+      group?.style.removeProperty('--ncore-agent-width');
+      return;
+    }
+    const place = () => {
+      group.style.setProperty('--ncore-agent-x', `${selected.offsetLeft}px`);
+      group.style.setProperty('--ncore-agent-width', `${selected.offsetWidth}px`);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(group);
+    observer.observe(selected);
+    return () => observer.disconnect();
+  }, [agent?.id, catalog?.agents]);
   useEffect(() => { onSelect?.(agentValue); }, [agentValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const [historyPos, setHistoryPos] = useState(-1);
   const [highlight, setHighlight] = useState(0);
@@ -415,9 +433,23 @@ export const Composer = forwardRef<ComposerHandle, {
           карточкой, наружу торчит только полоса с кнопками: редкие настройки не теснят текст. */}
       <div className="ncore-under" role="group" aria-label="Инструменты чата">
         {!!agents.length && (
-          <span className="ncore-agents" role="radiogroup" aria-label="Кто отвечает">
-            {agents.map((a) => (
+          <span ref={agentSwitch} className="ncore-agents" role="radiogroup" aria-label="Кто отвечает"
+            onKeyDown={(e) => {
+              const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1
+                : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+              if (!step) return;
+              const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
+              const index = buttons.indexOf(e.target as HTMLButtonElement);
+              if (index < 0) return;
+              e.preventDefault();
+              const next = buttons[(index + step + buttons.length) % buttons.length];
+              next.focus();
+              next.click();
+            }}>
+            <span className="ncore-agent-thumb" aria-hidden="true" />
+            {agents.map((a, index) => (
               <button key={a.id} type="button" role="radio" aria-checked={a.id === agent?.id} className="ncore-agent" data-offline={!a.online || undefined}
+                aria-label={a.name} tabIndex={a.id === agent?.id || (!agent && index === 0) ? 0 : -1}
                 onContextMenu={(e) => { e.preventDefault(); setAgentMenu({ anchor: { x: e.clientX, y: e.clientY }, id: a.id }); }}
                 onClick={() => setPicked(optionOf(a))} title={a.online ? `Ответит ${a.name}` : `${a.name}: нода не на связи — ответ не придёт`}>
                 <BrandMark id={a.id} size={14} className="ncore-agent-logo" />

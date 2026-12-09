@@ -23,6 +23,7 @@ export { requestJump } from './jump';
 export { sendText, openDocument } from './store';
 export { createChat } from './actions';
 export { copyImage } from './messageActions';
+export { CopyIcon } from './messageIcons';
 export { default as ForwardSheet, insertIntoOpenChat } from './ForwardSheet';
 export { default as RichInput, type RichInputHandle } from './RichInput';
 export type { ChatRow } from './store';

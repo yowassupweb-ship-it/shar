@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
-import { copyImage } from '@/features/chat';
+import { copyImage, CopyIcon } from '@/features/chat';
 import { CoreMini } from '@/shared/ui/CoreIcon';
 import { lazyComponent } from '@/shared/ui/lazy';
 import { GenDots } from '@/features/studio';
@@ -197,7 +197,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
     <div className="ncore-row" data-mine={mine || undefined} data-msg-id={message.id} data-status={message.local || message.status} onContextMenu={onContextMenu}>
       {menu && (
         <Menu anchor={menu.anchor} onClose={() => setMenu(null)} label="Действия с сообщением" compact>
-          {menu.image && <MenuItem icon={<Copy size={15} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>}
+          {menu.image && <MenuItem icon={<CopyIcon size={16} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>}
           {!!message.body && <MenuItem icon={<Forward size={15} />} onSelect={() => { setMenu(null); h.forward(message); }}>Переслать в чат</MenuItem>}
           {!!message.body && <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); copy(); }}>Копировать текст</MenuItem>}
           <MenuItem icon={<Reply size={15} />} onSelect={() => { setMenu(null); h.reply(message); }}>Ответить</MenuItem>
