@@ -38,6 +38,32 @@ _IMAGE_REQUEST = re.compile(
     r"(?:please[,\s]+)?(?:generate|create|draw)\s+(?:(?:a|an|the)\s+)?"
     r"(?:image|picture|illustration|photo|landscape|portrait)\b)", re.I)
 
+_IMAGE_EDIT_REQUEST = re.compile(
+    r"^\s*(?:пожалуйста[,\s]+)?(?:(?:а\s+)?теперь\s+|(?:сделай|сгенери(?:руй)?|"
+    r"переделай|перерисуй|повтори)(?:те)?\s+|ещ[ёе]\s+)"
+    r"(?:аналогичн|похож|другую\b|одну\b|такую\b|летн|зимн|весенн|осенн|"
+    r"вертикальн|горизонтальн|квадратн|верси|вариант|ярче\b|темнее\b)", re.I)
+
+
+def _expects_image(thread_id: str, message: dict) -> bool:
+    text = message.get("body") or ""
+    if _IMAGE_REQUEST.match(text):
+        return True
+    if not _IMAGE_EDIT_REQUEST.match(text):
+        return False
+    props = message.get("props") or {}
+    quoted = (props.get("replyTo") or {}).get("id")
+    if quoted:
+        source = db.conn.fetch_one("SELECT props FROM core_messages WHERE id = %s AND thread_id = %s", (quoted, thread_id))
+    else:
+        source = db.conn.fetch_one(
+            """SELECT props FROM core_messages WHERE thread_id = %s AND role = 'agent' AND status = 'done'
+               AND created_at < (SELECT created_at FROM core_messages WHERE id = %s)
+               ORDER BY created_at DESC LIMIT 1""", (thread_id, message["id"]))
+    source_props = (source or {}).get("props") or {}
+    return any(str(f.get("type") or "").startswith("image/")
+               for f in [*(props.get("attachments") or []), *(source_props.get("attachments") or [])])
+
 
 def pick_agent(user_id: str, wanted: str, peer: str) -> Optional[dict]:
     """Кто отвечает: выбранный в поле ввода («claude» или «claude:opus»), агент чата или первый подключённый."""
@@ -71,7 +97,7 @@ def dispatch(user_id: str, thread: dict, user_message: dict, *, wanted: str = ""
     elif not store.online_nodes():
         return post_agent_message(user_id, thread["id"], agent["label"], status="failed",
                                   body="Нода агентов сейчас не на связи — попросите администратора её запустить.", props={**props, "failed": True})
-    if provider == "codex" and _IMAGE_REQUEST.match(user_message.get("body") or ""):
+    if provider == "codex" and _expects_image(thread["id"], user_message):
         props["imageRequested"] = True
     message = post_agent_message(user_id, thread["id"], agent["label"], status="queued", props={**props, "phase": "ждёт ноду"})
     store.enqueue("run", user_id, provider, node_id=node_id, message_id=message["id"], payload={

@@ -339,6 +339,8 @@ def test_forwarded_reaches_agent_and_chats_stay_closed(client, admin):
 
 
 def test_codex_image_request_stays_marked_during_text_progress(client, admin):
+    import base64
+
     try:
         node, token = _node(admin)
         _poll(client, token, version="1.5.3")
@@ -358,6 +360,20 @@ def test_codex_image_request_stays_marked_during_text_progress(client, admin):
         reply = admin.get(messages_url).json()["messages"][-1]
         assert reply["status"] == "working"
         assert reply["props"]["imageRequested"] is True and not reply["props"]["steps"]
+        _events(client, token, run["id"],
+                {"type": "attachment", "eventId": "winter-image", "name": "winter.png",
+                 "data": base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()},
+                {"type": "done", "body": "Готово"})
+
+        edit = admin.post(messages_url, json={"id": uuid.uuid4().hex, "body": "Сделай аналогичную летнюю"}).json()
+        assert edit["reply"]["props"]["imageRequested"] is True
+        run = _poll(client, token, version="1.5.3").json()["jobs"][0]
+        _events(client, token, run["id"], {"type": "done", "body": "Готово"})
+        # Та же фраза после текстового ответа не запускает анимацию.
+        normal = admin.post(messages_url, json={"id": uuid.uuid4().hex, "body": "Сделай аналогичную летнюю"}).json()
+        assert "imageRequested" not in normal["reply"]["props"]
+        quoted = admin.post(messages_url, json={"id": uuid.uuid4().hex, "body": "Теперь летнюю", "replyTo": sent["reply"]["id"]}).json()
+        assert quoted["reply"]["props"]["imageRequested"] is True
     finally:
         _cleanup()
 
