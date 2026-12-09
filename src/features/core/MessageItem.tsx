@@ -238,8 +238,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             )}
             {failed && <span className="ncore-failed-title"><AlertTriangle size={13} aria-hidden="true" /> Ответ не получен</span>}
             {message.body && (mine ? <div className="ncore-text">{message.body}</div>
-              : working ? <div className="ncore-stream-text">{message.body}</div>
-                : <MarkdownText text={message.body} />)}
+              : <MarkdownText text={message.body} streaming={working} />)}
             {drawing && <GenDots chat label={IMAGE_PHASE} />}
             {!!p.attachments?.length && <Attachments files={p.attachments} />}
           </div>

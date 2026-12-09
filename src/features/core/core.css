@@ -170,10 +170,9 @@
 
 /* Ответ агента — без пузыря; свой — нейтральный пузырь. */
 .ncore-bubble { min-width: 0; max-width: 100%; color: var(--text-main); font-size: var(--msg-font); line-height: 1.5; overflow-wrap: anywhere; }
-.ncore-stream-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ncore-bubble[data-streaming] .ncore-stream-text::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent-color); vertical-align: -.16em; animation: ncore-caret 1s steps(1, end) infinite; }
+.ncore-bubble[data-streaming] .ncore-md > :is(p, h1, h2, h3, h4, h5, h6):last-child::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 3px; border-radius: 1px; background: var(--accent-color); vertical-align: -.16em; animation: ncore-caret 1s steps(1, end) infinite; }
 @keyframes ncore-caret { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ncore-bubble[data-streaming] .ncore-stream-text::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ncore-bubble[data-streaming] .ncore-md > :last-child::after { animation: none; } }
 .ncore-row[data-mine] .ncore-bubble { padding: 6px 11px; border-radius: 14px; background: var(--ncore-mine); line-height: var(--leading-normal); }
 .ncore-row[data-status="sending"] .ncore-bubble { opacity: .7; }
 .ncore-row[data-status="failed"] .ncore-bubble, .ncore-bubble[data-failed] { padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state-danger) 45%, var(--ncore-line)); }

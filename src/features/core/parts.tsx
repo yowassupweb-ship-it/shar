@@ -1,7 +1,8 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
-import Markdown from 'react-markdown';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
+import remend from 'remend';
 import { AlertTriangle, ArrowUpRight, Brain, Check, ChevronRight, Copy, FileText, Globe, Pencil, Search, Table2, Wrench } from 'lucide-react';
 import { plural } from '@/shared/ui/format';
 import { links } from '@/shared/navigation/routes';
@@ -66,24 +67,24 @@ function CodeBlock({ children }: { children: ReactNode }) {
 /** Голый внутренний адрес Шара в тексте агента (/tasks?task=…) — ссылкой «открыть»: агенты иногда пишут его без Markdown. */
 const BARE_PATH = /(^|[\s«"])(\/(?:office|tasks|calendar|files|contacts|settings)(?:\?[^\s)»"]*[^\s).,;:»"])?)(?=$|[\s).,;:»"])/gm;
 const linkify = (text: string) => text.replace(BARE_PATH, (_m, lead: string, path: string) => `${lead}[открыть](${path})`);
+const MD_PLUGINS = [remarkGfm, remarkBreaks];
+const MD_COMPONENTS: Components = {
+  a: ({ href, children }) => (href?.startsWith('/')
+    ? <a href={href} className="ncore-inlink">{children}</a>
+    : <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>),
+  img: ({ src, alt, title }) => src ? <img src={src} alt={alt} title={title} /> : null,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  table: ({ children }) => <div className="ncore-table"><table>{children}</table></div>,
+};
 
 /** Ответ агента: Markdown с таблицами и кодом. Внешние ссылки — в новом окне, внутренние (/office…, /tasks…) — в Шаре;
  *  таблица широкая — прокручивается сама. */
-export const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
+export const MarkdownText = memo(function MarkdownText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  // Временно закрываем разметку по мере прихода текста, не меняя оригинал ответа.
+  const markdown = streaming ? remend(text, { linkMode: 'text-only', katex: false }) : text;
   return (
     <div className="ncore-md">
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
-        components={{
-          a: ({ href, children }) => (href?.startsWith('/')
-            ? <a href={href} className="ncore-inlink">{children}</a>
-            : <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>),
-          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-          table: ({ children }) => <div className="ncore-table"><table>{children}</table></div>,
-        }}
-      >
-        {linkify(text)}
-      </Markdown>
+      <Markdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS}>{linkify(markdown)}</Markdown>
     </div>
   );
 });
