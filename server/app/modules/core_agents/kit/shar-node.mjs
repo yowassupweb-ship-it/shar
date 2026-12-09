@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.5"; // 1.5.5 — заполнение контекста GPT; 1.5.4 — DeepSeek: кэш промпта, предел 8192, параллельные инструменты
+const VERSION = "1.5.6"; // 1.5.6 — Codex пишет SVG в «Готовые картинки» (workspace-write); 1.5.5 — заполнение контекста GPT
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -1020,7 +1020,10 @@ function codexTextEvent(event, state, report) {
 async function runCodex(job, dirs, resumeId, report, entry) {
   // Вся настройка — флагами: личный config.toml машины (модель по умолчанию, свои MCP) ноде не указ.
   // Ключ MCP — в переменной окружения запуска, во флагах только адрес.
-  const config = ["-c", "approval_policy=never", "-c", "sandbox_mode=read-only", "-c", "model_reasoning_summary=auto", "-c", "hide_agent_reasoning=false",
+  // workspace-write, а не read-only: Codex должен уметь положить SVG в .shar-outbox рабочей папки. Запись остаётся
+  // внутри каталога задачи, сеть выключена; остальной диск по-прежнему недоступен на запись.
+  const config = ["-c", "approval_policy=never", "-c", "sandbox_mode=workspace-write", "-c", "sandbox_workspace_write.network_access=false",
+    "-c", "model_reasoning_summary=auto", "-c", "hide_agent_reasoning=false",
     "-c", "features.image_generation=true",
     "-c", `mcp_servers.shar.url=${absolute(job.mcp.url)}`, "-c", "mcp_servers.shar.bearer_token_env_var=SHAR_MCP_TOKEN",
     "-c", "mcp_servers.shar.tool_timeout_sec=120",
