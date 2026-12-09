@@ -7,6 +7,7 @@
   --msg-font: var(--chat-font-size-desktop, 14px);
   --ncore-list: 290px;
   --ncore-col: 760px;
+  --ncore-image-width: 36rem;
   --ncore-line: var(--border-color);
   --ncore-soft: var(--surface-hover);
   --ncore-mine: color-mix(in srgb, var(--text-main) 8%, var(--surface-panel));
@@ -215,7 +216,12 @@
 .ncore-att { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 6px 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--ncore-line); color: inherit; text-decoration: none; font-size: var(--text-sm); }
 .ncore-att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-att-size { flex: none; color: var(--text-muted); font-size: var(--text-xs); }
-.ncore-att-image img { display: block; max-width: 240px; max-height: 200px; border-radius: 8px; object-fit: cover; }
+.ncore-att-image { max-width: 100%; }
+.ncore-att-image img { display: block; max-width: min(240px, 100%); max-height: 200px; border-radius: 8px; object-fit: cover; }
+.ncore-row:not([data-mine]) .ncore-att-image { max-width: min(100%, var(--ncore-image-width)); }
+.ncore-row:not([data-mine]) .ncore-att-image img { max-width: 100%; max-height: min(65vh, 32rem); border-radius: var(--radius-md); object-fit: contain; }
+.ncore-bubble .nst-dots[data-chat] { width: min(100%, var(--ncore-image-width)); aspect-ratio: 16 / 9; min-height: 0;
+  margin-top: var(--space-2); border: 1px solid var(--ncore-line); border-radius: var(--radius-md); }
 
 /* Ход работы: работает — развёрнут, готово — одна строка. */
 .ncore-chain { width: 100%; font-size: var(--text-xs); color: var(--text-2); }

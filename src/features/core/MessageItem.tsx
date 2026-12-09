@@ -162,8 +162,10 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const p = message.props;
   const mine = message.role === 'user';
   const working = message.role === 'agent' && (message.status === 'working' || message.status === 'queued');
-  const drawing = working && p.provider === 'codex' && !p.attachments?.some((file) => file.type.startsWith('image/'))
-    && ((p.phase || '').includes('картинк') || p.steps?.some((step) => step.name === 'image_gen' && !step.ms && !step.output));
+  const imageSteps = p.steps?.filter((step) => step.name === 'image_gen') ?? [];
+  const drawing = message.role === 'agent' && message.status === 'working' && p.provider === 'codex'
+    && !p.attachments?.some((file) => isImage(file.type, file.name))
+    && (imageSteps.length ? imageSteps.some((step) => step.ms === undefined && !step.output) : p.imageRequested);
   const phase = message.status === 'queued' ? 'Ждёт подключения' : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
   const failed = message.status === 'failed' || p.failed;
   const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
@@ -218,9 +220,8 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
           </div>
         )}
         {!!p.steps?.length && <Chain steps={p.steps} live={working} durationMs={p.work?.duration_ms} body={message.body} />}
-        {drawing && <GenDots chat label="Создаёт изображение" />}
         {message.status === 'cancelled' && <p className="ncore-note"><X size={12} aria-hidden="true" /> Остановлено</p>}
-        {(message.body || p.attachments?.length || (quote && p.replyTo)) && (
+        {(drawing || message.body || p.attachments?.length || (quote && p.replyTo)) && (
           <div className="ncore-bubble" data-failed={failed || undefined} data-streaming={working && !!message.body || undefined}>
             {quote && p.replyTo && (
               <button type="button" className="ncore-quote" onClick={() => h.jump(p.replyTo!.id)} title="Показать исходное сообщение">
@@ -233,6 +234,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             {message.body && (mine ? <div className="ncore-text">{message.body}</div>
               : working ? <div className="ncore-stream-text">{message.body}</div>
                 : <MarkdownText text={message.body} />)}
+            {drawing && <GenDots chat label="Создаёт изображение" />}
             {!!p.attachments?.length && <Attachments files={p.attachments} />}
           </div>
         )}

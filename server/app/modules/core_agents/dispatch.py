@@ -27,6 +27,18 @@ KINDS = {"note": "заметка", "document": "документ", "table": "т�
          "event": "событие", "file": "файл", "folder": "папка", "chat": "чат", "mail": "письмо", "section": "раздел"}
 
 
+# codex exec --json может сохранить результат, не прислав событие image_gen. Для прямых просьб
+# помечаем ожидаемую картинку ещё при постановке в очередь.
+_IMAGE_REQUEST = re.compile(
+    r"^\s*(?:пожалуйста[,\s]+)?(?:нарисуй(?:те)?\b|"
+    r"(?:сгенери(?:руй)?(?:те)?|создай(?:те)?|сделай(?:те)?)\s+(?:мне\s+)?"
+    r"(?:[\w-]+(?:ый|ий|ой|ое|ее|ую|юю)\s+){0,4}"
+    r"(?:картинк\w*|изображени\w*|иллюстраци\w*|фото\w*|пейзаж\w*|портрет\w*|рисунок|панорам\w*|"
+    r"(?:красивый|панорамный|зимний)\s+вид|вид\s+на)\b|"
+    r"(?:please[,\s]+)?(?:generate|create|draw)\s+(?:(?:a|an|the)\s+)?"
+    r"(?:image|picture|illustration|photo|landscape|portrait)\b)", re.I)
+
+
 def pick_agent(user_id: str, wanted: str, peer: str) -> Optional[dict]:
     """Кто отвечает: выбранный в поле ввода («claude» или «claude:opus»), агент чата или первый подключённый."""
     agents = store.ready_agents(user_id)
@@ -59,6 +71,8 @@ def dispatch(user_id: str, thread: dict, user_message: dict, *, wanted: str = ""
     elif not store.online_nodes():
         return post_agent_message(user_id, thread["id"], agent["label"], status="failed",
                                   body="Нода агентов сейчас не на связи — попросите администратора её запустить.", props={**props, "failed": True})
+    if provider == "codex" and _IMAGE_REQUEST.match(user_message.get("body") or ""):
+        props["imageRequested"] = True
     message = post_agent_message(user_id, thread["id"], agent["label"], status="queued", props={**props, "phase": "ждёт ноду"})
     store.enqueue("run", user_id, provider, node_id=node_id, message_id=message["id"], payload={
         "threadId": thread["id"], "userMessageId": user_message["id"], "model": agent["model"], "effort": effort or "medium",

@@ -338,6 +338,30 @@ def test_forwarded_reaches_agent_and_chats_stay_closed(client, admin):
         _cleanup()
 
 
+def test_codex_image_request_stays_marked_during_text_progress(client, admin):
+    try:
+        node, token = _node(admin)
+        _poll(client, token, version="1.5.3")
+        uid = admin.get("/api/auth/session").json()["user"]["id"]
+        db.conn.execute_query("INSERT INTO core_accounts (user_id, provider, state, node_id) VALUES (%s, 'codex', 'ready', %s)", (uid, int(node["id"])))
+        thread = admin.post("/api/core/threads", json={}).json()["thread"]
+        messages_url = f"/api/core/threads/{thread['id']}/messages"
+        normal = admin.post(messages_url, json={"id": uuid.uuid4().hex, "body": "Сделай описание картинки"}).json()
+        assert "imageRequested" not in normal["reply"]["props"]
+        run = _poll(client, token, version="1.5.3").json()["jobs"][0]
+        _events(client, token, run["id"], {"type": "done", "body": "Ярославль зимой"})
+
+        sent = admin.post(messages_url, json={"id": uuid.uuid4().hex, "body": "Сгенери красивый вид Ярославля зимой"}).json()
+        assert sent["reply"]["props"]["imageRequested"] is True
+        run = _poll(client, token, version="1.5.3").json()["jobs"][0]
+        _events(client, token, run["id"], {"type": "progress", "phase": "пишет", "body": "Сгенерирую зимний вид."})
+        reply = admin.get(messages_url).json()["messages"][-1]
+        assert reply["status"] == "working"
+        assert reply["props"]["imageRequested"] is True and not reply["props"]["steps"]
+    finally:
+        _cleanup()
+
+
 def test_agent_images_attach_to_answer_and_land_in_agent_files(client, admin):
     """Картинку агент делает сам (своим средством) и отдаёт image_attach: файл — в загрузки, к ответу и в «Файлы → Агенты».
     Своего генератора у Шара нет: запасной image_generate через Gemini удалён."""

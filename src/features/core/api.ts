@@ -52,6 +52,7 @@ export interface CoreProps {
   steps?: CoreStep[];
   /** Что агент делает прямо сейчас — строка у «думает…». */
   phase?: string;
+  imageRequested?: boolean;
   reasoning?: string[];
   model?: string;
   effort?: string;
