@@ -16,7 +16,7 @@ import { BrandMark } from './brands';
 import { useCore } from './store';
 import { useWhere, type WhereItem } from './whereAmI';
 
-export interface ComposerCommand { cmd: string; hint: string; admin?: boolean }
+interface ComposerCommand { cmd: string; hint: string }
 
 const CUSTOM_MODELS_KEY = 'nx:core:custom-models';
 /** Агент (и модель) по умолчанию для новых чатов: «claude» или «claude:claude-opus-4-5». Правый клик по кнопке агента. */
@@ -56,9 +56,6 @@ export const COMMANDS: ComposerCommand[] = [
   { cmd: '/archive', hint: 'Убрать чат в архив' },
   { cmd: '/compact', hint: 'Сжать контекст чата: /compact что важно сохранить' },
   { cmd: '/help', hint: 'Что умеет «Ядро»' },
-  { cmd: '/demo', hint: 'Показать ответ агента (демо)', admin: true },
-  { cmd: '/demo fail', hint: 'Демо: ответ не получился', admin: true },
-  { cmd: '/demo limit', hint: 'Демо: упёрлись в лимит подписки', admin: true },
 ];
 
 interface Draft { id: string; file: File; name: string; size: number; type: string; loaded: number; key?: string; error?: string }
@@ -247,11 +244,11 @@ export const Composer = forwardRef<ComposerHandle, {
   useImperativeHandle(ref, () => ({ addFiles, focus: () => area.current?.focus(), sendText: (value: string) => { void submit(value); } }));
 
   const slash = text.startsWith('/') && !text.includes('\n') ? text.toLowerCase() : '';
-  // Набрана ровно команда — Enter её выполняет, а не подставляет соседнюю («/demo» ≠ «/demo fail»).
+  // Набранную целиком команду Enter выполняет сразу.
   const exact = COMMANDS.some((c) => c.cmd === slash.trim());
   const suggestions = useMemo(
-    () => (slash && slash !== dismissed ? COMMANDS.filter((c) => (!c.admin || catalog?.demo) && c.cmd.startsWith(slash.split(' ')[0]) && c.cmd !== slash.trim()) : []),
-    [slash, dismissed, catalog?.demo],
+    () => (slash && slash !== dismissed ? COMMANDS.filter((c) => c.cmd.startsWith(slash.split(' ')[0]) && c.cmd !== slash.trim()) : []),
+    [slash, dismissed],
   );
   useEffect(() => { setHighlight(0); }, [slash]);
 
@@ -262,7 +259,7 @@ export const Composer = forwardRef<ComposerHandle, {
   async function submit(override?: string) {
     const body = (override ?? text).trim() || (attached.length ? 'Посмотри приложенные материалы.' : '');
     if (override === undefined ? !canSend : !body) return;
-    // Команды чата выполняет сам интерфейс; /demo и неизвестные уходят на сервер как сообщение.
+    // Команды чата выполняет интерфейс; остальные отправляются вместе с сообщением.
     if (body.startsWith('/')) {
       const [cmd, ...rest] = body.split(' ');
       if (onCommand(cmd.toLowerCase(), rest.join(' ').trim())) { setText(''); return; }
