@@ -1,5 +1,6 @@
 import { useId } from 'react';
-import type { CoreChatUsage, CoreLimit, CoreMessage, CoreThread } from './api';
+import type { CoreChatUsage, CoreLimit, CoreMessage } from './api';
+import { contextUsage } from './contextUsage';
 import { formatTokens, modelLabel } from './parts';
 
 const AGENT_NAME: Record<string, string> = { gemini: 'Gemini', deepseek: 'DeepSeek', claude: 'Claude', codex: 'GPT', kimi: 'Kimi' };
@@ -46,17 +47,6 @@ export function LimitBadges({ limits, agent, model }: { limits?: CoreLimit[]; ag
       })}
     </span>
   );
-}
-
-const DEEPSEEK_V4_WINDOW = 1_048_576; // https://api-docs.deepseek.com/api/list-models/
-
-export function contextUsage(work?: CoreThread['lastWork'], deepseekModel?: string) {
-  const tokens = work?.context_tokens;
-  const capacity = work?.context_window || (['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(deepseekModel ?? '')
-    ? DEEPSEEK_V4_WINDOW : undefined);
-  const share = tokens != null && tokens >= 0 && capacity && capacity > 0 ? Math.min(1, tokens / capacity) : null;
-  const percent = share === null ? null : `${Math.round(share * 100)}%`;
-  return { tokens, capacity, share, percent };
 }
 
 /** Контур из barrel-v2, заливка ограничена корпусом и растёт от дна к крышке. */
@@ -122,7 +112,9 @@ export function ChatStats({ id, context, messages, limits, agent, usage }: { id:
       </header>
       <div className="ncore-stat-hint">{tokens != null
         ? `${tokens.toLocaleString('ru-RU')}${capacity ? ` из ${capacity.toLocaleString('ru-RU')}` : ''} токенов${capacity ? '' : ' · размер окна неизвестен'}`
-        : 'Данных пока нет'}</div>
+        : capacity
+          ? `Данных пока нет · окно ${capacity.toLocaleString('ru-RU')} токенов`
+          : 'Данных пока нет'}</div>
       {share !== null && <div className="ncore-stat-bar" data-heavy={heavy || undefined} aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></div>}
       {heavy && <p className="ncore-stat-hint">Чтобы освободить контекст, используйте /compact или начните новый чат.</p>}
       <dl className="ncore-stat-details">

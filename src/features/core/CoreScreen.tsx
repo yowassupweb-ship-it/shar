@@ -13,7 +13,8 @@ import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import { dayKey, formatDay, formatListTime, plural } from '@/shared/ui/format';
 import { coreApi, type CoreLimit, type CoreMessage, type CoreThread, type CoreUsageRow, type ProviderId } from './api';
-import { ChatStats, ContextBarrel, LimitBadges, contextUsage, limitsForModel } from './ChatStats';
+import { ChatStats, ContextBarrel, LimitBadges, limitsForModel } from './ChatStats';
+import { contextUsage } from './contextUsage';
 import { LIMIT_PROVIDERS } from './effort';
 import { Composer, COMMANDS, type ComposerHandle, type SendOptions } from './Composer';
 import { MessageItem, type MessageHandlers } from './MessageItem';
@@ -429,9 +430,18 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
   const shownLimits = limitsForModel(shownAgent?.limits, shownModel);
   const shownUsage = thread?.usage;
   const limitTarget = shownAgent && LIMIT_PROVIDERS.includes(shownAgent.id as ProviderId) ? shownAgent : null;
-  const lastWorkMessage = messages.findLast((m) => m.role === 'agent' && !!m.props.work);
-  const context = contextUsage(lastWorkMessage?.props.work ?? thread?.lastWork,
-    lastWorkMessage?.props.provider === 'deepseek' ? lastWorkMessage.props.model : undefined);
+  // Контекст — по последнему ответу выбранного агента, а не по последнему ответу чата вообще: иначе при
+  // переключении на DeepSeek панель показывала окно GPT (258k) и его токены.
+  const contextAgent = shownAgent?.id;
+  const workMessages = messages.filter((m) => m.role === 'agent' && !!m.props.work);
+  const lastWorkMessage = contextAgent
+    ? workMessages.findLast((m) => (m.props.provider || '') === contextAgent)
+    : workMessages.at(-1);
+  // Запасной thread.lastWork — только когда в загруженной истории вообще нет работ: иначе в нём может лежать
+  // ответ другого агента, и DeepSeek снова покажет чужое окно.
+  const fallbackWork = workMessages.length === 0 && thread?.peer === contextAgent ? thread?.lastWork : undefined;
+  const context = contextUsage(lastWorkMessage?.props.work ?? fallbackWork,
+    contextAgent === 'deepseek' ? shownModel : undefined);
   const { share, percent: contextPercent } = context;
   const contextLabel = contextPercent === null ? 'Контекст: пока нет данных. Статистика чата' : `Контекст: ${contextPercent}. Статистика чата`;
 
