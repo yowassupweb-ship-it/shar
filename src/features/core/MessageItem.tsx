@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { copyImage } from '@/features/chat';
 import { CoreMini } from '@/shared/ui/CoreIcon';
 import { lazyComponent } from '@/shared/ui/lazy';
 import { GenDots } from '@/features/studio';
@@ -172,7 +173,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const failed = message.status === 'failed' || p.failed;
   const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
   const stats = workParts(p.work);
-  const [menu, setMenu] = useState<MenuAnchor | null>(null);
+  const [menu, setMenu] = useState<{ anchor: MenuAnchor; image?: string } | null>(null);
   // Оценка ответа: 👍 сразу, 👎 — с вопросом «что не так» (агент запомнит причину). Ответ сервера приходит событием core_message.
   const [why, setWhy] = useState<string | null>(null);
   const rate = (rating: -1 | 0 | 1, reason = '') => {
@@ -180,10 +181,12 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
     if (rating === -1) showToast('Запомнили — учтём', 'success');
   };
   const onContextMenu = (e: React.MouseEvent) => {
-    // Выделенный текст копируют как обычно — своё меню только без выделения.
-    if (message.local || working || window.getSelection()?.toString()) return;
+    if (message.local || working) return;
+    const image = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('.ncore-att-image')?.href : undefined;
+    // У выделенного текста оставляем меню браузера.
+    if (!image && window.getSelection()?.toString()) return;
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY });
+    setMenu({ anchor: { x: e.clientX, y: e.clientY }, image });
   };
 
   if (message.role === 'system') {
@@ -193,7 +196,8 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   return (
     <div className="ncore-row" data-mine={mine || undefined} data-msg-id={message.id} data-status={message.local || message.status} onContextMenu={onContextMenu}>
       {menu && (
-        <Menu anchor={menu} onClose={() => setMenu(null)} label="Действия с сообщением" compact>
+        <Menu anchor={menu.anchor} onClose={() => setMenu(null)} label="Действия с сообщением" compact>
+          {menu.image && <MenuItem icon={<Copy size={15} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>}
           {!!message.body && <MenuItem icon={<Forward size={15} />} onSelect={() => { setMenu(null); h.forward(message); }}>Переслать в чат</MenuItem>}
           {!!message.body && <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); copy(); }}>Копировать текст</MenuItem>}
           <MenuItem icon={<Reply size={15} />} onSelect={() => { setMenu(null); h.reply(message); }}>Ответить</MenuItem>
