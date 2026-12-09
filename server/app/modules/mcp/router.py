@@ -27,7 +27,7 @@ router = APIRouter()
 log = logging.getLogger("shar.mcp")
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "shar-office", "title": "Шар · Офис", "version": "1.1.0"}
+SERVER_INFO = {"name": "shar-office", "title": "Шар · Офис", "version": tools.SERVER_VERSION}
 INSTRUCTIONS = (
     "Документы, заметки, таблицы и презентации «Офиса» Шара — от имени владельца ключа, с его правами и только там, "
     "куда он открыл доступ этому ключу. Сначала найдите материал (list_items, list_folders, resolve_item), прочитайте "

@@ -93,7 +93,8 @@ class LinkBody(BaseModel):
 
 
 @router.get("/api/workspace/items")
-def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False, limit: int = 300, me: Identity = Depends(current_identity)):
+def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False, limit: int = 300,
+               scope: Literal["all", "title", "text"] = "all", me: Identity = Depends(current_identity)):
     if kind is not None and kind not in KINDS:
         raise HTTPException(status_code=400, detail="Неизвестный вид материала")
     store.purge_trash()  # не чаще раза в 10 минут: стирает пролежавшее в корзине дольше срока
@@ -105,7 +106,7 @@ def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False,
     if templates:
         where.append("i.is_template")
     # Поиск: все слова в любом порядке и форме, совпадение в названии выше, кусок текста — у совпадения (store.search_sql).
-    match, match_params, rank, rank_params, hit, hit_params = store.search_sql(q)
+    match, match_params, rank, rank_params, hit, hit_params, flags, flags_params = store.search_sql(q, scope=scope)
     if match:
         where.append(match)
         params += match_params
@@ -120,7 +121,7 @@ def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False,
     # Новое (мне открыли доступ, а я ещё не открывал) — первым, выше закреплённого.
     order = f"{rank} DESC, i.updated_at DESC" if match else "is_new DESC, i.pinned DESC, i.updated_at DESC"
     rows = db.conn.fetch_all(
-        f"SELECT {store.LIST_COLUMNS}, {store.is_new_sql('i')} AS is_new, {hit} AS hit, "
+        f"SELECT {store.LIST_COLUMNS}, {store.is_new_sql('i')} AS is_new, {hit} AS hit, {flags}, "
         # Своя раскладка; нет её — место в открытой мне папке владельца (общая раскладка у всех, кому открыта).
         "COALESCE(f.folder_id, CASE WHEN ofo.folder_id = ANY(%s) THEN ofo.folder_id END)::text AS folder_id, "
         "CASE WHEN f.folder_id IS NOT NULL THEN f.position ELSE ofo.position END AS folder_position, "
@@ -128,8 +129,8 @@ def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False,
         f"FROM workspace_items i LEFT JOIN workspace_item_folder f ON f.item_id = i.id AND f.user_id = %s "
         f"{store.owner_place_join('i')}{root_join}"
         f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT %s",
-        tuple(store.is_new_params(me.user_id, depts) + hit_params + [shared_ids, me.user_id] + ([me.user_id] if root_order else [])
-              + params[:-1] + (rank_params if match else []) + params[-1:]),
+        tuple(store.is_new_params(me.user_id, depts) + hit_params + flags_params + [shared_ids, me.user_id]
+              + ([me.user_id] if root_order else []) + params[:-1] + (rank_params if match else []) + params[-1:]),
     ) or []
     owner_ids = sorted({str(r["owner_id"]) for r in rows})
     owners = {str(u["id"]): u for u in (db.conn.fetch_all("SELECT id, name, username FROM users WHERE id = ANY(%s)", (owner_ids,)) or [])} if owner_ids else {}
@@ -144,6 +145,8 @@ def list_items(kind: Optional[str] = None, q: str = "", templates: bool = False,
     return {"items": [{**store.present(row, me.user_id, depts=depts, owners=owners, folder_roles=folder_roles, roles=roles.get(str(row["id"]))),
                        "viewers": present_now.get(str(row["id"]), []),
                        **({"comments": talk[str(row["id"])]} if str(row["id"]) in talk else {}),
+                       **({"matchedIn": [name for name, column in (("title", "title_hit"), ("text", "text_hit")) if row.get(column)]}
+                          if match else {}),
                        **({"snippet": store.search_snippet(row.get("hit"), row.get("snippet") or "")} if match and row.get("hit") else {})}
                       for row in rows]}
 

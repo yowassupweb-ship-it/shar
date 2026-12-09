@@ -198,8 +198,11 @@ def _folders(user_id: str) -> list[dict]:
 
 def _own(folder_id: Optional[str], user_id: str) -> dict:
     row = db.conn.fetch_one("SELECT id, owner_id, parent_id FROM workspace_folders WHERE id = %s", (int(folder_id),)) if str(folder_id).isdigit() else None
-    if not row or str(row["owner_id"]) != user_id:
+    if not row:
         raise HTTPException(status_code=404, detail="Папка не найдена")
+    if str(row["owner_id"]) != user_id:
+        # Папку человек видит (её открыли), но раздавать доступ может только владелец: 403 честнее, чем «нет папки».
+        raise HTTPException(status_code=403, detail="Раздавать доступ к папке может только её владелец")
     return row
 
 

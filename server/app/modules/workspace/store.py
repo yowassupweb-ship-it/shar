@@ -233,21 +233,39 @@ def _like(term: str) -> str:
     return "%" + re.sub(r"([!%_])", r"!\1", term) + "%"
 
 
-def search_sql(query: str, alias: str = "i") -> tuple[str, list[Any], str, list[Any], str, list[Any]]:
-    """(условие, параметры; ранг, параметры; кусок текста у первого совпадения, параметры). Пустой запрос — ('', …)."""
+def search_sql(query: str, alias: str = "i", scope: str = "all") -> tuple[
+        str, list[Any], str, list[Any], str, list[Any], str, list[Any]]:
+    """(условие; ранг; кусок текста у совпадения; флаги «в названии/в тексте»). Пустой запрос — пустые части.
+
+    scope: all — название или текст (как в списке Офиса); title — только название; text — только текст. Так агент может
+    не тащить в выдачу чужие материалы, где слово встретилось в теле, и не путать название с содержимым.
+    """
     terms = search_terms(query)
     if not terms:
-        return "", [], "0", [], "''", []
+        return "", [], "0", [], "''", [], "FALSE AS title_hit, FALSE AS text_hit", []
     a = alias
-    where = " AND ".join(f"({a}.title ILIKE %s ESCAPE '!' OR {a}.text_content ILIKE %s ESCAPE '!')" for _ in terms)
-    where_params: list[Any] = [p for t in terms for p in (_like(t), _like(t))]
+    if scope == "title":
+        where = " AND ".join(f"({a}.title ILIKE %s ESCAPE '!')" for _ in terms)
+        where_params: list[Any] = [_like(t) for t in terms]
+    elif scope == "text":
+        where = " AND ".join(f"({a}.text_content ILIKE %s ESCAPE '!')" for _ in terms)
+        where_params = [_like(t) for t in terms]
+    else:
+        where = " AND ".join(f"({a}.title ILIKE %s ESCAPE '!' OR {a}.text_content ILIKE %s ESCAPE '!')" for _ in terms)
+        where_params = [p for t in terms for p in (_like(t), _like(t))]
     phrase = _like(query.strip().lower())
     rank = (f"(CASE WHEN {a}.title ILIKE %s ESCAPE '!' THEN 100 ELSE 0 END)"
             + "".join(f" + (CASE WHEN {a}.title ILIKE %s ESCAPE '!' THEN 10 ELSE 0 END)" for _ in terms)
             + f" + (CASE WHEN {a}.text_content ILIKE %s ESCAPE '!' THEN 5 ELSE 0 END)")
     rank_params: list[Any] = [phrase, *[_like(t) for t in terms], phrase]
-    hit = f"substring({a}.text_content from greatest(1, strpos(lower({a}.text_content), %s) - 80) for 260)"
-    return where, where_params, rank, rank_params, hit, [terms[0]]
+    # Не возвращаем первые 260 знаков, когда совпадения в тексте нет: иначе «где нашлось» врёт.
+    hit = (f"CASE WHEN strpos(lower({a}.text_content), lower(%s)) > 0 THEN "
+           f"substring({a}.text_content from greatest(1, strpos(lower({a}.text_content), lower(%s)) - 80) for 260) END")
+    title_hit = " AND ".join(f"{a}.title ILIKE %s ESCAPE '!'" for _ in terms)
+    text_hit = " AND ".join(f"{a}.text_content ILIKE %s ESCAPE '!'" for _ in terms)
+    flags = f"({title_hit}) AS title_hit, ({text_hit}) AS text_hit"
+    flags_params = [_like(t) for t in terms] + [_like(t) for t in terms]
+    return where, where_params, rank, rank_params, hit, [terms[0], terms[0]], flags, flags_params
 
 
 def search_snippet(hit: str | None, fallback: str) -> str:

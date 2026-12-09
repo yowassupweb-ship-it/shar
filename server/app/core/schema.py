@@ -29,10 +29,23 @@ def register(name: str, ddl: str) -> None:
 
 
 def apply() -> list[str]:
-    """Применить зарегистрированное. Возвращает имена, которые не удалось применить."""
-    failed: list[str] = []
-    for name, ddl in _statements:
-        if not db.conn.execute_query(ddl):
-            failed.append(name)
-            log.error("schema: %s not applied", name)
-    return failed
+    """Применить зарегистрированное. Возвращает имена, которые не удалось применить.
+
+    Порядок регистрации зависит от импортов, а таблицы ссылаются друг на друга (например, расписания — на core_threads).
+    Поэтому проходим несколько раз: то, что не создалось из-за ещё отсутствующей зависимости, получится со второго
+    прохода. DDL идемпотентны, повтор безопасен.
+    """
+    pending = list(_statements)
+    for attempt in range(1, 4):
+        failed: list[tuple[str, str]] = []
+        for name, ddl in pending:
+            if not db.conn.execute_query(ddl):
+                failed.append((name, ddl))
+        if not failed:
+            return []
+        if attempt < 3:
+            log.info("schema: %s retry after dependency order (%s)", attempt, ", ".join(name for name, _ in failed))
+        pending = failed
+    for name, _ in pending:
+        log.error("schema: %s not applied", name)
+    return [name for name, _ in pending]

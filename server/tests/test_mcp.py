@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timezone
 
 from app.modules.mcp import docformat
@@ -28,7 +29,12 @@ def _ok(client, token, name, **args):
 
 
 def _key(user, scope=None, **extra):
-    r = user.post("/api/mcp/keys", json={"name": "Claude", "scope": scope or FULL, **extra})
+    body = {"name": "Claude", "scope": scope or FULL, **extra}
+    r = user.post("/api/mcp/keys", json=body)
+    if r.status_code == 400 and "10" in r.text:  # тесты идут одной сессией: старые ключи не должны копиться
+        for old in user.get("/api/mcp/keys").json().get("keys", []):
+            user.delete(f"/api/mcp/keys/{old['id']}")
+        r = user.post("/api/mcp/keys", json=body)
     assert r.status_code == 201, r.text
     return r.json()["token"], r.json()["key"]
 
@@ -376,6 +382,9 @@ def test_preview_insert_versions_ranges_and_links(client, anna):
     assert page["hasMore"] and page["nextRange"] == "A3:B3" and page["rows"][1][1] == "=A2*2"
     cells = _ok(client, token, "read_item", id=table["id"], sheet="Второй", range="A1:A2")["sheets"][0]
     assert cells["rows"] == [["Колонка"], ["Добавлено"]] and not cells["hasMore"]
+    structure = _ok(client, token, "read_item", id=table["id"], mode="outline")
+    assert structure["mode"] == "outline" and structure["sheetNames"] == ["Первый", "Второй"]
+    assert structure["sheets"][0]["rows"] >= 3 and structure["sheets"][0]["columns"] == 2
 
     internal = _ok(client, token, "resolve_item", url=f"/office?kind=note&id={note['id']}")
     assert internal["id"] == note["id"]
@@ -383,6 +392,11 @@ def test_preview_insert_versions_ranges_and_links(client, anna):
     assert _ok(client, token, "resolve_item", url=f"https://shar.example/d/{public}")["id"] == note["id"]
     rights = _ok(client, token, "capabilities", id=note["id"])
     assert rights["item"]["canEdit"] and rights["serverTime"]
+    assert rights["checkedAt"] and rights["serverVersion"]
+    assert all(t["available"] for t in rights["tools"])
+    features = {f["id"]: f for f in rights["features"]}
+    assert {"outline", "search_scope", "section_authors", "live_matrix"} <= set(features)
+    assert all(f["since"] and f["date"] and f["check"] for f in rights["features"])
     found = _ok(client, token, "tool_search", query="версии", include_schema=True)
     assert any(t["name"] == "item_versions" and "inputSchema" in t for t in found["tools"])
     assert any(t["name"] == "read_item" for t in _ok(client, token, "tool_search", query="read table cells range")["tools"])
@@ -406,8 +420,15 @@ def test_long_materials_read_by_outline_and_section(client, anna):
         full = _ok(client, token, "read_item", id=note["id"])
         assert not full.get("truncated"), "20 тысяч знаков помещаются в страницу"
         assert [h["title"] for h in full["outline"]] == ["Цель", "Подцель", "Задачи", "Итоги"]
+        structure = _ok(client, token, "read_item", id=note["id"], mode="outline")
+        assert structure["mode"] == "outline" and "content" not in structure, "структура без текста"
+        assert [h["title"] for h in structure["outline"]] == ["Цель", "Подцель", "Задачи", "Итоги"]
+        assert all(h["id"] and h["path"] and h["chars"] > 0 for h in structure["outline"])
+        assert structure["totalChars"] == len(body)
+        assert "content" not in _ok(client, token, "read_item", id=note["id"], mode="outline", tab="Основная")
         part = _ok(client, token, "read_item", id=note["id"], section="итоги")
         assert part["content"].startswith("# Итоги") and "всё готово" in part["content"] and "задача" not in part["content"]
+        assert part["sectionId"] == structure["outline"][-1]["id"]
         goal = _ok(client, token, "read_item", id=note["id"], section="Цель")
         assert "вложенная" not in goal["content"] or "# Задачи" not in goal["content"], "раздел заканчивается на заголовке того же уровня"
         assert _call(client, token, "read_item", id=note["id"], section="Нет такого")["isError"]
@@ -500,5 +521,56 @@ def test_search_says_where_it_found_and_batch_edits_many_materials(client, anna)
         assert dry["done"] == 1 and "три" in _ok(client, token, "read_item", id=other["id"])["content"]
         nested = _ok(client, token, "batch", calls=[{"tool": "batch", "arguments": {"calls": []}}])
         assert nested["results"][0]["ok"] is False
+    finally:
+        anna.delete(f"/api/mcp/keys/{key['id']}")
+
+
+def test_search_scope_and_per_section_authors(client, anna, boris, users):
+    """Поиск различает название и текст, а структура материала подписана автором и датой правки раздела."""
+    token, key = _key(anna)
+    try:
+        tag = "реестр" + uuid.uuid4().hex[:6]
+        by_title = _ok(client, token, "create_note", title=f"Реестр {tag}", markdown="# Открытые\nобычный текст")
+        in_body = _ok(client, token, "create_note", title="Обычная заметка", markdown=f"# Тело\nбазовый текст {tag}")
+
+        titled = _ok(client, token, "list_items", query=tag, scope="title")
+        assert {i["id"] for i in titled["items"]} == {by_title["id"]}
+        assert titled["items"][0]["matchedIn"] == ["title"] and "matches" not in titled["items"][0]
+
+        body = _ok(client, token, "list_items", query=tag, scope="text")
+        assert {i["id"] for i in body["items"]} == {in_body["id"]}
+        assert body["items"][0]["matchedIn"] == ["text"]
+
+        both = {i["id"]: i for i in _ok(client, token, "list_items", query=tag)["items"]}
+        assert both[by_title["id"]]["matchedIn"] == ["title"] and both[in_body["id"]]["matchedIn"] == ["text"]
+
+        assert _call(client, token, "list_items", scope="title")["isError"], "scope без query — ошибка"
+
+        # Анна меняет «Тело», Борис добавляет «Новое»: в структуре у каждого раздела свой автор и дата.
+        _ok(client, token, "edit_note", id=in_body["id"], old_text="базовый", new_text="правка Анны")
+        anna.put(f"/api/workspace/items/{in_body['id']}/shares", json={"userId": users.ids["boris"], "role": "edit"})
+        edited = f"# Тело\nправка Анны текст {tag}\n# Новое\nдобавил Борис"
+        assert boris.patch(f"/api/workspace/items/{in_body['id']}", json={"content": edited}).status_code == 200
+        history = _ok(client, token, "read_item", id=in_body["id"], mode="outline", with_history=True)
+        rows = {h["title"]: h for h in history["outline"]}
+        assert rows["Тело"]["by"] == "Anna" and rows["Новое"]["by"] == "Boris"
+        assert rows["Тело"]["at"] and rows["Новое"]["at"]
+    finally:
+        anna.delete(f"/api/mcp/keys/{key['id']}")
+
+
+def test_duplicate_headings_are_read_by_stable_section_id(client, anna):
+    """Одноимённые заголовки (обычное дело в сборнике жалоб) различимы по id, а не по первому совпадению."""
+    token, key = _key(anna)
+    try:
+        note = _ok(client, token, "create_note", title="Сборник", markdown="# Что\nпервый\n# Что\nвторой")
+        structure = _ok(client, token, "read_item", id=note["id"], mode="outline")
+        ids = [h["id"] for h in structure["outline"]]
+        assert len(ids) == 2 and len(set(ids)) == 2 and [h["index"] for h in structure["outline"]] == [0, 1]
+        ambiguous = _call(client, token, "read_item", id=note["id"], section="Что")
+        assert ambiguous["isError"] and ambiguous["error"]["code"] == "text_not_unique"
+        second = _ok(client, token, "read_item", id=note["id"], section=ids[1])
+        assert "второй" in second["content"] and "первый" not in second["content"]
+        assert second["sectionPath"] == ["Что"] and second["sectionId"] == ids[1]
     finally:
         anna.delete(f"/api/mcp/keys/{key['id']}")

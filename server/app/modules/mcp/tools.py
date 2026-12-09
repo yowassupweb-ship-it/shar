@@ -41,9 +41,12 @@ log = logging.getLogger("shar.mcp")
 
 KIND_NAMES = {"note": "заметка", "document": "документ", "table": "таблица", "presentation": "презентация"}
 LEVELS = {"read": 0, "edit": 1, "create": 2}
+SERVER_VERSION = "1.2.0"
 MAX_TABLE_ROWS = 500
 MAX_TABLE_COLS = 50
 MAX_CHARS = 120_000
+# История разделов не должна тянуть мегабайты версий: дальше подписываем только то, что успели проверить.
+MAX_HISTORY_CHARS = 1_500_000
 # По умолчанию — кусок поменьше: каждый прочитанный символ агент тащит в контексте до конца сессии.
 DEFAULT_CHARS = 40_000
 HIDDEN = "Материал не найден или этому ключу он не открыт"
@@ -59,9 +62,9 @@ class ToolError(Exception):
         self.code = code
 
 
-def _call(fn: Callable[..., Any], *args: Any) -> Any:
+def _call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except HTTPException as exc:
         code = "not_found" if exc.status_code == 404 else "permission_denied" if exc.status_code == 403 else "tool_error"
         raise ToolError(str(exc.detail), code) from exc
@@ -171,12 +174,15 @@ def item_url(kind: str, item_id: Any) -> str:
 
 
 def _brief(item: dict[str, Any], access: Access) -> dict[str, Any]:
-    return {
+    out = {
         "id": item["id"], "kind": item["kind"], "url": item_url(item["kind"], item["id"]), "title": item["title"] or "Без названия",
         "folderId": item.get("folderId"), "folder": access.paths.get(item.get("folderId") or "", ""),
         "updatedAt": item["updatedAt"], "owner": item.get("ownerName") or "", "mine": str(item.get("ownerId")) == access.me.user_id,
         "canEdit": bool(item.get("canEdit")) and access.level >= LEVELS["edit"], "snippet": item.get("snippet") or "",
     }
+    if item.get("matchedIn"):
+        out["matchedIn"] = item["matchedIn"]
+    return out
 
 
 def _notify_self(access: Access, item_id: str, kind: str, *, content: bool) -> None:
@@ -277,6 +283,29 @@ def _page(text: str, args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _with_section_ids(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Стабильный id раздела: путь заголовков и номер среди одноимённых соседей.
+
+    Повторяющиеся заголовки («Что», «Проверка») — обычное дело в сборнике жалоб: по одному title их не различить.
+    id вида «Реестр / Жалобы / Что#1» не зависит от текста раздела и переживает правки внутри него.
+    """
+    stack: list[tuple[int, str]] = []
+    counts: dict[tuple[tuple[str, ...], str], int] = {}
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        level, title = entry["level"], entry["title"]
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        parent = tuple(name.casefold() for _, name in stack)
+        key = (parent, title.casefold())
+        index = counts.get(key, 0)
+        counts[key] = index + 1
+        path = [name for _, name in stack] + [title]
+        out.append({**entry, "path": path, "index": index, "id": " / ".join(path) + f"#{index}"})
+        stack.append((level, title))
+    return out
+
+
 def _outline(markdown: str, served: str, plain: bool) -> list[dict[str, Any]]:
     """Оглавление: заголовки Markdown с номером знака в том тексте, который отдаётся агенту (offset для read_item)."""
     heads = [(len(m.group(1)), m.group(2).strip()) for m in re.finditer(r"(?m)^(#{1,6})[ \t]+(.*?)[ \t]*$", markdown)]
@@ -284,14 +313,128 @@ def _outline(markdown: str, served: str, plain: bool) -> list[dict[str, Any]]:
     if not plain:
         for m in re.finditer(r"(?m)^(#{1,6})[ \t]+(.*?)[ \t]*$", served):
             out.append({"level": len(m.group(1)), "title": m.group(2).strip(), "offset": m.start()})
-        return out
+        return _with_section_ids(out)
     pos = 0
     for level, title in heads:  # в простом тексте заголовок — обычная строка: ищем по порядку
         at = served.find(title, pos)
         if at >= 0:
             out.append({"level": level, "title": title, "offset": at})
             pos = at + len(title)
+    return _with_section_ids(out)
+
+
+def _outline_rows(markdown: str, served: str, plain: bool) -> list[dict[str, Any]]:
+    """Оглавление для режима «только структура»: к заголовкам добавлена длина раздела в знаках."""
+    outline = _outline(markdown, served, plain)
+    rows: list[dict[str, Any]] = []
+    for index, head in enumerate(outline):
+        end = next((h["offset"] for h in outline[index + 1:] if h["level"] <= head["level"]), len(served))
+        rows.append({**head, "chars": max(0, end - head["offset"])})
+    return rows
+
+
+def _section_map(markdown: str) -> dict[str, str]:
+    """Разделы по стабильному id: от заголовка до следующего того же или более высокого уровня."""
+    outline = _outline(markdown, markdown, False)
+    out: dict[str, str] = {}
+    for index, head in enumerate(outline):
+        end = next((h["offset"] for h in outline[index + 1:] if h["level"] <= head["level"]), len(markdown))
+        # Хвостовой перевод строки перед следующим заголовком — не правка раздела: иначе добавление раздела
+        # в конец «меняло» бы предыдущий и приписывало его автору новой вставки.
+        out[head["id"]] = markdown[head["offset"]:end].rstrip()
     return out
+
+
+def _section_authors(access: Access, item: dict[str, Any], markdown: str, outline: list[dict[str, Any]],
+                     limit: int) -> tuple[dict[int, dict[str, Any]], dict[str, Any]]:
+    """Кто и когда последним менял каждый раздел: сравниваем текущий текст с сохранёнными версиями.
+
+    У версии savedBy — автор состояния до правки. Поэтому переход «состояние i → состояние i+1» сделан автором
+    состояния i (его savedBy/дата). Идём от свежего к старому и подписываем раздел при первом отличии.
+    Возвращаем ещё и честную оговорку: сколько версий проверено, упёрлись ли в limit и была ли ошибка чтения.
+    """
+    meta: dict[str, Any] = {"versionsChecked": 0, "versionsAvailable": 0, "complete": True, "truncated": False, "error": None}
+    if not outline:
+        return {}, meta
+    try:
+        listing = _call(ws.list_versions, item["id"], access.me)
+    except ToolError as exc:
+        meta.update(complete=False, error=str(exc))
+        return {}, meta
+    versions = listing.get("versions") or []
+    meta["versionsAvailable"] = len(versions)
+    meta["truncated"] = len(versions) > limit
+    current = listing.get("current") or {}
+    states: list[dict[str, Any]] = [{"text": markdown, "by": current.get("savedByName") or "",
+                                     "at": current.get("updatedAt")}]
+    loaded = 0
+    for version in versions[:limit]:
+        try:
+            content = _version_content(access, item["id"], version["id"]).get("content") or ""
+        except ToolError as exc:
+            meta["error"] = str(exc)
+            break
+        loaded += len(content)
+        states.append({"text": _text({"kind": item["kind"]}, content),
+                       "by": version.get("savedByName") or "", "at": version.get("createdAt")})
+        if loaded > MAX_HISTORY_CHARS:
+            meta["truncated"] = True
+            break
+    meta["versionsChecked"] = len(states) - 1
+    maps = [_section_map(state["text"]) for state in states]
+    ids = [head["id"] for head in outline]
+    authors: dict[int, dict[str, Any]] = {}
+    for index in range(len(states) - 1):
+        newer, older = maps[index], maps[index + 1]
+        for position, section_id in enumerate(ids):
+            if position in authors:
+                continue
+            if newer.get(section_id, "") != older.get(section_id, ""):
+                authors[position] = {"by": states[index]["by"], "at": states[index]["at"]}
+        if len(authors) >= len(ids):
+            break
+    meta["complete"] = meta["error"] is None and (len(authors) >= len(ids) or (len(versions) <= limit and not meta["truncated"]))
+    return authors, meta
+
+
+def _table_structure(content: str, args: dict[str, Any]) -> list[dict[str, Any]]:
+    """Структура книги без строк: листы и их размеры — чтобы не тянуть ячейки, когда нужен только состав."""
+    from openpyxl import load_workbook
+
+    # read_only: для структуры не нужны ни формулы, ни стили — большая книга не разворачивается целиком.
+    book = load_workbook(io.BytesIO(base64.b64decode(content)), read_only=True, data_only=False)
+    selected = str(args.get("sheet") or "")
+    if selected and selected not in book.sheetnames:
+        raise ToolError(f"Нет листа «{selected}». Листы: {', '.join(book.sheetnames)}", "not_found")
+    return [{"name": sheet.title, "rows": sheet.max_row or 0, "columns": sheet.max_column or 0}
+            for sheet in ([book[selected]] if selected else book.worksheets)]
+
+
+def _pick_section(outline: list[dict[str, Any]], wanted: str) -> dict[str, Any] | None:
+    """Раздел по id, пути заголовков или названию. Одноимённые разделы без уточнения — ошибка, а не первый попавшийся."""
+    raw = " ".join(str(wanted or "").split()).lstrip("# ").strip()
+    if not raw:
+        return None
+    key = raw.casefold()
+    exact_id = [h for h in outline if h["id"].casefold() == key]
+    if len(exact_id) == 1:
+        return exact_id[0]
+    exact_path = [h for h in outline if " / ".join(h["path"]).casefold() == key]
+    if len(exact_path) == 1:
+        return exact_path[0]
+    exact_title = [h for h in outline if h["title"].casefold() == key]
+    if len(exact_title) == 1:
+        return exact_title[0]
+    if len(exact_title) > 1:
+        ids = ", ".join(h["id"] for h in exact_title[:8])
+        raise ToolError(f"Заголовку «{raw}» отвечает {len(exact_title)} разделов: {ids}. Передайте id или путь заголовков", "text_not_unique")
+    contains = [h for h in outline if key in h["title"].casefold()]
+    if len(contains) == 1:
+        return contains[0]
+    if len(contains) > 1:
+        ids = ", ".join(h["id"] for h in contains[:8])
+        raise ToolError(f"«{raw}» подходит к {len(contains)} разделам: {ids}. Уточните id", "text_not_unique")
+    return None
 
 
 def _read_text(out: dict[str, Any], served: str, markdown: str, plain: bool, args: dict[str, Any]) -> None:
@@ -300,13 +443,14 @@ def _read_text(out: dict[str, Any], served: str, markdown: str, plain: bool, arg
     outline = _outline(markdown, served, plain)
     section = str(args.get("section") or "").strip()
     if section:
-        wanted = section.casefold()
-        pick = next((h for h in outline if h["title"].casefold() == wanted), None) or next((h for h in outline if wanted in h["title"].casefold()), None)
+        pick = _pick_section(outline, section)
         if not pick:
-            raise ToolError(f"Раздел «{section}» не найден. Разделы: {', '.join(h['title'] for h in outline[:30]) or 'заголовков нет'}", "not_found")
+            listed = ", ".join(f"{h['title']} ({h['id']})" for h in outline[:30]) or "заголовков нет"
+            raise ToolError(f"Раздел «{section}» не найден. Разделы: {listed}", "not_found")
         end = next((h["offset"] for h in outline if h["offset"] > pick["offset"] and h["level"] <= pick["level"]), len(served))
-        out.update(section=pick["title"], sectionOffset=pick["offset"], **_page(served[pick["offset"]:end], args))
-        out["note"] = "offset и nextOffset считаются от начала раздела"
+        out.update(section=pick["title"], sectionId=pick["id"], sectionPath=pick["path"],
+                   sectionOffset=pick["offset"], **_page(served[pick["offset"]:end], args))
+        out["note"] = "offset и nextOffset считаются от начала раздела; sectionId не зависит от правок внутри раздела"
         return
     out.update(_page(served, args))
     if outline and (out.get("truncated") or len(served) > 8000 or len(outline) >= 6):
@@ -455,21 +599,50 @@ def _new_table(sheets: list[dict[str, Any]]) -> str:
 
 # ── инструменты ─────────────────────────────────────────────────────────────
 
+def _matched_in(row: dict[str, Any], query: str) -> list[str]:
+    """Запасной расчёт, если сервер не прислал matchedIn: название и текст проверяем по словам запроса."""
+    if row.get("matchedIn"):
+        return list(row["matchedIn"])
+    terms = store.search_terms(query)
+    if not terms:
+        return []
+    title = (row.get("title") or "").lower()
+    snippet = (row.get("snippet") or "").lower()
+    marks: list[str] = []
+    if all(term in title for term in terms):
+        marks.append("title")
+    if any(term in snippet for term in terms):
+        marks.append("text")
+    return marks
+
+
 def list_items(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     kind = args.get("kind") or None
     if kind and kind not in store.KINDS:
         raise ToolError("kind: note, document, table или presentation")
+    scope = str(args.get("scope") or "all")
+    if scope not in ("all", "title", "text"):
+        raise ToolError("scope: all — название и текст, title — только название, text — только текст")
+    query = str(args.get("query") or "").strip()
+    if scope != "all" and not query:
+        raise ToolError("scope работает вместе с query")
     if kind and kind not in access.kinds:
         return {"items": [], "total": 0}
-    items = _call(ws.list_items, kind, str(args.get("query") or ""), False, 1000, access.me)["items"]
+    items = _call(ws.list_items, kind, query, False, 1000, scope, access.me)["items"]
     items = [i for i in items if access.visible(i["kind"], i["ownerId"], i.get("folderId"), i["id"])]
     if args.get("folder_id"):
         items = [i for i in items if (i.get("folderId") or "") == str(args["folder_id"])]
     offset = max(0, int(args.get("offset") or 0))
     limit = max(1, min(int(args.get("limit") or 25), 200))
     page = [_brief(i, access) for i in items[offset:offset + limit]]
-    query = str(args.get("query") or "").strip()
-    if query and args.get("matches", True):
+    if query:
+        for row in page:
+            if "matchedIn" in row:
+                continue
+            marks = _matched_in(row, query)
+            if marks:
+                row["matchedIn"] = marks
+    if query and scope != "title" and args.get("matches", True):
         # Где именно нашлось: раздел и offset — читать нужный кусок по read_item (section / offset), а не материал целиком.
         for row in page[:MATCHED_ITEMS]:
             found = _matches(access, row["id"], query)
@@ -520,9 +693,32 @@ def list_folders(access: Access, args: dict[str, Any]) -> dict[str, Any]:
             "restricted": access.allowed is not None}
 
 
+def _structure(out: dict[str, Any], access: Access, item: dict[str, Any], markdown: str, served: str,
+               plain: bool, args: dict[str, Any]) -> None:
+    """Режим «только структура»: заголовки и длины разделов, без текста. Так 18 тысяч знаков не тянутся ради оглавления."""
+    rows = _outline_rows(markdown, served, plain)
+    out["outline"] = rows[:200]
+    if len(rows) > 200:
+        out["outlineTruncated"] = True
+    out.update(mode="outline", totalChars=len(served),
+               note="Только структура. Текст раздела — read_item с section; кусок — offset; вся страница — mode=content.")
+    if args.get("with_history"):
+        limit = max(1, min(int(args.get("history_versions") or 5), 20))
+        authors, meta = _section_authors(access, item, markdown, rows, limit)
+        for index, row in enumerate(out["outline"]):
+            if index in authors:
+                row.update(authors[index])
+        out["history"] = meta
+        out["historyNote"] = ("Автор и дата — последняя правка раздела в проверенных версиях. "
+                              "complete=false — история длиннее или недоступна: не считайте пустые поля доказательством.")
+
+
 def read_item(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     item = access.load(args.get("id"))
     content = item.get("content") or ""
+    mode = str(args.get("mode") or "content")
+    if mode not in ("content", "outline"):
+        raise ToolError("mode: content — текст, outline — только структура")
     out: dict[str, Any] = {"id": item["id"], "kind": item["kind"], "url": item_url(item["kind"], item["id"]),
                            "title": item["title"], "updatedAt": item["updatedAt"],
                            "folder": access.paths.get(item.get("folderId") or "", ""),
@@ -530,31 +726,49 @@ def read_item(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     if item["kind"] == "note":
         tabs = _note_tabs(content)
         out["tabs"] = [{"title": tab["title"], "chars": tab["end"] - tab["start"]} for tab in tabs]
+        served = content
         if args.get("tab"):
             tab = _note_tab(content, str(args["tab"]))
-            content = content[tab["start"]:tab["end"]]
+            served = content[tab["start"]:tab["end"]]
             out["tab"] = tab["title"]
         out["format"] = "markdown"
-        _read_text(out, content, content, False, args)
+        if mode == "outline":
+            _structure(out, access, item, content, served, False, args)
+        else:
+            _read_text(out, served, served, False, args)
     elif item["kind"] == "document":
         try:
             snapshot = json.loads(content)
         except ValueError:
             snapshot = docformat.empty_snapshot(item["title"])
         plain = args.get("format") == "text"
-        text = docformat.snapshot_text(snapshot) if plain else docformat.snapshot_to_markdown(snapshot)
+        markdown = docformat.snapshot_to_markdown(snapshot)
+        text = docformat.snapshot_text(snapshot) if plain else markdown
         out["format"] = "text" if plain else "markdown"
-        _read_text(out, text, docformat.snapshot_to_markdown(snapshot) if plain else text, plain, args)
+        if mode == "outline":
+            _structure(out, access, item, markdown, text, plain, args)
+        else:
+            _read_text(out, text, markdown, plain, args)
     elif item["kind"] == "table":
         try:
-            sheets = _table_rows(content, args)
-            out.update(format="sheets", sheets=sheets, sheetNames=[s["name"] for s in sheets])
+            if mode == "outline":
+                sheets = _table_structure(content, args)
+                out.update(format="sheets", sheets=sheets, sheetNames=[s["name"] for s in sheets], mode="outline",
+                           note="Только листы и их размеры. Строки — read_item с sheet и range/offset.")
+            else:
+                sheets = _table_rows(content, args)
+                out.update(format="sheets", sheets=sheets, sheetNames=[s["name"] for s in sheets])
         except ToolError:
             raise
         except Exception as exc:
             raise ToolError(f"Таблицу не удалось прочитать: {exc}") from exc
     else:
-        out.update(format="text", **_page(store.text_of(item["kind"], content), args))
+        text = store.text_of(item["kind"], content)
+        if mode == "outline":
+            out.update(format="text", mode="outline", totalChars=len(text), slides=store.slide_count(content),
+                       note="Структура презентации: число слайдов. Текст — mode=content.")
+        else:
+            out.update(format="text", **_page(text, args))
     return out
 
 
@@ -1099,10 +1313,17 @@ def restore_item_version(access: Access, args: dict[str, Any]) -> dict[str, Any]
 
 def capabilities(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now().astimezone()
+    opened_tools = [t for t in TOOLS if _open(access.ctx, t)]
+    open_names = {t["name"] for t in opened_tools}
     out: dict[str, Any] = {
         "scope": access.ctx.scope, "serverTime": now.isoformat(timespec="seconds"), "timeZone": now.tzname() or "local",
-        "tools": [{"name": t["name"], "level": t["level"], **({"app": t["app"]} if t.get("app") else {})}
-                  for t in TOOLS if _open(access.ctx, t)],
+        "serverVersion": SERVER_VERSION, "checkedAt": now.isoformat(timespec="seconds"),
+        "tools": [{"name": t["name"], "level": t["level"], "available": True, **({"app": t["app"]} if t.get("app") else {})}
+                  for t in opened_tools],
+        "features": [{**f, "available": True} for f in FEATURES if any(name in open_names for name in f["tools"])],
+        "note": "Матрица построена этим вызовом: available=true — инструмент сейчас доступен ключу. "
+                "checkedAt — дата проверки, serverVersion — версия MCP, features — что уже умеет «Офис» и чем это проверить: "
+                "не жалуйтесь на закрытое, сначала сверьтесь.",
     }
     if args.get("id"):
         item = access.load(args["id"], content=False)
@@ -1238,7 +1459,7 @@ def create_folder(access: Access, args: dict[str, Any]) -> dict[str, Any]:
 
 _ID = {"type": "string", "description": "id материала (из list_items)"}
 _FOLDER = {"type": "string", "description": "id папки (из list_folders). Если ключу открыты только выбранные папки — обязателен"}
-_PAGE = {"section": {"type": "string", "description": "прочитать только раздел с этим заголовком (заметка и документ); список разделов — в outline"},
+_PAGE = {"section": {"type": "string", "description": "прочитать только раздел: id или путь из outline, либо название (заметка и документ)"},
          "offset": {"type": "integer", "minimum": 0, "description": "с какого символа (для длинных материалов, см. nextOffset)"},
          "max_chars": {"type": "integer", "minimum": 1000, "maximum": MAX_CHARS}}
 _DRY_RUN = {"dry_run": {"type": "boolean", "default": False, "description": "true — только diff и базовая версия, ничего не записывать"}}
@@ -1260,21 +1481,30 @@ _TABLE_OPERATION = {"type": "object", "properties": {
 
 TOOLS: list[dict[str, Any]] = [
     {"name": "list_items", "handler": list_items, "level": "read",
-     "description": "Материалы «Офиса», открытые этому ключу: заметки, документы, таблицы, презентации. Поиск по названию и тексту (слова в любых формах), фильтр по виду и папке. "
-                    "У найденных заметок и документов в matches — где нашлось: фрагмент, раздел и offset; читайте нужное место по read_item (section или offset), не весь материал.",
+     "description": "Материалы «Офиса», открытые этому ключу: заметки, документы, таблицы, презентации. Поиск по названию и тексту (слова в любых формах), scope сужает до названия или до текста. "
+                    "В matchedIn — где нашлось; у найденных заметок и документов в matches — фрагмент, раздел и offset; читайте нужное место по read_item (section или offset), не весь материал.",
      "inputSchema": {"type": "object", "properties": {
          "kind": {"type": "string", "enum": list(store.KINDS)},
          "query": {"type": "string", "description": "слова из названия или текста"},
+         "scope": {"type": "string", "enum": ["all", "title", "text"], "default": "all",
+                   "description": "all — название и текст; title — только название; text — только текст"},
          "folder_id": {"type": "string", "description": "только материалы этой папки"},
          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 25}, "offset": {"type": "integer", "minimum": 0}}}},
     {"name": "list_folders", "handler": list_folders, "level": "read",
      "description": "Папки, открытые этому ключу, с путём и числом материалов каждого вида.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "read_item", "handler": read_item, "level": "read",
-     "description": "Содержимое материала. Заметка возвращает названия вкладок; tab читает одну вкладку. Для таблицы доступны sheet, range и пагинация; ответ содержит hasMore/nextRange и формулы ячеек. "
-                    "Для edit_document используйте format=text. Страница — до 40 000 знаков; у длинных материалов в ответе outline (заголовки с offset): "
-                    "нужный раздел читайте по section или offset, а не весь материал заново; дальше — по nextOffset.",
+     "description": "Содержимое материала. mode=outline — только структура (заголовки и длины разделов) без текста: для длинного материала сначала он, потом section. "
+                    "Для заметки tab читает одну вкладку; для таблицы — sheet, range, пагинация, hasMore/nextRange и формулы; mode=outline у таблицы — листы и размеры. "
+                    "Для edit_document используйте format=text. С with_history=true у outline — автор и дата последней правки раздела (в пределах history_versions версий). "
+                    "У разделов есть стабильный id (путь заголовков и номер): section принимает id, путь или название, одноимённые без уточнения — ошибка. "
+                    "Страница — до 40 000 знаков; нужный раздел читайте по section или offset, дальше — по nextOffset.",
      "inputSchema": {"type": "object", "properties": {"id": _ID, "format": {"type": "string", "enum": ["markdown", "text"]},
+                                                     "mode": {"type": "string", "enum": ["content", "outline"], "default": "content",
+                                                              "description": "content — текст страницей; outline — только заголовки без текста"},
+                                                     "with_history": {"type": "boolean", "default": False,
+                                                                      "description": "у mode=outline: подписать разделы автором и датой последней правки"},
+                                                     "history_versions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
                                                      "tab": {"type": "string", "description": "название вкладки заметки"},
                                                      **_PAGE, **_TABLE_READ}, "required": ["id"]}},
     {"name": "resolve_item", "handler": resolve_item, "level": "read",
@@ -1405,6 +1635,43 @@ BY_NAME = {t["name"]: t for t in TOOLS}
 # Служебные инструменты, полезные любому ключу; остальные без app — инструменты «Офиса».
 GENERIC_TOOLS = {"capabilities", "tool_search", "batch"}
 OFFICE_TOOLS = {t["name"] for t in TOOLS if not t.get("app")} - GENERIC_TOOLS
+
+# Матрица возможностей для capabilities: не «какие инструменты есть», а «что уже умеет Офис и чем это проверить».
+# since/date — версия и дата появления; check — вызов, который доказывает возможность. Список живёт в коде, чтобы
+# документация и ответ агента не расходились.
+FEATURES: list[dict[str, Any]] = [
+    {"id": "outline", "title": "Структура без текста", "tools": ["read_item"], "since": "1.2.0", "date": "2026-12-09",
+     "check": 'read_item {"id": "…", "mode": "outline"}'},
+    {"id": "search_scope", "title": "Поиск только по названию или только по тексту", "tools": ["list_items"],
+     "since": "1.2.0", "date": "2026-12-09", "check": 'list_items {"query": "…", "scope": "title"}'},
+    {"id": "section_authors", "title": "Автор и дата последней правки раздела", "tools": ["read_item"],
+     "since": "1.2.0", "date": "2026-12-09",
+     "check": 'read_item {"id": "…", "mode": "outline", "with_history": true}'},
+    {"id": "live_matrix", "title": "Живая матрица возможностей с датой проверки", "tools": ["capabilities"],
+     "since": "1.2.0", "date": "2026-12-09", "check": "capabilities"},
+    {"id": "versions_restore", "title": "История версий, diff и откат", "tools": ["item_versions", "diff_item", "restore_item_version"],
+     "since": "1.0", "date": "2026-11-02", "check": "item_versions → diff_item → restore_item_version"},
+    {"id": "dry_run", "title": "Предпросмотр правки без записи", "tools": ["edit_note", "update_note", "edit_document", "update_document", "update_table", "restore_item_version"],
+     "since": "1.0", "date": "2026-11-02", "check": 'edit_note {"id": "…", "old_text": "…", "new_text": "…", "dry_run": true}'},
+    {"id": "table_ranges", "title": "Диапазоны и страницы таблиц", "tools": ["read_item"], "since": "1.0", "date": "2026-11-02",
+     "check": 'read_item {"id": "…", "sheet": "Лист1", "range": "A1:B20"}'},
+    {"id": "batch", "title": "Пакет вызовов и пакетные разрешения", "tools": ["batch", "request_permission"], "since": "1.0", "date": "2026-11-02",
+     "check": 'batch {"calls": [{"tool": "…", "arguments": {…}}]}'},
+    {"id": "doc_heading", "title": "Правка документа по заголовку", "tools": ["update_document"], "since": "1.0", "date": "2026-11-06",
+     "check": 'update_document {"id": "…", "mode": "replace_section", "heading": "…", "markdown": "…"}'},
+    {"id": "search_matches", "title": "Поиск с местом совпадения", "tools": ["list_items"], "since": "1.0", "date": "2026-11-06",
+     "check": 'list_items {"query": "…", "matches": true}'},
+    {"id": "changes_list", "title": "Лента изменений с курсором", "tools": ["changes_list"], "since": "1.0", "date": "2026-11-02",
+     "check": 'changes_list {"since": "2026-01-01T00:00:00+03:00"}'},
+    {"id": "tool_wordforms", "title": "Поиск инструментов по словоформам", "tools": ["tool_search"], "since": "1.0", "date": "2026-11-02",
+     "check": 'tool_search {"query": "права доступа материал"}'},
+    {"id": "open_now", "title": "Материалы, открытые у человека сейчас", "tools": ["capabilities"], "since": "1.0", "date": "2026-11-02",
+     "check": "capabilities → openNow"},
+    {"id": "table_ops", "title": "Несколько листов одной записью", "tools": ["update_table"], "since": "1.0", "date": "2026-11-02",
+     "check": 'update_table {"id": "…", "operations": [{"sheet": "…", "cells": […]}]}'},
+    {"id": "comments", "title": "Комментарии и ветки", "tools": ["list_comments", "add_comment", "resolve_comment"], "since": "1.0", "date": "2026-11-02",
+     "check": "list_comments → add_comment → resolve_comment"},
+]
 
 
 def _open(ctx: KeyContext, tool: dict[str, Any]) -> bool:
