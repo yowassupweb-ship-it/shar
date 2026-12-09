@@ -449,6 +449,7 @@ export const Composer = forwardRef<ComposerHandle, {
             <span className="ncore-agent-thumb" aria-hidden="true" />
             {agents.map((a, index) => (
               <button key={a.id} type="button" role="radio" aria-checked={a.id === agent?.id} className="ncore-agent" data-offline={!a.online || undefined}
+                data-no-press=""
                 aria-label={a.name} tabIndex={a.id === agent?.id || (!agent && index === 0) ? 0 : -1}
                 onContextMenu={(e) => { e.preventDefault(); setAgentMenu({ anchor: { x: e.clientX, y: e.clientY }, id: a.id }); }}
                 onClick={() => setPicked(optionOf(a))} title={a.online ? `Ответит ${a.name}` : `${a.name}: нода не на связи — ответ не придёт`}>

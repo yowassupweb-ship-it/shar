@@ -388,7 +388,7 @@
 .ncore-agent:not([aria-checked="true"]) .ncore-agent-name { display: none; }
 .ncore-agent-logo { flex: none; margin-left: 2px; color: var(--text-2); }
 .ncore-agent[aria-checked="true"] { color: var(--text-main); }
-.ncore-agent:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -2px; }
+.nx .ncore-agent:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -2px; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .ncore-agent-thumb { transition: none; } }
 .ncore-agent[aria-checked="true"] .ncore-agent-logo { color: var(--text-main); }
 .ncore-agent[data-off] { color: var(--text-muted); opacity: .65; }
