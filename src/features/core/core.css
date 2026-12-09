@@ -391,8 +391,8 @@
 .ncore-agent[data-offline] .ncore-agent-name { text-decoration: line-through; text-decoration-color: var(--text-muted); }
 @media (hover: hover) { .ncore-agent:not([aria-checked="true"]):hover { color: var(--text-main); } }
 .ncore-effort { display: inline-flex; align-items: center; color: var(--text-muted); }
-.ncore-effort > svg { margin: 0 -2px 0 6px; }
 .nx-select.ncore-picker { min-height: 30px; height: 30px; padding: 0 6px 0 9px; gap: 4px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.ncore-effort .nx-select-display > svg { flex: none; }
 @media (hover: hover) { .nx-select.ncore-picker:hover { background: var(--ncore-soft); color: var(--text-main); } }
 .ncore-connect { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--text-main); color: var(--surface-panel); font-size: var(--text-xs); font-weight: var(--weight-semibold); text-decoration: none; }
 @media (hover: hover) { .ncore-connect:hover { opacity: .88; } }

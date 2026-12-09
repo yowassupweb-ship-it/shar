@@ -10,13 +10,14 @@ export interface SelectGroup { label?: string; options: SelectOption[] }
  * заголовки групп, управление с клавиатуры (↑ ↓ Enter Esc). Список не уже своей кнопки.
  * `placeholder` показывается, пока значение не выбрано (пустая строка).
  */
-export function Select({ value, onChange, groups, label, placeholder, className, disabled, searchLabel, preferBelow, compactMenu }: {
+export function Select({ value, onChange, groups, label, placeholder, leadingIcon, className, disabled, searchLabel, preferBelow, compactMenu }: {
   value: string;
   onChange: (value: string) => void;
   groups: SelectGroup[];
   /** Название поля для скринридера и для меню. */
   label: string;
   placeholder?: string;
+  leadingIcon?: ReactNode;
   className?: string;
   disabled?: boolean;
   searchLabel?: string;
@@ -52,7 +53,7 @@ export function Select({ value, onChange, groups, label, placeholder, className,
         disabled={disabled}
         onClick={(e) => { if (anchor) close(); else setAnchor({ element: e.currentTarget, align: 'start', compactBelow: preferBelow }); }}
       >
-        <span className="nx-select-display">{current?.icon}<span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span></span>
+        <span className="nx-select-display">{leadingIcon ?? current?.icon}<span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span></span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       {anchor && (

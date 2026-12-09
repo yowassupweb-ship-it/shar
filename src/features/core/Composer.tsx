@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, CalendarDays, Check, Dumbbell, MoreHorizontal, Plus, ShieldCheck, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
+import { ArrowUp, CalendarDays, Check, MoreHorizontal, Plus, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
 import { clearAgentAttached, clearAgentForward, detachFromAgent, useAgentBridge, type AgentAttach, type AgentForward } from '@/shared/core/agentBridge';
@@ -9,6 +9,7 @@ import { paths } from '@/shared/navigation/routes';
 import { Select, type SelectGroup } from '@/shared/ui/Select';
 import { Sheet } from '@/shared/ui/overlay';
 import { effortOptions, effortTitle } from './effort';
+import { EffortIcon, PermissionsIcon } from './composerIcons';
 import { coreApi, type CoreAttachment, type CoreCatalog, type CoreContextItem, type CoreMessage } from './api';
 import { formatBytes } from './parts';
 import { BrandMark } from './brands';
@@ -364,14 +365,13 @@ export const Composer = forwardRef<ComposerHandle, {
           {/* Широко — нагрузка и режим разрешений на панели; узко — в «⋯» (контейнерный запрос в core.css). */}
           {!!catalog?.efforts.length && (
             <span className="ncore-effort ncore-wide" title={`${effortTitle(effortAgent)}: ${effortChoices.find((o) => o.value === effort)?.hint || 'как долго агент думает перед ответом'}`}>
-              <Select className="ncore-picker" label={effortTitle(effortAgent)} value={effort} onChange={setEffort} placeholder={effortChoices[0].label}
+              <Select className="ncore-picker" leadingIcon={<EffortIcon />} label={effortTitle(effortAgent)} value={effort} onChange={setEffort} placeholder={effortChoices[0].label}
                 groups={[{ options: effortChoices }]} />
             </span>
           )}
           {!noAgents && !!catalog?.modes?.length && (
             <span className="ncore-effort ncore-wide" title="Режим разрешений: что агент делает сам, а что — только с вашего «Разрешить»">
-              <ShieldCheck size={14} aria-hidden="true" />
-              <Select className="ncore-picker" label="Режим разрешений" value={catalog.mode || 'careful'} onChange={setMode}
+              <Select className="ncore-picker" leadingIcon={<PermissionsIcon />} label="Режим разрешений" value={catalog.mode || 'careful'} onChange={setMode}
                 groups={[{ options: catalog.modes.map((m) => ({ value: m.id, label: m.label })) }]} />
             </span>
           )}
@@ -392,12 +392,12 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
           {more && (
             <Menu anchor={more} label="Настройки ответа" onClose={() => setMore(null)} compact>
-              <div className="nx-menu-label ncore-menu-label" role="presentation"><Dumbbell size={12} aria-hidden="true" />{effortTitle(effortAgent)}</div>
+              <div className="nx-menu-label ncore-menu-label" role="presentation"><EffortIcon size={12} />{effortTitle(effortAgent)}</div>
               {effortChoices.map((o) => (
                 <MenuItem key={o.value || 'normal'} icon={effort === o.value ? <Check size={15} /> : <span className="ncore-menu-gap" />} onSelect={() => { setEffort(o.value); setMore(null); }}>{o.label}</MenuItem>
               ))}
               {!noAgents && !!catalog?.modes?.length && (<>
-                <div className="nx-menu-label ncore-menu-label" role="presentation"><ShieldCheck size={12} aria-hidden="true" />Разрешения</div>
+                <div className="nx-menu-label ncore-menu-label" role="presentation"><PermissionsIcon size={12} />Разрешения</div>
                 {catalog.modes.map((m) => (
                   <MenuItem key={m.id} icon={(catalog.mode || 'careful') === m.id ? <Check size={15} /> : <span className="ncore-menu-gap" />} onSelect={() => { setMode(m.id); setMore(null); }}>{m.label}</MenuItem>
                 ))}
