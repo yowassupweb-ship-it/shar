@@ -4,7 +4,7 @@ import { closeSpotlight, openSpotlight, useSpotlight } from './store';
 import { FileIcon, defaultStyles, type FileIconProps } from 'react-file-icon';
 import { thumbUrl } from '@/shared/ui/media';
 import { attachmentUrl } from '@/shared/ui/format';
-import { Clock, CornerDownLeft, FileText, Folder, RefreshCw, Shield, Trash2, X, Zap } from 'lucide-react';
+import { Bell, Clock, CornerDownLeft, FileText, Folder, RefreshCw, Settings, Shield, Star, Trash2, X, Zap } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { isImageIcon } from '@/shared/ui/CoreIcon';
 import {
@@ -17,7 +17,7 @@ import { navigate } from '@/shared/navigation/navigate';
 import { links, paths } from '@/shared/navigation/routes';
 import { myId } from '@/shared/session/session';
 import { Avatar } from '@/shared/ui/Avatar';
-import { SectionIcon, type SectionIconName } from '@/shared/ui/SectionIcon';
+import { SectionGlyph, type SectionGlyphId } from '@/shared/ui/SectionGlyphs';
 import { showToast } from '@/shared/ui/Toast';
 import { toggleCorePanel } from '@/features/core';
 import { clearVisits, forgetVisit, getVisits, onVisitsChanged, type Visit } from './history';
@@ -119,11 +119,11 @@ function fileGlyph(name: string, url?: string | null, isImage = IMAGE_NAME.test(
 /** Значок недавнего захода в файл или папку (подвид sub хранит цвет папки или адрес превью картинки). */
 const visitGlyph = (v: Visit): ReactNode => (v.kind === 'folder' ? folderGlyph(v.sub) : fileGlyph(v.title, v.sub?.startsWith('img|') ? v.sub.slice(4) : undefined, Boolean(v.sub?.startsWith('img|'))));
 
-/** Значок раздела — та же объёмная картинка, что в нижнем меню, а не контурная иконка. */
-const sec = (name: SectionIconName) => <SectionIcon name={name} size={26} />;
+/** Значок раздела — тот же контурный знак, что в нижнем меню и пустых состояниях. */
+const sec = (id: SectionGlyphId) => <SectionGlyph id={id} size={24} />;
 
 const VISIT_ICON: Record<string, ReactNode> = {
-  chat: sec('chats'), task: sec('todo'), file: sec('files'), folder: sec('files'), person: sec('contacts'),
+  chat: sec('chats'), task: sec('tasks'), file: sec('files'), folder: sec('files'), person: sec('contacts'),
 };
 
 function kindIcon(kind: keyof typeof KINDS): ReactNode {
@@ -152,16 +152,16 @@ function buildActions(isAdmin: boolean, tools: Tool[]): Action[] {
   const go = (path: string) => () => navigate(path);
   const sections: Action[] = [
     { id: 'go-chats', title: 'Чаты', subtitle: 'Перейти в раздел', words: 'chats messages сообщения переписка', icon: sec('chats'), run: go(paths.chats) },
-    { id: 'go-tasks', title: 'Задачи', subtitle: 'Перейти в раздел', words: 'tasks todo дела', icon: sec('todo'), run: go(paths.tasks) },
+    { id: 'go-tasks', title: 'Задачи', subtitle: 'Перейти в раздел', words: 'tasks todo дела', icon: sec('tasks'), run: go(paths.tasks) },
     { id: 'go-calendar', title: 'Календарь', subtitle: 'Перейти в раздел', words: 'calendar события встречи', icon: sec('calendar'), run: go(paths.calendar) },
     { id: 'go-contacts', title: 'Контакты', subtitle: 'Перейти в раздел', words: 'contacts люди сотрудники', icon: sec('contacts'), run: go(paths.contacts) },
     { id: 'go-files', title: 'Файлы', subtitle: 'Перейти в раздел', words: 'files облако диск', icon: sec('files'), run: go(paths.files) },
     { id: 'go-mail', title: 'Почта', subtitle: 'Перейти в раздел', words: 'mail email письма', icon: sec('mail'), run: go(paths.mail) },
     { id: 'go-office', title: 'Офис', subtitle: 'Заметки, документы, таблицы, презентации', words: 'office docs документы', icon: sec('office'), run: go(paths.office) },
-    { id: 'go-settings', title: 'Настройки', subtitle: 'Профиль, уведомления, внешний вид', words: 'settings параметры тема звук', icon: sec('menu'), run: go(paths.settings) },
-    { id: 'go-guide', title: 'Инструкция', subtitle: 'Как работать в Шаре', words: 'guide help помощь справка', icon: <FileText size={16} />, run: go(paths.guide) },
+    { id: 'go-settings', title: 'Настройки', subtitle: 'Профиль, уведомления, внешний вид', words: 'settings параметры тема звук', icon: <Settings size={22} />, run: go(paths.settings) },
+    { id: 'go-guide', title: 'Инструкция', subtitle: 'Как работать в Шаре', words: 'guide help помощь справка', icon: <FileText size={20} />, run: go(paths.guide) },
   ];
-  if (isAdmin) sections.push({ id: 'go-admin', title: 'Админка', subtitle: 'Пользователи, права, система', words: 'admin администрирование', icon: <Shield size={16} />, run: go(paths.admin) });
+  if (isAdmin) sections.push({ id: 'go-admin', title: 'Админка', subtitle: 'Пользователи, права, система', words: 'admin администрирование', icon: <Shield size={20} />, run: go(paths.admin) });
   const create: Action[] = KIND_LIST.map((k) => ({
     id: `new-${k.kind}`, title: k.newLabel, subtitle: 'Создать и открыть в «Офисе»', words: `new create создать ${k.kind} ${k.plural}`, icon: kindIcon(k.kind), run: () => { void createOffice(k.kind); },
   }));
@@ -261,8 +261,8 @@ function SpotlightDialog() {
     const chatIcon = (chatId: string): ReactNode | undefined => {
       const c = chats[chatId];
       if (!c) return undefined;
-      if (isNotifications(c)) return sec('uved');
-      if (isFavorites(c)) return sec('izb');
+      if (isNotifications(c)) return <Bell size={22} aria-hidden="true" />;
+      if (isFavorites(c)) return <Star size={22} aria-hidden="true" />;
       const other = isGroupChat(c) ? undefined : otherParticipant(c, me, users);
       return <Avatar name={chatTitle(c, me, users)} seed={String(c.id)} src={c.avatar || other?.avatar} person={!isGroupChat(c)} size={28} />;
     };
@@ -340,7 +340,7 @@ function SpotlightDialog() {
       if (!s) continue;
       out.push({
         key: `task:${t.id}`, group: 'Задачи', title: t.title, subtitle: t.completed || t.isCompleted ? 'Выполнена' : t.dueDate ? `до ${new Date(t.dueDate).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}` : 'Задача',
-        icon: sec('todo'), score: s + recencyBonus(`task:${t.id}`), run: open(() => navigate(links.task(t.id))),
+        icon: sec('tasks'), score: s + recencyBonus(`task:${t.id}`), run: open(() => navigate(links.task(t.id))),
       });
     }
 

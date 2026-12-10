@@ -407,7 +407,7 @@
 .ncore-suggest button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-main); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .ncore-suggest button[data-active] { background: var(--ncore-soft); }
 .ncore-suggest em { margin-left: auto; color: var(--text-muted); font-style: normal; font-size: var(--text-xs); }
-.ncore-reply-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 4px 4px 4px 10px; border-left: 2px solid var(--text-muted); color: var(--text-2); font-size: var(--text-sm); }
+.ncore-reply-bar { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0 0 4px; padding: 4px 4px 4px 10px; overflow: hidden; border-left: 2px solid var(--text-muted); color: var(--text-2); font-size: var(--text-sm); }
 .ncore-reply-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-drafts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
 .ncore-draft { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; overflow: hidden; padding: 4px 4px 4px 8px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--ncore-line); color: var(--text-2); font-size: var(--text-xs); }
