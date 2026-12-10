@@ -728,7 +728,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     return () => window.removeEventListener('keydown', onKey);
   }, [selection]);
 
-  // Выделение: двойной клик по сообщению начинает, дальше клики отмечают.
+  // Выделение сообщений: режим включается из меню «Выбрать», дальше клики отмечают нужные.
   const onClick = (e: React.MouseEvent) => {
     if (!selection) return;
     const target = e.target as HTMLElement;
@@ -738,15 +738,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     e.preventDefault();
     toggleSelected(chatId, String(msg.id));
   };
-  const onDoubleClick = (e: React.MouseEvent) => {
-    if (selection || notificationsChat) return;
-    const target = e.target as HTMLElement;
-    if (target.closest(INTERACTIVE) || !target.closest('.cxm-bubble')) return;
-    const msg = msgFrom(target);
-    if (!msg || msg._status) return;
-    window.getSelection()?.removeAllRanges();
-    setSelection({ chatId, ids: [String(msg.id)] });
-  };
+
 
   // ── Строки ────────────────────────────────────────────────────────────────
   const reads = useMemo(() => readMap(chat, thread, myId), [chat, thread, myId]);
@@ -952,7 +944,6 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         onScroll={onScroll}
         onContextMenu={onContextMenu}
         onClick={onClick}
-        onDoubleClick={onDoubleClick}
         role="log"
         aria-live="polite"
         aria-label="Сообщения"
