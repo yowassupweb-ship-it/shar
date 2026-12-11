@@ -27,19 +27,11 @@
       background: rgba(255, 255, 255, .97);
       box-shadow: 0 20px 60px rgba(15, 23, 42, .22), inset 0 1px 0 rgba(255,255,255,.8);
     }
-    /* Знак — один кадр, мягко «дышит» (масштаб и свечение), пока приложение грузится. */
+    /* Знак — живая SVG-анимация (атом): крутится сама, пока приложение грузится. */
     .logo {
-      width: 72px;
-      height: 72px;
+      width: 84px;
+      height: 84px;
       object-fit: contain;
-            animation: shar-logo-pulse 2200ms ease-in-out infinite;
-    }
-    @keyframes shar-logo-pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.06); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .logo { animation: none !important; }
     }
     .title { font-size: 19px; line-height: 1; font-weight: 700; letter-spacing: -.02em; }
     .status { min-height: 17px; color: #6b7280; font-size: 12px; }
@@ -72,7 +64,7 @@
 </head>
 <body>
   <main class="card">
-    <img class="logo" src="./splash-logo.png" alt="Shar OS" width="72" height="72">
+    <img class="logo" src="./splash-logo.svg" alt="Shar OS" width="84" height="84">
     <div class="title">Shar OS</div>
     <div class="status">Запуск рабочего пространства…</div>
     <div class="update-progress"><div class="update-progress-fill"></div></div>
