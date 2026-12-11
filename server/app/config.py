@@ -71,6 +71,18 @@ class Settings:
     # Переподписка соцсетей на новые события при старте — сетевые запросы к ВКонтакте и MAX (в тестах выключена).
     social_refresh: bool = True
 
+    # --- звонки (WebRTC P2P) ---
+    # STUN/TURN для установления прямого соединения. TURN-креды короткоживущие:
+    # логин = <срок>:<пользователь>, пароль = HMAC-SHA1(секрет, логин) в base64 —
+    # тот же расчёт, что делает coturn с use-auth-secret. Статическая пара —
+    # запасной путь для coturn без секрета (не держим её в ответе, если есть секрет).
+    stun_urls: tuple[str, ...] = ()
+    turn_urls: tuple[str, ...] = ()
+    turn_secret: str = ""
+    turn_user: str = ""
+    turn_password: str = ""
+    turn_ttl: int = 3600
+
     # --- лимиты ---
     max_upload_bytes: int = 200 * 1024 * 1024
     client_errors_max_bytes: int = 256 * 1024
@@ -104,6 +116,12 @@ class Settings:
             startup_maintenance=_flag("SHAR_STARTUP_MAINTENANCE", True),
             scheduled_jobs=_flag("SHAR_SCHEDULED_JOBS", True),
             social_refresh=_flag("SHAR_SOCIAL_REFRESH", True),
+            stun_urls=_csv("SHAR_STUN_URLS", ""),
+            turn_urls=_csv("SHAR_TURN_URLS", ""),
+            turn_secret=os.getenv("SHAR_TURN_SECRET", "").strip(),
+            turn_user=os.getenv("SHAR_TURN_USER", "").strip(),
+            turn_password=os.getenv("SHAR_TURN_PASSWORD", "").strip(),
+            turn_ttl=max(60, min(86400, int(os.getenv("SHAR_TURN_TTL", "3600")))),
             max_upload_bytes=int(os.getenv("SHAR_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024))),
         )
 

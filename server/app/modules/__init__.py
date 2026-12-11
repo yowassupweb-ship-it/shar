@@ -18,6 +18,7 @@ def _collect() -> list[APIRouter]:
     from app.modules.chats import scheduled as chats_scheduled
     from app.modules.calls import rooms as calls_rooms
     from app.modules.calls import signaling as calls_signaling
+    from app.modules.calls import ice as calls_ice
     from app.modules.chats import chat_notifications, chats, inline, messages, receipts
     from app.modules.cloud import router as cloud
     from app.modules.computer import router as computer
@@ -64,7 +65,7 @@ def _collect() -> list[APIRouter]:
 
     mods = [
         auth, users, departments, chats, messages, receipts, chat_notifications, inline,
-        realtime, calls_rooms, calls_signaling, mail_messages, mail_avatars, mail_folder_rules, mail_sync, accounts, mailboxes, email_chat_rules,
+        realtime, calls_rooms, calls_signaling, calls_ice, mail_messages, mail_avatars, mail_folder_rules, mail_sync, accounts, mailboxes, email_chat_rules,
         cloud, computer, contacts, uploads, avatars, backgrounds, stickers, calendar_workdays, calendar, todos_folders, todos_comments, todos, notifications, push, requests_mod, admin,
         client_errors, health, utm, og, chats_scheduled, leads, social, integrations, workspace_folders, workspace, workspace_public, search, birthdays,
         mcp_keys, mcp, core_chat, core_accounts, core_hidden, core_integrations, core_mcp_servers, core_memory, core_node, core_task_agent, core_tours, usage, studio,
