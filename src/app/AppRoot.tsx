@@ -7,6 +7,7 @@ import { availableTools } from '@/features/more/tools';
 import { startToolBadges, toolBadgesTotal, useToolBadges } from '@/features/more/toolBadges';
 import { addNavTool, removeNavTool } from '@/features/more/navTools';
 import { EventEditorHost } from '@/features/calendar';
+import CallLayer from '@/features/calls/CallLayer';
 import { BrowserPushService } from '@/shared/platform/push/browserPushService';
 import { OverlayHost } from '@/shared/ui/overlay';
 import { setNavigator } from '@/shared/navigation/navigate';
@@ -286,6 +287,8 @@ function Workspace({ me }: { me: User }) {
       {/* Быстрый чат: правый щелчок по «Чатам» в нижней полосе. В самом разделе «Чаты» он не нужен. */}
       {chatFrame && section.id !== 'chats' && <ChatFrame unread={unreadChats} />}
       <OverlayHost />
+      {/* Звонки живут в тех же токенах, что и весь Шар (.nx), но не в потоке раздела. */}
+      <div className="nx" style={{ display: 'contents' }}><CallLayer /></div>
       <LinkChooserHost />
       <SpotlightHost />
       <EventEditorHost />

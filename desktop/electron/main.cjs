@@ -1445,10 +1445,15 @@ let callWindowRef = null;
 // reporting it minimized immediately after creation, with no minimize ever
 // happening, which made the island take over instead of the window ever showing.
 let callWindowMinimized = false;
+// Последнее состояние, которое прислало само окно звонка. Окно присылает его
+// до/после сворачивания, а событие 'minimize' приходит позже — без буфера
+// островок показывал бы устаревшее «звонок идёт» даже во время разговора.
+let callIslandData = null;
 
 function createCallWindow(data) {
   callDebugLog(`createCallWindow called, data=${JSON.stringify(data)}, existingWindow=${!!(callWindowRef && !callWindowRef.isDestroyed())}`);
   if (callWindowRef && !callWindowRef.isDestroyed()) {
+    callIslandData = null;
     callWindowRef.webContents.send('call-data', data);
     if (callWindowMinimized) { callWindowRef.restore(); callWindowMinimized = false; }
     callWindowRef.focus();
@@ -1456,6 +1461,7 @@ function createCallWindow(data) {
   }
 
   callWindowMinimized = false;
+  callIslandData = null;
 
   callWindowRef = new BrowserWindow({
     width: 340,
@@ -1501,7 +1507,7 @@ function createCallWindow(data) {
     callDebugLog('native "minimize" event fired');
     callWindowMinimized = true;
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
-      mainWindowRef.webContents.send('call:island-update', {
+      mainWindowRef.webContents.send('call:island-update', callIslandData || {
         state: (data && data._currentCallState) || 'ringing-in',
         callerName: data ? data.callerName : '',
         callerInitials: data ? data.callerInitials : '?',
@@ -1514,6 +1520,7 @@ function createCallWindow(data) {
   // When restored → hide island
   callWindowRef.on('restore', () => {
     callWindowMinimized = false;
+    callIslandData = null;
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
       mainWindowRef.webContents.send('call:island-update', { state: null });
     }
@@ -1522,8 +1529,12 @@ function createCallWindow(data) {
   callWindowRef.on('closed', () => {
     callWindowRef = null;
     callWindowMinimized = false;
+    callIslandData = null;
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
       mainWindowRef.webContents.send('call:island-update', { state: null });
+      // Окно закрыли крестиком/Alt+F4 — приложение должно завершить звонок,
+      // а не остаться с «идущим» разговором без единого окна.
+      mainWindowRef.webContents.send('call:action-from-main', { type: 'closed' });
     }
   });
 
@@ -1537,6 +1548,7 @@ ipcMain.on('call:restore', () => {
   if (callWindowRef && !callWindowRef.isDestroyed()) {
     if (callWindowMinimized) { callWindowRef.restore(); callWindowMinimized = false; }
     callWindowRef.focus();
+    callIslandData = null;
   }
 });
 
@@ -1741,6 +1753,8 @@ ipcMain.on('call:window-minimize', () => {
 // call.html reports island state (for live timer updates while minimized)
 ipcMain.on('call:island-update', (_event, data) => {
   callDebugLog(`ipcMain 'call:island-update' from call.html: data=${JSON.stringify(data)}, callWindowMinimized=${callWindowMinimized}`);
+  // Запоминаем всегда: к моменту события 'minimize' это уже актуальное состояние.
+  callIslandData = data && data.state ? data : null;
   if (callWindowRef && !callWindowRef.isDestroyed() && callWindowMinimized) {
     if (mainWindowRef && !mainWindowRef.isDestroyed()) {
       mainWindowRef.webContents.send('call:island-update', data);
@@ -1795,9 +1809,14 @@ ipcMain.on('call:island-action', (_event, action) => {
     if (callWindowRef && !callWindowRef.isDestroyed()) {
       if (callWindowMinimized) { callWindowRef.restore(); callWindowMinimized = false; }
       callWindowRef.focus();
+      callIslandData = null;
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        mainWindowRef.webContents.send('call:island-update', { state: null });
+      }
       callWindowRef.webContents.send('call:answer-from-island');
     }
   } else if (action === 'hangup') {
+    callIslandData = null;
     if (callWindowRef && !callWindowRef.isDestroyed()) {
       callWindowRef.webContents.send('call:force-hangup');
       callWindowRef.close();

@@ -12,7 +12,8 @@ class CallSignalBody(BaseModel):
     # them, just forwards payload to toUserIds over the WS/Redis push channel.
     type: str
     callId: str
-    fromUserId: str
+    # От чьего имени сигнал, решает сессия: поле можно не присылать.
+    fromUserId: str = ""
     fromUserName: Optional[str] = None
     chatId: str
     callType: Optional[str] = None  # 'voice' | 'video'

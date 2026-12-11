@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, UserMinus, UserPlus, Video, X,
+  Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, Phone, UserMinus, UserPlus, Video, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import type { User } from '@/shared/types/chat';
@@ -15,6 +15,7 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { attachmentUrl, lastSeenText, plural } from '@/shared/ui/format';
 import { askConfirm } from '@/shared/ui/overlay';
 import { createChat, toggleMute } from './actions';
+import { useCallStore } from '@/features/calls/store';
 import { FileCard } from './timeline/content';
 import { absolute, links as routeLinks } from '@/shared/navigation/routes';
 import {
@@ -72,6 +73,8 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
   const muted = Boolean(chat && isMuted(chat, uid));
   const canManage = group && String(chat?.creatorId ?? '') === uid;
   const photo = attachmentUrl(chat?.avatar || other?.avatar || '');
+  const inCall = useCallStore((s) => s.phase !== 'idle');
+  const startCall = useCallStore((s) => s.startCall);
 
   const [tab, setTab] = useState<Tab>(group ? 'members' : 'media');
   const [media, setMedia] = useState<Entry[] | null>(null);
@@ -287,6 +290,28 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
           <button type="button" className="cxf-action" onClick={onSearch}>
             <span className="cxf-action-icon"><SearchIcon size={18} /></span><span>Поиск</span>
           </button>
+          {other && !favorites && !group && (
+            <>
+              <button
+                type="button"
+                className="cxf-action"
+                disabled={inCall}
+                title={inCall ? 'Вы уже в звонке' : 'Позвонить'}
+                onClick={() => void startCall(chatId, String(other.id), 'voice')}
+              >
+                <span className="cxf-action-icon"><Phone size={18} /></span><span>Звонок</span>
+              </button>
+              <button
+                type="button"
+                className="cxf-action"
+                disabled={inCall}
+                title={inCall ? 'Вы уже в звонке' : 'Видеозвонок'}
+                onClick={() => void startCall(chatId, String(other.id), 'video')}
+              >
+                <span className="cxf-action-icon"><Video size={18} /></span><span>Видео</span>
+              </button>
+            </>
+          )}
           {!favorites && (
             <button type="button" className="cxf-action" aria-pressed={muted} onClick={() => void toggleMute(chatId)} aria-label={muted ? 'Включить звук' : 'Выключить звук'}>
               <span className="cxf-action-icon">{muted ? <BellOff size={18} /> : <Bell size={18} />}</span><span>{muted ? 'Без звука' : 'Звук'}</span>
