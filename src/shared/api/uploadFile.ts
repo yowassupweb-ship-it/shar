@@ -6,6 +6,14 @@ export interface UploadResult {
   storage?: string;
 }
 
+/** Ошибка загрузки с кодом ответа: по нему отличаем «слишком большой» от сбоя сети. */
+export class UploadError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = 'UploadError';
+  }
+}
+
 export function uploadFileWithProgress(
   file: File,
   onProgress: (progress: number) => void,
@@ -15,7 +23,9 @@ export function uploadFileWithProgress(
     formData.append('file', file);
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
+    // origin=chat: сервер запоминает такие загрузки и сам убирает те, что так и
+    // не попали в сообщение (черновик бросили, вкладку закрыли).
+    xhr.open('POST', '/api/upload?origin=chat');
 
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) return;
@@ -33,12 +43,12 @@ export function uploadFileWithProgress(
           reject(new Error('Invalid upload response'));
         }
       } else {
-        reject(new Error(`Upload failed: ${xhr.status}`));
+        reject(new UploadError(`Upload failed: ${xhr.status}`, xhr.status));
       }
     };
 
-    xhr.onerror = () => reject(new Error('Upload network error'));
-    xhr.onabort = () => reject(new Error('Upload aborted'));
+    xhr.onerror = () => reject(new UploadError('Upload network error'));
+    xhr.onabort = () => reject(new UploadError('Upload aborted'));
 
     xhr.send(formData);
   });

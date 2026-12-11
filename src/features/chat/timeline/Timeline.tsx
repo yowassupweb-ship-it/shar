@@ -804,7 +804,9 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       if (lastReadOwn && m === lastReadOwn) {
         out.push(<ReadStatus key={`r${m._key}`} m={m} reads={reads} users={users} onOpen={() => setReadersOf(String(m.id))} />);
       }
-      if (lastOwn && m === lastOwn && m !== lastReadOwn) {
+      // Неудавшееся сообщение показывает повтор всегда, а не только когда оно последнее:
+      // после частичной отправки вслед за ним уже стоит доставленное сообщение.
+      if (m._status === 'failed' || (lastOwn && m === lastOwn && m !== lastReadOwn)) {
         out.push(<SendStatus key={`s${m._key}`} m={m} />);
       }
     });

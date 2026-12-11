@@ -107,6 +107,10 @@ async def run(settings: Settings):
     tasks.append(asyncio.create_task(birthday_loop(), name="birthdays"))
     # Отложенные сообщения — тоже новая задача; одну строку берёт один процесс (см. chats.scheduled).
     tasks.append(asyncio.create_task(scheduled_loop(), name="scheduled-messages"))
+    # Брошенные загрузки чата (файл доехал, а сообщение так и не отправили) — тихая уборка.
+    from app.modules.files.uploads import cleanup_loop as uploads_cleanup_loop
+
+    tasks.append(asyncio.create_task(uploads_cleanup_loop(), name="uploads-cleanup"))
     from app.modules.core_agents.schedules import schedule_loop
 
     tasks.append(asyncio.create_task(schedule_loop(), name="core-agent-schedules"))

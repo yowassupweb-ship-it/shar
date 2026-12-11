@@ -32,6 +32,10 @@ export type Att = {
   url: string; name?: string; type?: string; mimeType?: string; size?: number;
   width?: number; height?: number; duration?: number; peaks?: number[];
   _previewUrl?: string;
+  /** Процент загрузки файла на сервер (пока не дошёл). */
+  _uploadProgress?: number;
+  /** Почему файл не загрузился — показываем вместо размера. */
+  _uploadError?: string;
 };
 
 const AUDIO_RE = /\.(mp3|wav|ogg|m4a|aac|flac|opus)(\?|$)/i;
@@ -292,6 +296,20 @@ function Photo({ att, style, width, onOpen, className }: {
 const ratioOf = (a: Att, fallback: number) => knownRatio(a.url)
   || (a.width && a.height ? a.width / a.height : fallback);
 
+/** Процент загрузки поверх фото — как в Telegram: видно, что файл ещё уходит. */
+function UploadBadge({ att }: { att: Att }) {
+  if (att._uploadError) {
+    return <span className="cxm-upload-badge" data-error="true" title={att._uploadError}>Не загрузилось</span>;
+  }
+  if (att._uploadProgress === undefined || att._uploadProgress >= 100) return null;
+  const pct = Math.max(0, Math.min(99, Math.round(att._uploadProgress)));
+  return (
+    <span className="cxm-upload-badge" role="status" aria-label={`Загрузка ${pct}%`}>
+      <span className="cxm-upload-badge-value">{pct}%</span>
+    </span>
+  );
+}
+
 export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
   images: Att[]; videos: Att[]; maxWidth: number; maxHeight: number; onOpen: (url: string, all: string[]) => void;
 }) {
@@ -304,14 +322,17 @@ export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
     let h = w / r;
     if (h > maxHeight) { h = maxHeight; w = h * r; }
     photos = (
-      <Photo
-        att={images[0]}
-        className="cxm-photo-single"
-        // aspect-ratio держит место до загрузки там, где высота считается сама (фото с подписью).
-        style={{ width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), aspectRatio: String(r) }}
-        width={Math.max(1, Math.round(w))}
-        onOpen={() => onOpen(images[0].url, all)}
-      />
+      <>
+        <Photo
+          att={images[0]}
+          className="cxm-photo-single"
+          // aspect-ratio держит место до загрузки там, где высота считается сама (фото с подписью).
+          style={{ width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)), aspectRatio: String(r) }}
+          width={Math.max(1, Math.round(w))}
+          onOpen={() => onOpen(images[0].url, all)}
+        />
+        <UploadBadge att={images[0]} />
+      </>
     );
   } else if (images.length > 1) {
     const layout = computeAlbumLayout(ratios, maxWidth, 2, maxHeight);
@@ -323,6 +344,7 @@ export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
           return (
             <div key={img.url + i} className="cxm-album-cell" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
               <Photo att={img} className="cxm-photo-fill" width={Math.round(b.w)} onOpen={() => onOpen(img.url, all)} />
+              <UploadBadge att={img} />
               {i === 3 && images.length > 4 && <span className="cxm-album-more">+{images.length - 4}</span>}
             </div>
           );
@@ -519,33 +541,64 @@ function fmtSize(b?: number): string {
   return `${(b / 1048576).toFixed(1).replace('.', ',')} МБ`;
 }
 
+/** Круговой индикатор загрузки вокруг значка файла — как в Telegram. */
+function UploadRing({ pct }: { pct: number }) {
+  const value = Math.max(0, Math.min(99, Math.round(pct)));
+  const r = 15;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg className="cxm-upload-ring" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label={`Загрузка ${value}%`}>
+      <circle className="cxm-upload-ring-track" cx="18" cy="18" r={r} />
+      <circle
+        className="cxm-upload-ring-value"
+        cx="18" cy="18" r={r}
+        strokeDasharray={c}
+        strokeDashoffset={c * (1 - value / 100)}
+        transform="rotate(-90 18 18)"
+      />
+    </svg>
+  );
+}
+
 /**
  * Файл в переписке: значок формата (тот же набор, что в «Файлах»), имя, размер. Нажатие на карточку — выбор: просмотр,
  * открыть копию в редакторе Шара, сохранить в «Файлы» или на устройство (то же меню, что у вложений в почте).
  * Справа — быстрая кнопка просмотра в боковой панели у файлов, которые она умеет показать.
+ *
+ * Пока файл уходит на сервер, вместо размера — его собственный процент и кольцо
+ * вокруг значка. Не загрузился — вместо размера причина, а не общее «Не доставлено».
  */
 export function FileCard({ att }: { att: Att }) {
   const name = att.name || decodeURIComponent(att.url.split('/').pop() || 'Файл');
   const viewable = viewKindOf(name) !== null;
+  const uploading = att._uploadProgress !== undefined && att._uploadProgress < 100 && !att._uploadError;
+  const pct = Math.max(0, Math.min(99, Math.round(att._uploadProgress ?? 0)));
   const view = () => openDocument({ url: att.url, name, size: att.size });
   const menu = useAttachmentMenu({ url: att.url, name, size: att.size }, { onView: view });
   const card = (
     <button
       type="button"
       className="cxm-file"
+      data-uploading={uploading ? 'true' : undefined}
+      data-failed={att._uploadError ? 'true' : undefined}
       aria-haspopup="menu"
-      title="Действия с файлом"
-      onClick={(e) => menu.open({ element: e.currentTarget, align: 'start' })}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); menu.open({ x: e.clientX, y: e.clientY }); }}
+      title={att._uploadError || 'Действия с файлом'}
+      onClick={(e) => { if (uploading) return; menu.open({ element: e.currentTarget, align: 'start' }); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!uploading) menu.open({ x: e.clientX, y: e.clientY }); }}
     >
-      <span className="cxm-file-ext"><FileGlyph name={name} kind={kindOf(name)} size="sm" /></span>
+      <span className="cxm-file-ext">
+        <FileGlyph name={name} kind={kindOf(name)} size="sm" />
+        {uploading && <UploadRing pct={pct} />}
+      </span>
       <span className="cxm-file-text">
         <b>{name}</b>
-        <span>{fmtSize(att.size)}</span>
+        <span className="cxm-file-sub" data-failed={att._uploadError ? 'true' : undefined} data-uploading={uploading ? 'true' : undefined}>
+          {att._uploadError ? att._uploadError : uploading ? `Загрузка ${pct}%` : fmtSize(att.size)}
+        </span>
       </span>
     </button>
   );
-  if (!viewable) return <>{card}{menu.node}</>;
+  if (!viewable || uploading || att._uploadError) return <>{card}{menu.node}</>;
   return (
     <div className="cxm-file-wrap" style={{ '--file-actions': 1 } as React.CSSProperties}>
       {card}

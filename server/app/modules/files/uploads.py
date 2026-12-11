@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Optional
+from typing import List, Optional, Sequence
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -16,6 +18,8 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
+from app.core import schema
+from app.core.db import db
 from app.core.security import Identity, current_identity
 from app.core.storage import (
     UPLOAD_DIR,
@@ -31,6 +35,157 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 _PHOTO_WARMUP = BoundedSemaphore(2)
 _PHOTO_WARMUP_MAX_BYTES = 24 * 1024 * 1024
+
+# Реестр загрузок: кто и когда загрузил файл и попал ли он в сообщение. Нужен,
+# чтобы убирать «сирот» — файлы, которые до сервера дошли, а в чат так и не ушли
+# (вкладку закрыли, черновик бросили). Чужие и уже использованные не трогаем.
+schema.register("uploads", """
+CREATE TABLE IF NOT EXISTS uploads (
+    name       TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    size       BIGINT NOT NULL DEFAULT 0,
+    mime       TEXT NOT NULL DEFAULT '',
+    origin     TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    used_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_uploads_user ON uploads(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_uploads_orphans ON uploads(created_at) WHERE used_at IS NULL;
+""")
+
+_ORPHAN_DAYS = 30
+_UPLOAD_URL_RE = re.compile(r"/api/uploads/([^/?#]+)")
+
+
+def _uploads_ready() -> bool:
+    from app.modules.workspace.store import table_ready
+
+    return table_ready("uploads")
+
+
+def upload_names(urls: Sequence[str]) -> List[str]:
+    """Имена наших загрузок из ссылок /api/uploads/…; чужие адреса и пути отбрасываем."""
+    names: List[str] = []
+    for url in urls or []:
+        match = _UPLOAD_URL_RE.search(str(url))
+        name = match.group(1) if match else ""
+        if name and is_upload_name(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def record_upload(name: str, user_id: str, size: int, mime: Optional[str], origin: Optional[str]) -> None:
+    """Запомнить загрузку. Реестр — подсказка для уборки, поэтому его сбой не отменяет саму загрузку."""
+    if not _uploads_ready():
+        return
+    try:
+        db.conn.execute_query(
+            "INSERT INTO uploads (name, user_id, size, mime, origin) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (name) DO NOTHING",
+            (name, str(user_id), int(size or 0), (mime or "")[:120], (origin or "")[:40]),
+        )
+    except Exception:
+        logger.warning("[Upload] не записал загрузку %s в реестр", name, exc_info=True)
+
+
+def mark_uploads_used(attachments: Optional[Sequence[dict]]) -> None:
+    """Файл попал в сообщение — он больше не сирота. Ошибка здесь не должна ломать отправку."""
+    urls = [str((a or {}).get("url") or "") for a in (attachments or []) if isinstance(a, dict)]
+    names = upload_names(urls)
+    if not names or not _uploads_ready():
+        return
+    try:
+        db.conn.execute_query(
+            "UPDATE uploads SET used_at = now() WHERE used_at IS NULL AND name = ANY(%s)", (names,)
+        )
+    except Exception:
+        logger.warning("[Upload] не отметил использованные загрузки", exc_info=True)
+
+
+def _in_messages(name: str) -> bool:
+    """Страховка перед удалением: файл мог попасть в сообщение, а отметка — не дойти."""
+    try:
+        return bool(db.conn.fetch_one("SELECT 1 FROM messages WHERE attachments::text LIKE %s LIMIT 1", (f"%{name}%",)))
+    except Exception:
+        return True  # не знаем — оставляем файл
+
+
+def _delete_upload_file(name: str) -> None:
+    """Удалить сам файл и его превью (S3 или локальный диск)."""
+    try:
+        if s3_storage.enabled:
+            s3_storage.delete_object(f"uploads/{name}")
+            for width in (320, 640):
+                try:
+                    s3_storage.delete_object(media_thumbs.cache_key(name, width))
+                except Exception:
+                    pass
+        else:
+            (UPLOAD_DIR / "uploads" / name).unlink(missing_ok=True)
+            for width in (320, 640):
+                (UPLOAD_DIR / media_thumbs.cache_key(name, width)).unlink(missing_ok=True)
+    except Exception:
+        logger.warning("[Upload] не удалось удалить файл %s", name, exc_info=True)
+
+
+def _drop_orphans(names: Sequence[str], user_id: Optional[str] = None) -> int:
+    """Удалить загрузки, которые не попали в сообщение. user_id — только свои."""
+    if not names or not _uploads_ready():
+        return 0
+    removed = 0
+    for name in names:
+        try:
+            if user_id is None:
+                row = db.conn.fetch_one(
+                    "SELECT name FROM uploads WHERE name = %s AND used_at IS NULL", (name,)
+                )
+            else:
+                # Черновик чата: только загрузки самого чата, файлы «Файлов» и Офиса не трогаем.
+                row = db.conn.fetch_one(
+                    "SELECT name FROM uploads WHERE name = %s AND user_id = %s AND used_at IS NULL AND origin = 'chat'",
+                    (name, str(user_id)),
+                )
+            if not row or _in_messages(name):
+                continue
+            db.conn.execute_query("DELETE FROM uploads WHERE name = %s", (name,))
+            _delete_upload_file(name)
+            removed += 1
+        except Exception:
+            logger.warning("[Upload] не удалось убрать сироту %s", name, exc_info=True)
+    return removed
+
+
+def sweep_orphan_uploads(days: int = _ORPHAN_DAYS, limit: int = 500) -> int:
+    """Убрать брошенные загрузки чата: они не попали ни в одно сообщение и лежат дольше срока."""
+    if not _uploads_ready():
+        return 0
+    try:
+        rows = db.conn.fetch_all(
+            "SELECT name FROM uploads WHERE used_at IS NULL AND origin = 'chat' "
+            "AND created_at < now() - make_interval(days => %s) ORDER BY created_at LIMIT %s",
+            (int(days), int(limit)),
+        )
+    except Exception:
+        logger.warning("[Upload] не смог выбрать сирот", exc_info=True)
+        return 0
+    return _drop_orphans([str(row["name"]) for row in rows or []])
+
+
+async def cleanup_loop() -> None:
+    """Раз в несколько часов — тихая уборка. Первый проход не на старте: даём сервису подняться."""
+    await asyncio.sleep(10 * 60)
+    while True:
+        try:
+            removed = await run_in_threadpool(sweep_orphan_uploads)
+            if removed:
+                logger.info("[Upload] убрал осиротевшие загрузки: %s", removed)
+        except Exception:
+            logger.warning("[Upload] уборка сирот не удалась", exc_info=True)
+        await asyncio.sleep(6 * 3600)
+
+
+class DiscardUploads(BaseModel):
+    urls: List[str] = []
 
 
 def _get_upload_size(upload: UploadFile) -> int:
@@ -141,7 +296,7 @@ async def _read_limited(file: UploadFile) -> bytes:
 
 
 @router.post("/api/upload")
-async def upload_file(background: BackgroundTasks, file: UploadFile = File(...), me: Identity = Depends(current_identity)):
+async def upload_file(request: Request, background: BackgroundTasks, file: UploadFile = File(...), me: Identity = Depends(current_identity)):
     """Загрузка файла в S3 или на локальный диск, если S3 не настроен."""
     orig_filename = file.filename or ""
     content = await _read_limited(file)
@@ -154,9 +309,20 @@ async def upload_file(background: BackgroundTasks, file: UploadFile = File(...),
 
     result = await run_in_threadpool(save_upload_bytes, effective_filename, content, content_type, me.user_id)
     name = Path(result["key"]).name
+    record_upload(name, me.user_id, len(content), content_type, request.query_params.get("origin"))
     if len(content) <= _PHOTO_WARMUP_MAX_BYTES and media_thumbs.available() and media_thumbs.is_thumbnailable(name):
         background.add_task(_warm_photo, name, content)
     return result
+
+
+@router.post("/api/uploads/discard")
+def discard_uploads(body: DiscardUploads, me: Identity = Depends(current_identity)):
+    """Убрать свои загрузки, которые так и не попали в сообщение (удалённый черновик).
+
+    Только свои, только неиспользованные и только если файла нет ни в одном
+    сообщении — чужую переписку этим запросом не тронуть."""
+    deleted = _drop_orphans(upload_names(body.urls), user_id=me.user_id)
+    return {"deleted": deleted}
 
 
 def save_upload_bytes(effective_filename: str, content: bytes, content_type: Optional[str], user_id: str) -> dict:

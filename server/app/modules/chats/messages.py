@@ -240,6 +240,13 @@ def send_message(chat_id: str, message_data: MessageCreate, background_tasks: Ba
         # vanished the next time anyone reloaded the chat.
         raise HTTPException(status_code=500, detail="Failed to save message")
 
+    # Файл доехал до сообщения — снимаем с него статус «сироты» (уборка его больше не тронет).
+    # В фоне: отметка не должна задерживать ответ отправителю.
+    if message_data.attachments:
+        from app.modules.files.uploads import mark_uploads_used
+
+        background_tasks.add_task(mark_uploads_used, message_data.attachments)
+
     # Pre-build camelCase response from new_message (avoid recursive snake_to_camel on full row)
     msg_id = new_message["id"]
     camel_msg = {

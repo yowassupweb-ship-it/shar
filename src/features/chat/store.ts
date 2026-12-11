@@ -63,8 +63,10 @@ export interface OutAttachment {
   duration?: number;
   peaks?: number[];
   mimeType?: string;
-  /** Только на экране: процент загрузки, пока файл не дошёл. */
+  /** Только на экране: процент загрузки этого файла, пока он не дошёл. */
   _uploadProgress?: number;
+  /** Только на экране: почему файл не загрузился (показываем рядом с именем). */
+  _uploadError?: string;
   /** Локальный preview живёт до перезагрузки и не даёт изображению мигнуть при смене URL после upload. */
   _previewUrl?: string;
 }
@@ -967,6 +969,7 @@ interface PendingUpload {
 }
 
 const pendingFiles = new Map<string, PendingUpload>();
+const uploadingNow = new Set<string>();
 
 function kindOf(file: File): string {
   if (file.type.startsWith('image/')) return 'image';
@@ -996,21 +999,35 @@ function pingUploading(chatId: string, kind: 'file' | 'voice', force = false) {
 }
 
 // Прогресс загрузки: сеть присылает события десятки раз в секунду, а каждое
-// обновление пересобирает ленту. Рисуем не чаще раза в кадр — последнее значение.
-const progressQueue = new Map<string, { chatId: string; pct: number }>();
+// обновление пересобирает ленту. Рисуем не чаще раза в кадр — последнее значение
+// по каждому файлу: в пачке у файлов разная скорость, и общий процент врёт.
+const progressQueue = new Map<string, { chatId: string; values: Map<number, number> }>();
 let progressFrame = 0;
-function setUploadProgress(chatId: string, nonce: string, pct: number) {
-  progressQueue.set(nonce, { chatId, pct });
+function setUploadProgress(chatId: string, nonce: string, index: number, pct: number) {
+  let item = progressQueue.get(nonce);
+  if (!item) { item = { chatId, values: new Map() }; progressQueue.set(nonce, item); }
+  item.values.set(index, pct);
   if (progressFrame) return;
   progressFrame = requestAnimationFrame(() => {
     progressFrame = 0;
     const batch = Array.from(progressQueue.entries());
     progressQueue.clear();
-    for (const [id, { chatId: cid, pct: value }] of batch) {
+    for (const [id, { chatId: cid, values }] of batch) {
+      // Держим процент и в самом задании: следующая синхронизация черновика
+      // (после соседнего файла) не должна откатывать уже показанный прогресс.
+      const job = pendingFiles.get(id);
+      if (job) {
+        for (const [index, pct] of values) {
+          const att = job.attachments[index];
+          if (att && !UPLOADED_URL.test(att.url)) job.attachments[index] = { ...att, _uploadProgress: pct };
+        }
+      }
       patchThread(cid, (t) => {
         const m = t.byId[id];
         if (!m) return t;
-        const attachments = (m.attachments || []).map((a) => ({ ...a, _uploadProgress: value }));
+        const attachments = (m.attachments || []).map((a, i) => (
+          values.has(i) ? { ...a, _uploadProgress: values.get(i) } : a
+        ));
         return { ...t, byId: { ...t.byId, [id]: { ...m, attachments } } };
       });
     }
@@ -1052,48 +1069,149 @@ function releaseJob(nonce: string) {
   pendingFiles.delete(nonce);
 }
 
-async function uploadAndSend(nonce: string, job: PendingUpload) {
+/** Уже сохранённый на сервере файл: повтор его не перезаливает. */
+const UPLOADED_URL = /^\/api\/uploads\//;
+
+function setMsgStatus(chatId: string, nonce: string, status: SendStatus) {
+  patchThread(chatId, (t) => (t.byId[nonce] ? { ...t, byId: { ...t.byId, [nonce]: { ...t.byId[nonce], _status: status } } } : t));
+}
+
+/** Показать на экране текущее состояние файлов черновика (прогресс, ошибка, адрес). */
+function syncJobDraft(nonce: string, job: PendingUpload) {
+  patchThread(job.chatId, (t) => {
+    const draft = t.byId[nonce];
+    if (!draft) return t;
+    return { ...t, byId: { ...t.byId, [nonce]: { ...draft, attachments: job.attachments.map((a) => ({ ...a })) } } };
+  });
+}
+
+/** Проверить, что файл вообще читается: у сетевой папки доступ мог пропасть. */
+async function canReadFile(file: File): Promise<boolean> {
+  try { await file.slice(0, Math.min(file.size, 64 * 1024)).arrayBuffer(); return true; }
+  catch { return false; }
+}
+
+/**
+ * Что сказать человеку про незагруженный файл. Браузер не отдаёт код причины,
+ * поэтому различаем по ответу сервера и по тому, читается ли файл сейчас:
+ * читается — он изменился после выбора (Chrome такой отказывается слать),
+ * не читается — файла нет или к нему нет доступа.
+ */
+async function uploadFailureText(err: unknown, file: File): Promise<string> {
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 413) return 'Файл слишком большой';
+  if (status && status >= 500) return 'Сервер не принял файл — попробуйте ещё раз';
+  if (status) return `Не удалось загрузить файл (ошибка ${status})`;
+  return (await canReadFile(file))
+    ? 'Файл изменился на диске — прикрепите заново'
+    : 'Нет доступа к файлу';
+}
+
+/** Один файл: загрузка, свой процент, своя ошибка. Уже загруженный не трогаем. */
+async function uploadOne(nonce: string, job: PendingUpload, index: number): Promise<boolean> {
   const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
+  const file = job.files[index];
+  const att = job.attachments[index];
+  if (UPLOADED_URL.test(att.url)) return true;
+  job.attachments[index] = { ...att, _uploadProgress: 0, _uploadError: undefined };
+  syncJobDraft(nonce, job);
+  try {
+    if (!(await canReadFile(file))) throw new Error('unreadable');
+    const res = await uploadFileWithProgress(file, (pct) => {
+      setUploadProgress(job.chatId, nonce, index, pct);
+      pingUploading(job.chatId, att.type === 'voice' ? 'voice' : 'file');
+    });
+    const rest = withoutUploadProgress(job.attachments[index]);
+    job.attachments[index] = {
+      ...rest,
+      ...(await imageSize(file)),
+      url: res.url,
+      _uploadProgress: undefined,
+      _uploadError: undefined,
+      ...(rest.type === 'image' && rest.url.startsWith('blob:') ? { _previewUrl: rest.url } : {}),
+    };
+    syncJobDraft(nonce, job);
+    return true;
+  } catch (err) {
+    job.attachments[index] = {
+      ...job.attachments[index],
+      _uploadProgress: undefined,
+      _uploadError: await uploadFailureText(err, file),
+    };
+    syncJobDraft(nonce, job);
+    return false;
+  }
+}
+
+/**
+ * Оставшиеся файлы — отдельным неудавшимся черновиком. Так видно, что именно
+ * не ушло, и «отправить ещё раз» повторяет только их, а не всю пачку.
+ */
+function spawnFailedDraft(chatId: string, pairs: { file: File; att: OutAttachment }[]) {
+  if (!pairs.length || !get().me) return;
+  try {
+    const nonce = crypto.randomUUID();
+    const job: PendingUpload = {
+      chatId,
+      files: pairs.map((p) => p.file),
+      attachments: pairs.map((p) => ({ ...p.att, _uploadProgress: undefined })),
+      content: '',
+      createdAt: new Date().toISOString(),
+    };
+    pendingFiles.set(nonce, job);
+    const draft = draftMessage({
+      chatId, nonce, content: '', createdAt: job.createdAt, attempts: 0, attachments: job.attachments,
+    }, 'failed');
+    patchThread(chatId, (t) => insertDraft(t, draft));
+    touchPreview(chatId, draft);
+  } catch {
+    // Черновик не появился — само сообщение с дошедшими файлами уже в очереди, его не ломаем.
+  }
+}
+
+async function uploadAndSend(nonce: string, job: PendingUpload) {
+  // Двойной щелчок по «отправить ещё раз» не должен запускать вторую пачку тех же файлов.
+  if (uploadingNow.has(nonce)) return;
+  uploadingNow.add(nonce);
   const voice = job.attachments.some((a) => a.type === 'voice');
-  patchThread(job.chatId, (t) => (t.byId[nonce] ? { ...t, byId: { ...t.byId, [nonce]: { ...t.byId[nonce], _status: 'sending' } } } : t));
+  setMsgStatus(job.chatId, nonce, 'sending');
   pingUploading(job.chatId, voice ? 'voice' : 'file', true);
   try {
-    const progress = job.files.map(() => 0);
-    const dimensions = job.files.map((file) => imageSize(file));
-    const uploaded = await Promise.all(job.files.map(async (file, i) => {
-      const res = await uploadFileWithProgress(file, (pct) => {
-        progress[i] = pct;
-        pingUploading(job.chatId, voice ? 'voice' : 'file');
-        setUploadProgress(job.chatId, nonce, Math.round(progress.reduce((a, b) => a + b, 0) / progress.length));
-      });
-      const rest = withoutUploadProgress(job.attachments[i]);
-      return {
-        ...rest,
-        ...(await dimensions[i]),
-        url: res.url,
-        ...(rest.type === 'image' && rest.url.startsWith('blob:') ? { _previewUrl: rest.url } : {}),
-      } as OutAttachment;
-    }));
-    patchThread(job.chatId, (t) => {
-      const draft = t.byId[nonce];
-      return draft ? { ...t, byId: { ...t.byId, [nonce]: { ...draft, attachments: uploaded } } } : t;
-    });
+    const ok = await Promise.all(job.files.map((_, i) => uploadOne(nonce, job, i)));
+    const uploadedIdx = ok.map((done, i) => (done ? i : -1)).filter((i) => i >= 0);
+    const failedPairs = ok
+      .map((done, i) => (done ? null : { file: job.files[i], att: job.attachments[i] }))
+      .filter((p): p is { file: File; att: OutAttachment } => p !== null);
+
+    // Ни один файл не дошёл — сообщение не отправляем, ждём повтора или замены файлов.
+    if (!uploadedIdx.length) {
+      setMsgStatus(job.chatId, nonce, 'failed');
+      return;
+    }
+
+    // В сообщение уходят только дошедшие файлы. Это не «всё или ничего»:
+    // девять из десяти доставляются, а десятый остаётся отдельным черновиком.
+    job.files = uploadedIdx.map((i) => job.files[i]);
+    job.attachments = uploadedIdx.map((i) => job.attachments[i]);
+    syncJobDraft(nonce, job);
     pendingFiles.delete(nonce);
     // Фото держат blob как превью до загрузки серверной копии (releasePreview);
     // голосовым и файлам он после отправки не нужен — освобождаем сразу.
     for (const a of job.attachments) {
       if (a.type !== 'image' && a.url?.startsWith('blob:')) { try { URL.revokeObjectURL(a.url); } catch { /* ignore */ } }
     }
-    const durableAttachments = uploaded.map(durableAttachment);
+    const durableAttachments = job.attachments.map(durableAttachment);
     const entry: OutboxEntry = {
       chatId: job.chatId, nonce, content: job.content, replyToId: job.replyToId,
       createdAt: job.createdAt, attempts: 0, attachments: durableAttachments,
     };
     writeOutbox([...readOutbox().filter((e) => e.nonce !== nonce), entry]);
     void deliver(nonce);
+    if (failedPairs.length) spawnFailedDraft(job.chatId, failedPairs);
   } catch {
-    patchThread(job.chatId, (t) => (t.byId[nonce] ? { ...t, byId: { ...t.byId, [nonce]: { ...t.byId[nonce], _status: 'failed' } } } : t));
+    setMsgStatus(job.chatId, nonce, 'failed');
   } finally {
+    uploadingNow.delete(nonce);
     const me = get().me;
     if (me) sendTyping(job.chatId, String(me.id), displayName(me), false, voice ? 'voice' : 'file');
   }
@@ -1217,9 +1335,17 @@ export function sendSticker(chatId: string, url: string, emoji: string, setName:
 }
 
 export function discardSend(chatId: string, nonce: string) {
+  const entry = readOutbox().find((e) => e.nonce === nonce);
+  const job = pendingFiles.get(nonce);
+  // Файлы уже на сервере, но в сообщение не попали — убираем за собой, чтобы
+  // неудачные отправки не копили мусор в хранилище.
+  const urls = [...(entry?.attachments || []), ...(job?.attachments || [])]
+    .map((a) => a.url)
+    .filter((url) => UPLOADED_URL.test(url));
   writeOutbox(readOutbox().filter((e) => e.nonce !== nonce));
   releaseJob(nonce);
   patchThread(chatId, (t) => removeMsg(t, nonce));
+  if (urls.length) void api.discardUploads(Array.from(new Set(urls))).catch(() => {});
 }
 
 let typingSentAt = 0;

@@ -68,4 +68,8 @@ export const api = {
 
   typing: (chatId: string, userId: string, userName: string, isTyping: boolean, kind: 'text' | 'file' | 'voice' = 'text') =>
     request<unknown>(`/api/chats/${encodeURIComponent(chatId)}/typing`, json({ userId, userName, isTyping, kind }), 5000),
+
+  /** Убрать загрузки, которые так и не попали в сообщение (удалённый черновик). */
+  discardUploads: (urls: string[]) =>
+    request<{ deleted: number }>('/api/uploads/discard', json({ urls }), 5000),
 };
