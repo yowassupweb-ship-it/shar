@@ -304,8 +304,10 @@ function launchUpdateSplash(handle) {
       fs.mkdirSync(dir, { recursive: true });
       const scriptPath = path.join(dir, 'update-splash.ps1');
       const logoPath = path.join(dir, 'logo.png');
+      const spritePath = path.join(dir, 'logo-anim.png');
       fs.writeFileSync(scriptPath, fs.readFileSync(path.join(__dirname, 'update-splash.ps1')));
       fs.writeFileSync(logoPath, fs.readFileSync(path.join(__dirname, 'icon.png')));
+      fs.writeFileSync(spritePath, fs.readFileSync(path.join(__dirname, 'shar-logo-anim.png')));
       const readyPath = path.join(dir, `ready-${process.pid}-${Date.now()}`);
       const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       const cancelPath = path.join(dir, `cancel-${process.pid}-${Date.now()}`);
@@ -321,7 +323,7 @@ function launchUpdateSplash(handle) {
       const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
       const splashArgs = [
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden',
-        '-File', `"${scriptPath}"`, '-LogoPath', `"${logoPath}"`, '-ReadyPath', `"${readyPath}"`, '-CancelPath', `"${cancelPath}"`,
+        '-File', `"${scriptPath}"`, '-LogoPath', `"${logoPath}"`, '-SpritePath', `"${spritePath}"`, '-ReadyPath', `"${readyPath}"`, '-CancelPath', `"${cancelPath}"`,
       ];
       const launcher = `Start-Process -FilePath ${psQuote(powershell)} -WindowStyle Hidden -ArgumentList @(${splashArgs.map(psQuote).join(',')})`;
       const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launcher], { stdio: 'ignore', windowsHide: true });

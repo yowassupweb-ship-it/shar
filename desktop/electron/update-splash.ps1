@@ -8,6 +8,7 @@
 
 param(
   [Parameter(Mandatory = $true)][string]$LogoPath,
+  [string]$SpritePath = '',
   [string]$ReadyPath = '',
   [int]$TimeoutSec = 180,
   [int]$TestSeconds = 0,
@@ -49,7 +50,7 @@ if ($dark) {
       <DropShadowEffect BlurRadius="22" ShadowDepth="3" Opacity="0.22" Color="#0F172A"/>
     </Border.Effect>
     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-      <Image x:Name="Logo" Width="66" Height="66" RenderOptions.BitmapScalingMode="HighQuality" RenderTransformOrigin="0.5,0.5">
+      <Image x:Name="Logo" Width="84" Height="84" RenderOptions.BitmapScalingMode="HighQuality" RenderTransformOrigin="0.5,0.5">
         <Image.RenderTransform>
           <ScaleTransform x:Name="LogoScale" ScaleX="1" ScaleY="1"/>
         </Image.RenderTransform>
@@ -98,6 +99,26 @@ try {
   $window.Icon = $bitmap
 } catch {}
 
+# Новый спиннер: полоса кадров из shar-logo-anim.png (12 поворотов знака).
+$script:spinFrames = @()
+$script:spinLogo = $logo
+if ($SpritePath -and (Test-Path -LiteralPath $SpritePath)) {
+  try {
+    $sheet = New-Object System.Windows.Media.Imaging.BitmapImage
+    $sheet.BeginInit()
+    $sheet.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+    $sheet.UriSource = New-Object System.Uri($SpritePath)
+    $sheet.EndInit()
+    $frame = [int]$sheet.PixelHeight
+    $count = [int][math]::Floor($sheet.PixelWidth / $frame)
+    for ($i = 0; $i -lt $count; $i++) {
+      $rect = New-Object System.Windows.Int32Rect(($i * $frame), 0, $frame, $frame)
+      $script:spinFrames += New-Object System.Windows.Media.Imaging.CroppedBitmap($sheet, $rect)
+    }
+    if ($script:spinFrames.Count -gt 0) { $logo.Source = $script:spinFrames[0] }
+  } catch {}
+}
+
 $window.Add_MouseLeftButtonDown({ try { $window.DragMove() } catch {} })
 
 $window.Add_ContentRendered({
@@ -106,12 +127,30 @@ $window.Add_ContentRendered({
   $slide.EasingFunction = New-Object System.Windows.Media.Animation.SineEase
   $bar.BeginAnimation([System.Windows.Controls.Canvas]::LeftProperty, $slide)
 
-  $pulse = New-Object System.Windows.Media.Animation.DoubleAnimation(1, 0.92, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(1300))))
-  $pulse.AutoReverse = $true
-  $pulse.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-  $pulse.EasingFunction = New-Object System.Windows.Media.Animation.SineEase
-  $logoScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $pulse)
-  $logoScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $pulse)
+  if ($script:spinFrames.Count -gt 0) {
+    # 168 кадров на 2.8 с: таймер 16 мс и выбор кадра по прошедшему времени,
+    # а не по счётчику — иначе анимация заметно дёргается.
+    $script:spinStartedAt = [DateTime]::Now
+    $script:spinIndex = -1
+    $script:spinTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:spinTimer.Interval = [TimeSpan]::FromMilliseconds(16)
+    $script:spinTimer.Add_Tick({
+      $elapsed = (([DateTime]::Now - $script:spinStartedAt).TotalMilliseconds) % 2800
+      $idx = [int][math]::Floor($elapsed / 2800 * $script:spinFrames.Count)
+      if ($idx -ne $script:spinIndex) {
+        $script:spinIndex = $idx
+        $script:spinLogo.Source = $script:spinFrames[$idx]
+      }
+    })
+    $script:spinTimer.Start()
+  } else {
+    $pulse = New-Object System.Windows.Media.Animation.DoubleAnimation(1, 0.92, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(1300))))
+    $pulse.AutoReverse = $true
+    $pulse.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+    $pulse.EasingFunction = New-Object System.Windows.Media.Animation.SineEase
+    $logoScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $pulse)
+    $logoScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $pulse)
+  }
 
   # Сигнал main.cjs: окно на экране, можно закрывать приложение.
   if ($ReadyPath) { try { [IO.File]::WriteAllText($ReadyPath, 'ready') } catch {} }

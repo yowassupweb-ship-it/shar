@@ -21,9 +21,10 @@
     SetOutPath "$TEMP\shar-install-splash"
     File /oname=update-splash.ps1 "${PROJECT_DIR}\electron\update-splash.ps1"
     File /oname=logo.png "${PROJECT_DIR}\electron\icon.png"
+    File /oname=logo-anim.png "${PROJECT_DIR}\electron\shar-logo-anim.png"
     ; The splash watches this process so a failed or cancelled install closes it.
     System::Call "kernel32::GetCurrentProcessId() i .r0"
-    ExecShell "open" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -NonInteractive -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "$TEMP\shar-install-splash\update-splash.ps1" -LogoPath "$TEMP\shar-install-splash\logo.png" -Mode install -InstallerPid $0' SW_HIDE
+    ExecShell "open" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -NonInteractive -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "$TEMP\shar-install-splash\update-splash.ps1" -LogoPath "$TEMP\shar-install-splash\logo.png" -SpritePath "$TEMP\shar-install-splash\logo-anim.png" -Mode install -InstallerPid $0' SW_HIDE
     SetSilent silent
   ${EndIf}
 !macroend
