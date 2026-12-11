@@ -235,7 +235,11 @@ ${d.text}` : d.text));
         {forwardDraft!.map((m) => (
           <li key={String(m.id)}>
             <span><b>{displayName(users[String(m.authorId)]) || m.authorName || 'Сообщение'}: </b>{previewText(m) || 'Вложение'}</span>
-            <button type="button" className="nx-icon-btn" onClick={() => setForwardDraft(chatId, forwardDraft!.filter((x) => String(x.id) !== String(m.id)))} aria-label="Убрать из пересылки"><X size={12} /></button>
+            {/* Одно сообщение убирается крестиком шапки — второй крестик в строке лишний.
+                Для нескольких оставляем: можно убрать только часть пересылки. */}
+            {forwardDraft!.length > 1 && (
+              <button type="button" className="nx-icon-btn" onClick={() => setForwardDraft(chatId, forwardDraft!.filter((x) => String(x.id) !== String(m.id)))} aria-label="Убрать из пересылки"><X size={12} /></button>
+            )}
           </li>
         ))}
       </ul>
