@@ -185,6 +185,8 @@ contextBridge.exposeInMainWorld('sharDesktop', {
     },
     // Notify call window of state changes: 'connected' | 'idle'
     updateState: (state) => ipcRenderer.send('call:update-state', state),
+    // Микрофон/камеру переключили в островке — поправить кнопки в окне звонка.
+    syncControls: (data) => ipcRenderer.send('call:sync-controls', data),
     // Just restore + focus an existing call window (from a minimized/background
     // state) without touching its call-state UI — unlike call.open(), which
     // always resets call.html back to the ringing screen via 'call-data'.

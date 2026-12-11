@@ -6,6 +6,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { useChatStore } from '@/features/chat/store';
 import { callsApi } from './api';
 import { absoluteUrl, callDesktop, type DesktopCallAction, type DesktopIslandState } from './desktop';
+import { playConnectChime, startRingtone, stopRingtone } from './ringtone';
 import type { CallConnection, CallEvent, CallKind, CallPeer, CallPhase } from './types';
 
 /**
@@ -113,16 +114,16 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       connection: 'new',
     });
     if (desktop) openNativeCall(peer, kind, 'outgoing');
+    startRingtone('outgoing');
     try {
       const res = await callsApi.signal({
         type: 'join', callId, chatId, toUserIds: [String(peerId)], callType: kind, mode: 'ring',
       });
       if (res.callId && res.callId !== get().callId) set({ callId: res.callId });
-      // Комната уже была (повторный звонок) — собеседник там, сразу предлагаем соединение.
-      if ((res.participantIds || []).some((id) => String(id) === String(peerId))) {
-        set({ phase: 'connecting' });
-        void beginOffer();
-      }
+      // Соединение предлагаем только после того, как собеседник реально
+      // войдёт в комнату (call_join ниже). Список participantIds с сервера
+      // может содержать «призрак» от упавшего клиента — раньше из-за него
+      // offer уходил на ещё не принятый звонок, и тот мог соединиться сам.
     } catch (err) {
       finish(err instanceof Error ? err.message : 'Не удалось позвонить');
       return;
@@ -138,6 +139,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
   acceptIncoming: async () => {
     const st = get();
     if (st.phase !== 'incoming' || !st.incomingFrom || !st.callId || !st.chatId) return;
+    stopRingtone();
     const peer = st.incomingFrom;
     let stream: MediaStream;
     try {
@@ -180,6 +182,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
   declineIncoming: () => {
     const st = get();
     if (st.phase !== 'incoming' || !st.callId || !st.chatId) return;
+    stopRingtone();
     void callsApi.signal({
       type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
     }).catch(() => undefined);
@@ -189,6 +192,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
   hangup: () => {
     const st = get();
     if (st.phase === 'idle') return;
+    stopRingtone();
     if (st.callId && st.chatId) {
       void callsApi.signal({
         type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
@@ -205,6 +209,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     const on = !get().micOn;
     localStream?.getAudioTracks().forEach((t) => { t.enabled = on; });
     set({ micOn: on });
+    syncDesktopControls();
   },
 
   toggleCam: () => {
@@ -213,6 +218,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     const on = !st.camOn;
     localStream.getVideoTracks().forEach((t) => { t.enabled = on; });
     set({ camOn: on });
+    syncDesktopControls();
   },
 
   handleEvent: (event) => {
@@ -246,6 +252,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
           desktop,
         });
         if (desktop) openNativeCall(peer, kind, 'incoming');
+        startRingtone('incoming');
         incomingTimer = window.setTimeout(() => {
           if (get().phase === 'incoming' && get().callId === callId) get().declineIncoming();
         }, INCOMING_TIMEOUT_MS);
@@ -254,6 +261,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       if (st.phase === 'outgoing' && st.callId === callId && fromId === String(st.peer?.id)) {
         // Собеседник принял звонок и вошёл в комнату — предлагаем соединение.
         clearTimeout(ringTimer);
+        stopRingtone();
         set({ phase: 'connecting' });
         void beginOffer();
         return;
@@ -272,6 +280,10 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     if (!fromPeer) return;
 
     if (type === 'offer') {
+      // Пока человек не принял звонок, offer — это либо «призрак» старой
+      // комнаты, либо гонка; принимать его нельзя. После ответа фаза уже
+      // connecting, и предложение придёт повторно на наш call_join.
+      if (st.phase !== 'connecting' && st.phase !== 'active') return;
       void acceptOffer(event.payload?.sdp as RTCSessionDescriptionInit | undefined);
       return;
     }
@@ -368,6 +380,12 @@ function closeNativeCall() {
   callDesktop()?.updateState('idle');
 }
 
+/** Микрофон/камеру могли переключить в островке — окно должно знать. */
+function syncDesktopControls(state = useCallStore.getState()) {
+  if (!state.desktop) return;
+  callDesktop()?.syncControls?.({ muted: !state.micOn, cameraOff: !state.camOn });
+}
+
 function applyDesktopAction(action: DesktopCallAction | null | undefined) {
   const type = action?.type;
   if (!type) return;
@@ -404,6 +422,7 @@ function applyIslandState(data: DesktopIslandState | null | undefined) {
 }
 
 function reset() {
+  stopRingtone();
   clearCallTimers();
   if (pc) { try { pc.close(); } catch { /* уже закрыт */ } pc = null; }
   localStream?.getTracks().forEach((t) => t.stop());
@@ -425,6 +444,7 @@ function clearCallTimers() {
 function finish(reason: string) {
   const st = useCallStore.getState();
   if (st.phase === 'idle') return;
+  stopRingtone();
   clearCallTimers();
   if (pc) { try { pc.close(); } catch { /* уже закрыт */ } pc = null; }
   pendingIce = [];
@@ -501,6 +521,7 @@ async function ensurePc(): Promise<RTCPeerConnection> {
     if (state === 'connected') {
       window.clearTimeout(connectTimer);
       const st = useCallStore.getState();
+      if (st.phase !== 'active') playConnectChime();
       useCallStore.setState({ phase: 'active', startedAt: st.startedAt || Date.now() });
       if (st.desktop) callDesktop()?.updateState('connected');
     } else if (state === 'failed') {

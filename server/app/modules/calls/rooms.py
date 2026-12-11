@@ -28,6 +28,13 @@ def _can_see_chat(chat_id: str, me: Identity) -> bool:
     return is_member(_get_chat_cached(chat_id), chat_id, me)
 
 
+def should_log_room_event(mode: str, is_group: bool) -> bool:
+    """Личный звонок не засоряет чат строками «присоединился/покинул»:
+    в нём остаётся только итог («Звонок 2:14»). Для голосовых комнат и
+    групповых звонков живой лог участников по-прежнему полезен."""
+    return not (str(mode or "room") == "ring" and not is_group)
+
+
 @router.get("/api/calls/status")
 def get_call_status(callId: str, me: Identity = Depends(current_identity)):
     """Resync-only fallback — the primary signaling path is instant, pushed
@@ -239,13 +246,16 @@ def _force_leave_all_calls(user_id: str, user_name: Optional[str]) -> None:
             before = session.get("participantIds") or []
             if user_id not in before:
                 continue
-            should_log = len(before) >= 2
+            room_mode = str(session.get("mode") or "room")
+            room_is_group = bool(session.get("isGroup"))
+            # Личный звонок не оставляет «покинул звонок» в чате — только итог.
+            should_log = len(before) >= 2 and should_log_room_event(room_mode, room_is_group)
             remaining = [uid for uid in before if uid != user_id]
             session["participantIds"] = remaining
             session["lastActivityAt"] = now
             changed = True
             if remaining:
-                to_broadcast.append((call_id, str(session.get("chatId") or ""), session.get("callType"), bool(session.get("isGroup")), remaining, should_log, str(session.get("mode") or "room")))
+                to_broadcast.append((call_id, str(session.get("chatId") or ""), session.get("callType"), room_is_group, remaining, should_log, room_mode))
             else:
                 sessions.pop(call_id, None)
         if changed:

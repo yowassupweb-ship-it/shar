@@ -76,3 +76,13 @@ def test_turn_credential_expiry_and_user():
     assert creds["username"] == "1000120:user_42"
     assert creds["credential"] == expected_credential("s3cret", "1000120:user_42")
     assert creds["credential"] != expected_credential("other", creds["username"])
+
+
+def test_personal_ring_does_not_spam_room_event():
+    """1:1-звонок оставляет в чате только итог, без «присоединился/покинул»."""
+    from app.modules.calls.rooms import should_log_room_event
+
+    assert should_log_room_event("ring", False) is False
+    assert should_log_room_event("ring", True) is True
+    assert should_log_room_event("room", False) is True
+    assert should_log_room_event("room", True) is True

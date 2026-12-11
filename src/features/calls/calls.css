@@ -46,6 +46,7 @@
 .shcall-avatar { position: relative; display: grid; place-items: center; width: var(--call-avatar, 140px); height: var(--call-avatar, 140px); isolation: isolate; }
 .shcall-avatar > .nx-avatar { position: relative; z-index: 1; }
 .shcall-pulse { display: block; }
+.shcall-audio-sink { display: none; }
 @keyframes shcall-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 
 /* ── Окно разговора ───────────────────────────────────────────────────────── */

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from app.core.db import db
 from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity
-from app.modules.calls.rooms import _log_room_event, _push_call_signal
+from app.modules.calls.rooms import _log_room_event, _push_call_signal, should_log_room_event
 from app.modules.calls.schemas import CallSignalBody
 from app.modules.calls.state import (
     _call_state_lock,
@@ -134,12 +134,19 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
                     existing_for_chat["lastActivityAt"] = now
                     joined_participant_ids = [uid for uid in existing_for_chat["participantIds"] if uid != str(body.fromUserId)]
                     room_mode = str(existing_for_chat.get("mode") or "room")
+                    room_is_group = bool(existing_for_chat.get("isGroup"))
                     # Only a genuinely new arrival is worth a log line — a
                     # redundant 'join' from a client that (thought it) was
                     # already in the room (page reload racing the rejoin
                     # flow, a retried request, dev-server hot-reload during
                     # testing) must not re-announce someone who never left.
-                    should_log_joined = not was_already_in and len(joined_participant_ids) > 0
+                    # Личный звонок не логируем: в чате остаётся только итог
+                    # «Звонок 2:14», а не «присоединился/покинул» на каждую трубку.
+                    should_log_joined = (
+                        not was_already_in
+                        and len(joined_participant_ids) > 0
+                        and should_log_room_event(room_mode, room_is_group)
+                    )
                 else:
                     # `targets` (body.toUserIds) here is who the creator is inviting/
                     # notifying — NOT who has actually joined. This used to seed
@@ -201,11 +208,17 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
                 if session:
                     before = session.get("participantIds") or []
                     room_mode = str(session.get("mode") or "room")
+                    room_is_group = bool(session.get("isGroup"))
                     # Only log if this user was actually a member AND someone
                     # else was there to notice them leaving — a redundant
                     # 'leave' from a client that already left (double-fire,
                     # retried request) must not spam another log line.
-                    should_log_left = str(body.fromUserId) in before and len(before) >= 2
+                    # У личного звонка итог пишет клиент, шум «покинул звонок» не нужен.
+                    should_log_left = (
+                        str(body.fromUserId) in before
+                        and len(before) >= 2
+                        and should_log_room_event(room_mode, room_is_group)
+                    )
                     remaining = [uid for uid in before if uid != str(body.fromUserId)]
                     authoritative_targets = remaining
                     session["participantIds"] = remaining
@@ -232,7 +245,7 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
     # their UI drops the departed participant live (same shape a real 'leave').
     for oc_id, oc_chat, oc_type, oc_group, oc_remaining, oc_mode in other_leave_broadcasts:
         _push_call_signal("leave", oc_id, str(body.fromUserId), body.fromUserName, oc_chat, oc_type, oc_group, oc_remaining)
-        if len(oc_remaining) >= 1:
+        if len(oc_remaining) >= 1 and should_log_room_event(oc_mode, oc_group):
             _log_room_event(oc_chat, str(body.fromUserId), body.fromUserName, "left", oc_mode)
 
     if should_log_joined:

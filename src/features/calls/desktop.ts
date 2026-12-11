@@ -34,6 +34,7 @@ export interface DesktopCallBridge {
   onIslandUpdate: (callback: (data: DesktopIslandState | null) => void) => (() => void) | void;
   islandAction: (action: 'answer' | 'reject' | 'hangup' | 'restore') => void;
   restore: () => void;
+  syncControls: (data: { muted: boolean; cameraOff: boolean }) => void;
   updateCallerInfo: (data: Partial<DesktopCallData>) => void;
 }
 

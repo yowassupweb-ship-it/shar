@@ -160,6 +160,8 @@
       width: 7px; height: 7px;
       border-radius: 50%;
       background: #34d399;
+      /* Точка в статусе больше не нужна: состояние пишем словами. */
+      display: none;
     }
     .status-dot.pulse {
       animation: dot-pulse 1.4s ease-in-out infinite;
@@ -504,10 +506,15 @@
       statusText.textContent = 'Вызов...';
       statusDot.style.background = '#60a5fa';
       setPulseMode('ringing');
+    } else if (state === 'connecting') {
+      // Ответили, но ICE ещё не сошёлся: кнопки уже активные, таймер ждёт.
+      ctrlActive.style.display = 'flex';
+      statusText.textContent = 'Соединяем…';
+      setPulseMode('idle');
+      document.getElementById('call-timer').textContent = '0:00';
     } else if (state === 'active') {
       ctrlActive.style.display = 'flex';
-      statusText.textContent = '';
-      statusDot.style.background = '#34d399';
+      statusText.textContent = 'Соединение';
       setPulseMode('idle');
       if (!timerInterval) startTimer();
     }
@@ -536,6 +543,10 @@
 
     document.getElementById('caller-name').textContent = data.callerName || 'Неизвестный';
     document.getElementById('avatar-initials').textContent = data.callerInitials || '?';
+
+    // Окно звонка пока аудио: кнопка камеры в нём только сбивает с толку.
+    const videoBtn = document.getElementById('btn-video');
+    if (videoBtn) videoBtn.style.display = data.callType === 'video' ? '' : 'none';
 
     if (data.callerAvatar) showAvatar(data.callerAvatar);
 
@@ -566,9 +577,22 @@
 
   // Answer from island: restore + answer
   ipcRenderer.on('call:answer-from-island', () => {
-    setCallState('active');
-    sendIslandUpdate('active');
+    setCallState('connecting');
+    sendIslandUpdate('connecting');
     ipcRenderer.send('call:action', { type: 'answer' });
+  });
+
+  // Переключили микрофон/камеру в главном окне (островок) — обновляем кнопки.
+  ipcRenderer.on('call:sync-controls', (_, data) => {
+    if (!data) return;
+    if (typeof data.muted === 'boolean') {
+      isMuted = data.muted;
+      document.getElementById('btn-mute').classList.toggle('active', isMuted);
+    }
+    if (typeof data.cameraOff === 'boolean') {
+      isVideoOff = data.cameraOff;
+      document.getElementById('btn-video').classList.toggle('active', isVideoOff);
+    }
   });
 
   // ── Buttons ───────────────────────────────────────────────
@@ -586,7 +610,7 @@
 
   document.getElementById('btn-answer').onclick = () => {
     ipcRenderer.send('call:action', { type: 'answer' });
-    setCallState('active');
+    setCallState('connecting');
   };
 
   document.getElementById('btn-cancel').onclick = () => {

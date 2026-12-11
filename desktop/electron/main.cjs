@@ -1480,6 +1480,17 @@ function createCallWindow(data) {
     },
   });
 
+  // Окно звонка — на том же мониторе, где основное окно, а не всегда на первом.
+  try {
+    const { screen } = require('electron');
+    const anchor = mainWindowRef && !mainWindowRef.isDestroyed() ? mainWindowRef.getBounds() : null;
+    const area = (anchor ? screen.getDisplayMatching(anchor) : screen.getPrimaryDisplay()).workArea;
+    callWindowRef.setPosition(
+      Math.round(area.x + (area.width - 340) / 2),
+      Math.round(area.y + (area.height - 560) / 2),
+    );
+  } catch { /* останется центр по умолчанию */ }
+
   callDebugLog('BrowserWindow created, loading call.html');
   callWindowRef.loadFile(path.join(__dirname, 'call.html'));
   callWindowRef.webContents.on('did-fail-load', (_e, code, desc) => {
@@ -1487,6 +1498,12 @@ function createCallWindow(data) {
   });
   callWindowRef.webContents.on('console-message', (_e, level, message) => {
     callDebugLog(`call.html console[${level}]: ${message}`);
+  });
+  // Если рендерер окна звонка упал, комната не должна остаться без UI:
+  // закрываем окно, а обработчик 'closed' завершит звонок в приложении.
+  callWindowRef.webContents.on('render-process-gone', () => {
+    callDebugLog('call.html render-process-gone');
+    if (callWindowRef && !callWindowRef.isDestroyed()) callWindowRef.close();
   });
 
   callWindowRef.once('ready-to-show', () => {
@@ -1793,6 +1810,12 @@ ipcMain.on('call:update-state', (_event, state) => {
       if (callWindowRef && !callWindowRef.isDestroyed()) callWindowRef.close();
     }, 350);
   }
+});
+
+// Микрофон/камеру переключили в главном окне — синхронизируем кнопки окна звонка.
+ipcMain.on('call:sync-controls', (_event, data) => {
+  if (!callWindowRef || callWindowRef.isDestroyed() || !data) return;
+  callWindowRef.webContents.send('call:sync-controls', data);
 });
 
 // Island button clicked → restore or hangup

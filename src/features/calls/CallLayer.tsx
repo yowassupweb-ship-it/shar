@@ -17,6 +17,7 @@ export default function CallLayer() {
   const phase = useCallStore((s) => s.phase);
   const desktop = useCallStore((s) => s.desktop);
   const minimized = useCallStore((s) => s.minimized);
+  const remoteStream = useCallStore((s) => s.remoteStream);
 
   useEffect(() => {
     startCallEvents();
@@ -25,14 +26,21 @@ export default function CallLayer() {
 
   if (phase === 'idle') return null;
 
+  // В Shar OS звук разговора живёт в главном окне, а карточки там нет —
+  // отдельный невидимый <audio> держит удалённый поток, иначе звонок «немой».
+  const sink = desktop && remoteStream ? <RemoteAudioSink stream={remoteStream} /> : null;
+
   // В Shar OS разговор живёт в отдельном окне. В приложении остаётся только
   // свёрнутый в островок звонок — когда окно свернули, как в Telegram.
   if (desktop) {
-    if (!minimized || phase === 'ended') return null;
+    if (!minimized || phase === 'ended') return sink;
     return (
-      <div className="shcall-layer" aria-live="polite">
-        <CallIsland />
-      </div>
+      <>
+        {sink}
+        <div className="shcall-layer" aria-live="polite">
+          <CallIsland />
+        </div>
+      </>
     );
   }
 
@@ -41,6 +49,24 @@ export default function CallLayer() {
       {phase === 'incoming' ? <IncomingCall /> : <ActiveCall />}
     </div>
   );
+}
+
+function RemoteAudioSink({ stream }: { stream: MediaStream }) {
+  const ref = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    el.srcObject = stream;
+    // autoplay в Electron обычно срабатывает сам, но явный play() надёжнее
+    // после переключения вкладки/сна — ошибку глушим, autoplay попробует снова.
+    void el.play?.().catch(() => undefined);
+    return () => {
+      if (el.srcObject === stream) el.srcObject = null;
+    };
+  }, [stream]);
+
+  return <audio ref={ref} className="shcall-audio-sink" autoPlay playsInline aria-hidden="true" />;
 }
 
 function IncomingCall() {
