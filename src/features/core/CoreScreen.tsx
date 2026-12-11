@@ -211,7 +211,7 @@ function ThreadList({ activeId, onSelect, onBack, embedded, onExpand }: { active
               <button key={t.id} type="button" className="ncore-thread" aria-current={t.id === activeId || undefined} onClick={() => onSelect(t.id)}>
                 <span className="ncore-thread-top">
                   <b>{t.title}</b>
-                  {t.working ? <span className="ncore-thread-live" title="Агент отвечает" aria-label="Агент отвечает" /> : <time>{formatListTime(t.updatedAt)}</time>}
+                  {t.working ? <img className="ncore-thread-spinner" src="/shar-agent-pulse.svg" alt="Агент отвечает" title="Агент отвечает" draggable={false} /> : <time>{formatListTime(t.updatedAt)}</time>}
                 </span>
                 <span className="ncore-thread-sub">
                   {t.lastText ? `${t.lastRole === 'user' ? 'Вы: ' : ''}${t.lastText}` : 'Пока без сообщений'}

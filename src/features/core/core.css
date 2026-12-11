@@ -72,7 +72,9 @@
 .ncore-thread-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ncore-thread-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-medium); }
 .ncore-thread-top time { flex: none; color: var(--text-muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
-.ncore-thread-live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-color); animation: ncore-blink 1.2s ease-in-out infinite; }
+/* Спиннер «агент думает»: живая форма вместо точки. Сама анимация — в SVG
+   (SMIL), поэтому картинка одинаковая в Electron и браузере. */
+.ncore-thread-spinner { flex: none; width: 14px; height: 14px; }
 @keyframes ncore-blink { 50% { opacity: .3; } }
 .ncore-thread-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-xs); }
 .ncore-list-empty { margin: var(--space-5) var(--space-3); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
@@ -260,9 +262,9 @@
 
 /* Этап ответа остаётся на месте, пока цепочка шагов и текст растут. */
 .ncore-live { display: flex; align-items: center; gap: 8px; min-height: 30px; color: var(--text-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.ncore-live-indicator { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 16%, transparent); animation: ncore-live-pulse 1.8s ease-in-out infinite; }
+.ncore-live-spinner { flex: none; width: 18px; height: 18px; }
 @keyframes ncore-live-pulse { 50% { opacity: .5; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-color) 8%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .ncore-live-indicator { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ncore-live-spinner { animation: none; } }
 .ncore-live-phase { min-width: 0; overflow: hidden; color: var(--text-main); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
 .ncore-live-time { flex: none; color: var(--text-muted); }
 .ncore-stop { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 26px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; }
@@ -429,7 +431,7 @@
 }
 .ncore[data-narrow] .ncore-starters { grid-template-columns: minmax(0, 1fr); }
 @media (prefers-reduced-motion: reduce) {
-  .ncore-dots i, .ncore-thread-live { animation: none; }
+  .ncore-dots i { animation: none; }
 }
 
 /* Узкое поле ввода (панель, телефон): «+», «⋯», модель и отправка. Нагрузка и режим разрешений — в «⋯».

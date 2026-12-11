@@ -217,7 +217,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
         )}
         {working && (
           <div className="ncore-live">
-            <span className="ncore-live-indicator" aria-hidden="true" />
+            <img className="ncore-live-spinner" src="/shar-agent-pulse.svg" alt="" aria-hidden="true" draggable={false} />
             <span className="ncore-live-phase" role="status">{phase}</span>
             <time className="ncore-live-time" aria-hidden="true"><Elapsed since={message.createdAt} /></time>
             <button type="button" className="ncore-stop" onClick={() => h.cancel(message)} title="Остановить ответ агента" aria-label="Остановить ответ агента">
