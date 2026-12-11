@@ -114,12 +114,15 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       connection: 'new',
     });
     if (desktop) openNativeCall(peer, kind, 'outgoing');
+    left = false;
     startRingtone('outgoing');
+    console.info('[calls]', 'start', JSON.stringify({ callId, chatId, kind, desktop }));
     try {
       const res = await callsApi.signal({
         type: 'join', callId, chatId, toUserIds: [String(peerId)], callType: kind, mode: 'ring',
       });
       if (res.callId && res.callId !== get().callId) set({ callId: res.callId });
+      console.info('[calls]', 'join', JSON.stringify({ callId: res.callId, participants: res.participantIds || [] }));
       // Соединение предлагаем только после того, как собеседник реально
       // войдёт в комнату (call_join ниже). Список participantIds с сервера
       // может содержать «призрак» от упавшего клиента — раньше из-за него
@@ -141,14 +144,13 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     if (st.phase !== 'incoming' || !st.incomingFrom || !st.callId || !st.chatId) return;
     stopRingtone();
     const peer = st.incomingFrom;
+    console.info('[calls]', 'accept', JSON.stringify({ callId: st.callId, from: peer.name, kind: st.kind }));
     let stream: MediaStream;
     try {
       stream = await getMedia(st.kind);
     } catch (err) {
       showToast(mediaError(err), 'error');
-      void callsApi.signal({
-        type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
-      }).catch(() => undefined);
+      sendLeave(st);
       reset();
       return;
     }
@@ -183,9 +185,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     const st = get();
     if (st.phase !== 'incoming' || !st.callId || !st.chatId) return;
     stopRingtone();
-    void callsApi.signal({
-      type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
-    }).catch(() => undefined);
+    sendLeave(st);
     reset();
   },
 
@@ -193,11 +193,6 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     const st = get();
     if (st.phase === 'idle') return;
     stopRingtone();
-    if (st.callId && st.chatId) {
-      void callsApi.signal({
-        type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
-      }).catch(() => undefined);
-    }
     finish(st.startedAt ? 'Звонок завершён' : st.phase === 'incoming' ? 'Звонок отклонён' : 'Звонок отменён');
   },
 
@@ -252,7 +247,9 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
           desktop,
         });
         if (desktop) openNativeCall(peer, kind, 'incoming');
+        left = false;
         startRingtone('incoming');
+        console.info('[calls]', 'incoming', JSON.stringify({ callId, from: peer.name, kind, desktop }));
         incomingTimer = window.setTimeout(() => {
           if (get().phase === 'incoming' && get().callId === callId) get().declineIncoming();
         }, INCOMING_TIMEOUT_MS);
@@ -326,6 +323,8 @@ let connectTimer = 0;
 let incomingTimer = 0;
 let endedTimer = 0;
 let logged = false;
+// Уже отправили 'leave' за этот звонок: второй раз комнату не трогаем.
+let left = false;
 let unsubscribe: (() => void) | null = null;
 let desktopOff: Array<() => void> = [];
 let iceCache: { at: number; servers: RTCIceServer[] } | null = null;
@@ -380,6 +379,16 @@ function closeNativeCall() {
   callDesktop()?.updateState('idle');
 }
 
+/** Выходим из комнаты один раз за звонок — в том числе когда её покинул собеседник. */
+function sendLeave(st: CallState) {
+  if (left || !st.callId || !st.chatId) return;
+  left = true;
+  console.info('[calls]', 'leave', JSON.stringify({ callId: st.callId, phase: st.phase }));
+  void callsApi.signal({
+    type: 'leave', callId: st.callId, chatId: st.chatId, toUserIds: [], callType: st.kind,
+  }).catch(() => undefined);
+}
+
 /** Микрофон/камеру могли переключить в островке — окно должно знать. */
 function syncDesktopControls(state = useCallStore.getState()) {
   if (!state.desktop) return;
@@ -389,6 +398,7 @@ function syncDesktopControls(state = useCallStore.getState()) {
 function applyDesktopAction(action: DesktopCallAction | null | undefined) {
   const type = action?.type;
   if (!type) return;
+  console.info('[calls]', 'desktop-action', JSON.stringify(action));
   const st = useCallStore.getState();
   if (type === 'answer') {
     void st.acceptIncoming();
@@ -423,6 +433,10 @@ function applyIslandState(data: DesktopIslandState | null | undefined) {
 
 function reset() {
   stopRingtone();
+  const current = useCallStore.getState();
+  // Выгрузили страницу/приложение посреди звонка — хотя бы выходим из комнаты.
+  if (!left && current.phase !== 'idle' && current.phase !== 'ended') sendLeave(current);
+  left = false;
   clearCallTimers();
   if (pc) { try { pc.close(); } catch { /* уже закрыт */ } pc = null; }
   localStream?.getTracks().forEach((t) => t.stop());
@@ -445,6 +459,12 @@ function finish(reason: string) {
   const st = useCallStore.getState();
   if (st.phase === 'idle') return;
   stopRingtone();
+  if (!left) sendLeave(st);
+  console.info('[calls]', 'finish', JSON.stringify({
+    reason,
+    callId: st.callId,
+    duration: st.startedAt ? Math.max(1, Math.round((Date.now() - st.startedAt) / 1000)) : 0,
+  }));
   clearCallTimers();
   if (pc) { try { pc.close(); } catch { /* уже закрыт */ } pc = null; }
   pendingIce = [];
@@ -511,12 +531,14 @@ async function ensurePc(): Promise<RTCPeerConnection> {
   };
   pc.ontrack = (e) => {
     const stream = e.streams[0] || new MediaStream([e.track]);
+    console.info('[calls]', 'remote-track', JSON.stringify({ kind: e.track.kind, streams: e.streams.length }));
     useCallStore.setState({ remoteStream: stream });
   };
   pc.onconnectionstatechange = () => {
     const p = pc;
     if (!p) return;
     const state = p.connectionState as CallConnection;
+    console.info('[calls]', 'connection', state);
     useCallStore.setState({ connection: state });
     if (state === 'connected') {
       window.clearTimeout(connectTimer);

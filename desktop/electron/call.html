@@ -154,6 +154,7 @@
       display: flex;
       align-items: center;
       gap: 6px;
+      transition: opacity .25s ease;
     }
 
     .status-dot {
@@ -284,7 +285,7 @@
       </div>
     </div>
     <div class="caller-name" id="caller-name">...</div>
-    <div class="call-status">
+    <div class="call-status" id="call-status">
       <div class="status-dot pulse" id="status-dot"></div>
       <span id="status-text">Подключение...</span>
     </div>
@@ -375,6 +376,7 @@
   let isMuted = false;
   let isVideoOff = false;
   let callState = 'connecting';
+  let statusHideTimer = null;
 
   // ── Пульс аватарки ─────────────────────────────────────────
   // Тот же рендер, что в SHAR-call-pulse-demo: пока идёт вызов, вокруг аватарки
@@ -490,6 +492,11 @@
     const ctrlActive   = document.getElementById('ctrl-active');
     const statusDot  = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
+    const statusRow  = document.getElementById('call-status');
+
+    // Вернулись в звонок/разговор — снова показываем строку статуса.
+    if (statusHideTimer) { clearTimeout(statusHideTimer); statusHideTimer = null; }
+    statusRow.style.opacity = '1';
 
     ctrlIncoming.style.display = 'none';
     ctrlOutgoing.style.display = 'none';
@@ -515,6 +522,13 @@
     } else if (state === 'active') {
       ctrlActive.style.display = 'flex';
       statusText.textContent = 'Соединение';
+      // Слово подтверждает, что трубка взята, и через пару секунд уходит:
+      // дальше живой признак разговора — таймер, а не статичная подпись.
+      statusHideTimer = setTimeout(() => {
+        statusText.textContent = '';
+        statusRow.style.opacity = '0';
+        statusHideTimer = null;
+      }, 2000);
       setPulseMode('idle');
       if (!timerInterval) startTimer();
     }

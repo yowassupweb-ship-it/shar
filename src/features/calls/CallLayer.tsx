@@ -58,10 +58,40 @@ function RemoteAudioSink({ stream }: { stream: MediaStream }) {
     const el = ref.current;
     if (!el) return undefined;
     el.srcObject = stream;
-    // autoplay в Electron обычно срабатывает сам, но явный play() надёжнее
-    // после переключения вкладки/сна — ошибку глушим, autoplay попробует снова.
-    void el.play?.().catch(() => undefined);
+    el.muted = false;
+    el.volume = 1;
+    console.info('[CallAudioSink]', 'stream', JSON.stringify({
+      tracks: stream.getTracks().map((t) => `${t.kind}:${t.readyState}`),
+    }));
+
+    const start = () => {
+      // autoplay в Electron обычно срабатывает сам, но после сна/переключения
+      // окна или при заблокированном автоплее нужен явный повтор.
+      void el.play?.().then(() => {
+        console.info('[CallAudioSink]', 'playing', JSON.stringify({ paused: el.paused, volume: el.volume }));
+      }).catch((err: unknown) => {
+        console.warn('[CallAudioSink]', 'play failed', (err as { name?: string })?.name || String(err));
+      });
+    };
+    const onPlaying = () => {
+      console.info('[CallAudioSink]', 'onplaying', JSON.stringify({ paused: el.paused, volume: el.volume }));
+    };
+    const onError = () => {
+      console.warn('[CallAudioSink]', 'error', JSON.stringify({ code: el.error?.code, message: el.error?.message }));
+    };
+    el.addEventListener('playing', onPlaying);
+    el.addEventListener('error', onError);
+    start();
+    // Если браузер всё-таки заблокировал автоплей — включаем после первого жеста.
+    const retry = () => start();
+    window.addEventListener('pointerdown', retry, { once: true });
+    window.addEventListener('keydown', retry, { once: true });
+
     return () => {
+      el.removeEventListener('playing', onPlaying);
+      el.removeEventListener('error', onError);
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
       if (el.srcObject === stream) el.srcObject = null;
     };
   }, [stream]);
