@@ -89,3 +89,32 @@ def test_calls_signaling_scoped_to_chat(users, anna, boris, clara):
     assert clara.get("/api/calls/active-rooms").json()["rooms"].get(chat) is None  # чужие комнаты не видны
     assert boris.get("/api/calls/active-rooms").json()["rooms"][chat]
     anna.post("/api/calls/signal", json={**body, "type": "leave", "toUserIds": []})
+
+
+def test_call_join_reaches_senders_other_sessions(users, anna, boris):
+    """Своя же сессия должна узнать, что звонок приняли на другом устройстве.
+
+    Раньше `call_join` уходил только собеседнику: вкладка/телефон того, кто
+    ответил, продолжали звонить до таймаута. Теперь событие приходит и себе —
+    клиент по нему гасит входящий звонок на остальных сессиях.
+    """
+    uid = users.ids["anna"]
+    chat = anna.post("/api/chats", json={"participantIds": [users.ids["boris"]], "isGroup": False}).json()["id"]
+    with anna.websocket_connect(f"/api/ws/{uid}") as ws:
+        assert json.loads(ws.receive_text())["type"] == "hello"
+        joined = anna.post("/api/calls/signal", json={
+            "type": "join", "callId": "call-self", "chatId": chat,
+            "toUserIds": [users.ids["boris"]], "callType": "voice", "mode": "ring",
+        }).json()
+        assert joined["callId"] == "call-self"
+        own = None
+        for _ in range(10):
+            event = json.loads(ws.receive_text())
+            if event["type"] == "call_join":
+                own = event
+                break
+        assert own is not None
+        assert own["fromUserId"] == uid and own["callId"] == "call-self"
+    anna.post("/api/calls/signal", json={
+        "type": "leave", "callId": "call-self", "chatId": chat, "toUserIds": [], "callType": "voice",
+    })

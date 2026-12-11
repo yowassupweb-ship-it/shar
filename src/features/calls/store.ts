@@ -223,7 +223,13 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     if (!callId) return;
     const fromId = String(event.fromUserId || '');
     const meId = String(useChatStore.getState().me?.id || '');
-    if (fromId && fromId === meId) return;
+    if (fromId && fromId === meId) {
+      // Своё же событие приходит и на другие сессии этого человека. Если одна
+      // из них уже ответила (join от себя), остальные не должны продолжать
+      // звонить: в Telegram звонок «снимается» на всех устройствах.
+      if (type === 'join') dropIncomingElsewhere(callId);
+      return;
+    }
     const st = get();
 
     if (type === 'join') {
@@ -285,6 +291,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       return;
     }
     if (type === 'answer') {
+      stopRingtone();
       const sdp = event.payload?.sdp as RTCSessionDescriptionInit | undefined;
       if (sdp && pc) void pc.setRemoteDescription(sdp).then(flushIce).catch(() => undefined);
       return;
@@ -307,6 +314,27 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     }
   },
 }));
+
+// Страховка поверх явных вызовов stopRingtone: соединение/разговор и завершение
+// никогда не должны оставлять звук звонка. Если новый код забудет остановить
+// рингтон в своей ветке, переход фазы сделает это за него.
+useCallStore.subscribe((state) => {
+  if (state.phase !== 'incoming' && state.phase !== 'outgoing') stopRingtone();
+});
+
+/** Звонок приняли на другом устройстве/вкладке — здесь только гасим вызов. */
+function dropIncomingElsewhere(callId: string) {
+  const st = useCallStore.getState();
+  if (st.phase !== 'incoming' || st.callId !== callId) return;
+  console.info('[calls]', 'answered-elsewhere', JSON.stringify({ callId }));
+  stopRingtone();
+  window.clearTimeout(incomingTimer);
+  incomingTimer = 0;
+  const wasDesktop = st.desktop;
+  useCallStore.setState({ ...IDLE, cardOffset: st.cardOffset });
+  if (wasDesktop) closeNativeCall();
+  showToast('Звонок принят на другом устройстве', 'info');
+}
 
 // ── Внутреннее: WebRTC, ICE, таймеры ────────────────────────────────────────
 
@@ -531,6 +559,8 @@ async function ensurePc(): Promise<RTCPeerConnection> {
   };
   pc.ontrack = (e) => {
     const stream = e.streams[0] || new MediaStream([e.track]);
+    // Пришёл звук собеседника — соединение состоялось, гудки больше не нужны.
+    stopRingtone();
     console.info('[calls]', 'remote-track', JSON.stringify({ kind: e.track.kind, streams: e.streams.length }));
     useCallStore.setState({ remoteStream: stream });
   };
@@ -542,6 +572,9 @@ async function ensurePc(): Promise<RTCPeerConnection> {
     useCallStore.setState({ connection: state });
     if (state === 'connected') {
       window.clearTimeout(connectTimer);
+      // Сначала тишина, потом короткий «дзынь» соединения: обрывок рингтона
+      // в начале разговора недопустим.
+      stopRingtone();
       const st = useCallStore.getState();
       if (st.phase !== 'active') playConnectChime();
       useCallStore.setState({ phase: 'active', startedAt: st.startedAt || Date.now() });

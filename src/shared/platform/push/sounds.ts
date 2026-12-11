@@ -181,13 +181,13 @@ export function setCustomRingtone(dataUrl: string): void {
   localStorage.setItem(LS_RINGTONE_CUS, dataUrl);
 }
 
-// Play a synthesized ringtone loop. Returns a stop() function. `once` plays a
-// single pass (used for the Settings preview); otherwise it loops until stopped.
-function playSynthRingtone(def: RingtoneDef, once = false): () => void {
+// Play one pass of a synthesized ringtone (Settings preview). The incoming-call
+// ring lives in features/calls/ringtone.ts — one implementation, one stop button.
+function playSynthRingtone(def: RingtoneDef): () => void {
   const ac = ctx();
   if (!ac) return () => {};
-  let stopped = false;
   const step = 0.16;
+  const voices: OscillatorNode[] = [];
   const schedulePass = (start: number) => {
     def.pattern.forEach((f, i) => {
       if (!f) return;
@@ -201,15 +201,15 @@ function playSynthRingtone(def: RingtoneDef, once = false): () => void {
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + step * 0.9);
       osc.connect(g); g.connect(ac.destination);
       osc.start(t0); osc.stop(t0 + step);
+      voices.push(osc);
     });
   };
-  const passLen = def.pattern.length * step + 0.25;
   schedulePass(ac.currentTime + 0.02);
-  let timer: ReturnType<typeof setInterval> | null = null;
-  if (!once) {
-    timer = setInterval(() => { if (!stopped) schedulePass(ac.currentTime + 0.02); }, passLen * 1000);
-  }
-  return () => { stopped = true; if (timer) clearInterval(timer); };
+  return () => {
+    for (const osc of voices.splice(0)) {
+      try { osc.stop(); } catch { /* уже отыграл */ }
+    }
+  };
 }
 
 // Preview a ringtone by id (built-in synth, or the uploaded custom file).
@@ -223,23 +223,5 @@ export function previewRingtone(id: string): () => void {
     return () => { a.pause(); a.currentTime = 0; };
   }
   const def = BUILTIN_RINGTONES.find(r => r.id === id) || BUILTIN_RINGTONES[0];
-  return playSynthRingtone(def, true);
-}
-
-// Start the currently-selected ringtone as a loop (used by the incoming-call UI).
-// Returns a stop() function.
-export function startSelectedRingtone(): () => void {
-  const id = getRingtoneId();
-  if (id === 'custom') {
-    const src = getCustomRingtone();
-    if (src && typeof Audio !== 'undefined') {
-      const a = new Audio(src);
-      a.loop = true;
-      a.play().catch(() => {});
-      return () => { a.pause(); a.currentTime = 0; };
-    }
-    // fall through to a builtin if there's no uploaded file
-  }
-  const def = BUILTIN_RINGTONES.find(r => r.id === id) || BUILTIN_RINGTONES[0];
-  return playSynthRingtone(def, false);
+  return playSynthRingtone(def);
 }

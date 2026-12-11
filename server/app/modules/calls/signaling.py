@@ -287,7 +287,13 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
             chat = db.get_chat(str(body.chatId))
             if chat:
                 raw = chat.get("participant_ids") or chat.get("participantIds") or []
-                chat_roster = [str(uid) for uid in raw if uid is not None and str(uid) != str(body.fromUserId)]
+                chat_roster = [str(uid) for uid in raw if uid is not None]
+                # 'join' уходит и самому вошедшему: его другие сессии (телефон,
+                # вкладка, второй Shar OS) по этому событию перестают звонить —
+                # «принято на другом устройстве», как в Telegram. Остальные
+                # события себе не дублируем.
+                if signal_type != "join":
+                    chat_roster = [uid for uid in chat_roster if uid != str(body.fromUserId)]
                 broadcast_targets = list(dict.fromkeys([*broadcast_targets, *chat_roster]))
         except Exception as e:
             logger.warning(f"[calls] chat-roster broadcast lookup failed for chat {body.chatId}: {e}")
