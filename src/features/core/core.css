@@ -74,7 +74,7 @@
 .ncore-thread-top time { flex: none; color: var(--text-muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
 /* Спиннер «агент думает»: живая форма вместо точки. Сама анимация — в SVG
    (SMIL), поэтому картинка одинаковая в Electron и браузере. */
-.ncore-thread-spinner { flex: none; width: 14px; height: 14px; }
+.ncore-thread-spinner { flex: none; width: 16px; height: 16px; }
 @keyframes ncore-blink { 50% { opacity: .3; } }
 .ncore-thread-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-xs); }
 .ncore-list-empty { margin: var(--space-5) var(--space-3); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
@@ -261,8 +261,8 @@
 .ncore-chain-io::before { content: attr(data-label); position: absolute; top: 4px; left: 10px; color: var(--text-muted); font-family: var(--font-sans); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 
 /* Этап ответа остаётся на месте, пока цепочка шагов и текст растут. */
-.ncore-live { display: flex; align-items: center; gap: 8px; min-height: 30px; color: var(--text-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.ncore-live-spinner { flex: none; width: 18px; height: 18px; }
+.ncore-live { display: flex; align-items: center; gap: 3px; min-height: 30px; color: var(--text-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.ncore-live-spinner { flex: none; width: 21px; height: 21px; }
 @keyframes ncore-live-pulse { 50% { opacity: .5; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-color) 8%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ncore-live-spinner { animation: none; } }
 .ncore-live-phase { min-width: 0; overflow: hidden; color: var(--text-main); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
