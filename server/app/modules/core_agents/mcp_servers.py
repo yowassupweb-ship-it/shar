@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.config import settings
 from app.core import schema
 from app.core.db import db
 from app.core.db.connection import Json
@@ -33,7 +34,8 @@ router = APIRouter()
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 PACKAGE = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9._^~-]+)?$")
-RESERVED = {"shar", "browser"}
+BUILTIN_DESIGN_LIBRARY = "design-library"
+RESERVED = {"shar", "browser", BUILTIN_DESIGN_LIBRARY}
 MAX_SERVERS = 20
 
 schema.register("core_mcp_servers", """
@@ -139,6 +141,24 @@ def for_run(user_id: str) -> list[dict]:
         else:
             out.append({"name": row["name"], "type": "npm", "package": row["package"], "args": row.get("args") or [], "env": secrets})
     return out
+
+
+def builtin_for_run() -> list[dict]:
+    """Общие MCP, которые получает каждый запуск «Ядра», без настройки человеком.
+
+    Сейчас это дизайн-система «Вокруг света»: read-only инструменты компонентов,
+    токенов и ассетов. Адрес и токен задаются только на сервере
+    (SHAR_DESIGN_LIBRARY_MCP_URL / SHAR_DESIGN_LIBRARY_MCP_TOKEN); в API и UI
+    секрет не попадает.
+    """
+    if not settings.design_library_mcp_url or not settings.design_library_mcp_token:
+        return []
+    return [{
+        "name": BUILTIN_DESIGN_LIBRARY,
+        "type": "http",
+        "url": settings.design_library_mcp_url,
+        "headers": {"Authorization": f"Bearer {settings.design_library_mcp_token}"},
+    }]
 
 
 # ── REST для настроек ────────────────────────────────────────────────────────

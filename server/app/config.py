@@ -83,6 +83,12 @@ class Settings:
     turn_password: str = ""
     turn_ttl: int = 3600
 
+    # --- общие MCP для «Ядра» ---
+    # Дизайн-система «Вокруг света»: read-only MCP, подключается ко всем запускам.
+    # Токен живёт только на сервере и уходит ноде в задаче, как и личные MCP.
+    design_library_mcp_url: str = ""
+    design_library_mcp_token: str = ""
+
     # --- лимиты ---
     max_upload_bytes: int = 200 * 1024 * 1024
     client_errors_max_bytes: int = 256 * 1024
@@ -122,6 +128,8 @@ class Settings:
             turn_user=os.getenv("SHAR_TURN_USER", "").strip(),
             turn_password=os.getenv("SHAR_TURN_PASSWORD", "").strip(),
             turn_ttl=max(60, min(86400, int(os.getenv("SHAR_TURN_TTL", "3600")))),
+            design_library_mcp_url=os.getenv("SHAR_DESIGN_LIBRARY_MCP_URL", "").strip(),
+            design_library_mcp_token=os.getenv("SHAR_DESIGN_LIBRARY_MCP_TOKEN", "").strip(),
             max_upload_bytes=int(os.getenv("SHAR_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024))),
         )
 

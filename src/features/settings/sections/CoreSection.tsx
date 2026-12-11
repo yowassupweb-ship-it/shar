@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen, Brain, Building2, Check, Copy, ExternalLink, Gauge, KeyRound, Loader2, LogIn, Plug, Server, ShieldAlert, ShieldCheck, ShieldQuestion,
+  BookOpen, Brain, Building2, Check, Copy, ExternalLink, Gauge, KeyRound, Loader2, LogIn, Palette, Plug, Server, ShieldAlert, ShieldCheck, ShieldQuestion,
   Sparkles, Trash2, Unplug, X,
 } from 'lucide-react';
 import { BrandMark, coreApi, formatTokens, type CoreAccount, type CoreAccounts, type CoreMcpServer, type CoreMemory, type ProviderId } from '@/features/core';
@@ -259,6 +259,18 @@ function McpBlock() {
 
   return (
     <div className="nst-core-tools">
+      <div className="nst-core-agents">
+        <div className="nst-core-agent" data-state="ready" title="Встроенный MCP: доступен всем, отключать не нужно">
+          <div className="nst-core-agent-row">
+            <span className="nst-core-logo" aria-hidden="true"><Palette size={16} /></span>
+            <span className="nst-core-agent-main">
+              <b>design-library</b>
+              <span>Дизайн-система «Вокруг света» · встроен, доступен всем</span>
+            </span>
+            <span className="nst-core-agent-side"><Check size={15} aria-hidden="true" /></span>
+          </div>
+        </div>
+      </div>
       {list && list.length > 0 && (
         <div className="nst-core-agents">
           {list.map((m) => (
