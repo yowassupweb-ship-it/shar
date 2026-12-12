@@ -1,39 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  ChevronLeft, ChevronDown, CheckSquare, File, Folder, FolderKanban, FolderOpen, Hand, History, Image as ImageIcon, ImagePlus, LayoutGrid, ListChecks, Maximize, MessageSquare,
-  Minus, MousePointer2, Plus, Redo2, StickyNote, Undo2, Wand2, X,
+  AlertCircle, ChevronDown, CheckSquare, File, Folder, Hand, History, Image as ImageIcon, ImagePlus, LayoutGrid, Maximize, MessageSquare,
+  LoaderCircle, Minus, MousePointer2, Plus, Redo2, Search, StickyNote, Undo2, Wand2, X,
 } from 'lucide-react';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { coreApi, modelLabel, openCorePanel } from '@/features/core';
-import { FileGlyph, kindOf, loadFolder, type CloudFile, type CloudFolder } from '@/features/files';
-import { loadTasks, useTasks, type Task } from '@/features/tasks';
+import type { CloudFile } from '@/features/files';
+import type { Task } from '@/features/tasks';
 import { Menu, MenuItem, Sheet } from '@/shared/ui/overlay';
 import { SearchField } from '@/shared/ui/SearchField';
-import { Select } from '@/shared/ui/Select';
+import { lazyComponent } from '@/shared/ui/lazy';
+import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
-import { boardId, normalizeBoard, type BoardEdge, type BoardNode, type FileBoardNode, type FolderBoardNode, type ImageBoardNode, type ModelBoardNode, type NoteBoardNode, type PromptBoardNode, type StudioBoard, type TaskBoardNode } from './board';
+import { boardId, emptyBoard, normalizeBoard, type BoardEdge, type BoardNode, type FileBoardNode, type FolderBoardNode, type ImageBoardNode, type ModelBoardNode, type NoteBoardNode, type PromptBoardNode, type StudioBoard, type BoardView, type TaskBoardNode } from './board';
 import { FileNodeView, FolderNodeView, ImageNodeView, ModelNodeView, NoteNodeView, PromptNodeView, TaskNodeView, type NodeActions } from './CanvasNodes';
-import { studioApi, type StudioImage, type StudioMark, type StudioRef, type StudioRunBlock, type StudioState } from './api';
+import { studioApi, type StudioImage, type StudioMark, type StudioRef, type StudioRunBlock, type StudioAgent, type StudioState } from './api';
+import { connectBoardEdge, edgePoints, fitBoard, focusBoardNode, isLinkSource, linkCurve, NODE_WIDTH as W, worldPoint, zoomBetween, type LinkSource, type LinkTarget, type Point } from './boardGeometry';
+import { boardSaveStatus, cacheServerBoard, flushBoardSave, readBoardCache, readBoardDoc, readBoardView, scheduleBoardSave, storeBoardView, watchBoardSave } from './boardStorage';
+import { useCanvasInteractions } from './useCanvasInteractions';
+import { FindNodeSheet } from './FindNodeSheet';
 
-const W = { prompt: 320, image: 300, model: 460, note: 260, file: 280, task: 280, folder: 240 } as const;
-const OUT_Y = { prompt: 76, image: 150, model: 174, note: 76, file: 76, task: 76, folder: 76 } as const;
-const IN_Y = { prompt: 58, image: 174 } as const;
-const LS_BOARD = 'nst:board:v2';
-const lsBoardKey = (id: string) => `${LS_BOARD}:${id}`;
+const FilePicker = lazyComponent(() => import('./EntityPickers').then(({ FilePicker }) => ({ default: FilePicker })));
+const TaskPicker = lazyComponent(() => import('./EntityPickers').then(({ TaskPicker }) => ({ default: TaskPicker })));
+
 const STATUS_LABEL = { working: 'Рисует', done: 'Готово', failed: 'Ошибка' } as const;
+const EMPTY_MODELS: StudioAgent['models'] = [];
+const NO_EDGES: BoardEdge[] = [];
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-const readLocal = (id: string): StudioBoard | null => {
-  try { const raw = localStorage.getItem(lsBoardKey(id)); return raw ? normalizeBoard(JSON.parse(raw)) : null; } catch { return null; }
-};
-const persistBoard = (id: string, payload: StudioBoard) => {
-  try { localStorage.setItem(lsBoardKey(id), JSON.stringify(payload)); } catch { /* без памяти */ }
-  // Локальная копия — только на этом устройстве. Старый /api/studio/board
-  // теперь означает активную доску, и писать туда из аварийного режима нельзя:
-  // иначе стартовая заготовка затрёт настоящую раскладку.
-  if (id === 'local') return;
-  void studioApi.saveBoardDoc(id, payload).catch(() => undefined);
-};
 const stored = (key: string) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 const replaceVars = (text: string, values?: Record<string, string>) =>
   text.replace(/\{\{\s*([^{}]{1,60}?)\s*\}\}/g, (_all, name: string) => values?.[name.trim()] ?? '');
@@ -165,6 +158,16 @@ function mergeRuns(board: StudioBoard, runs: StudioRunBlock[], defaults: CanvasD
   return { board: { ...board, nodes, edges }, changed: true };
 }
 
+/** Узлы получают стабильные обработчики. Обновление промпта меняет только его узел и связанную модель. */
+function useNodeActions(handlers: NodeActions): NodeActions {
+  const latest = useRef(handlers);
+  useLayoutEffect(() => { latest.current = handlers; }, [handlers]);
+  const [actions] = useState(() => Object.fromEntries(Object.keys(handlers).map((key) => [
+    key, (...args: unknown[]) => Reflect.apply(latest.current[key as keyof NodeActions], undefined, args),
+  ])) as unknown as NodeActions);
+  return actions;
+}
+
 export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, onOpenImage, onSaveMarks, onImageAdded, onRate, onFavorite, onRefresh, boardId: boardKey, boardTitle, mergeHistory, onOpenBoards }: {
   state: StudioState;
   runs: StudioRunBlock[];
@@ -184,12 +187,20 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   onOpenBoards: () => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const draftWire = useRef<SVGPathElement>(null);
+  const gridPattern = useId();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [board, setBoard] = useState<StudioBoard>({ nodes: [], edges: [], view: { x: 0, y: 0, zoom: 1 } });
+  const [board, setBoard] = useState<StudioBoard>(emptyBoard);
   const boardRef = useRef(board);
-  const [view, setViewState] = useState<StudioBoard['view']>({ x: 0, y: 0, zoom: 1 });
-  const viewRef = useRef(view);
+  const initialized = useRef(false);
+  const mounted = useRef(false);
+  const [zoom, setZoom] = useState(1);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [usingCachedBoard, setUsingCachedBoard] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [shouldFit, setShouldFit] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [past, setPast] = useState<StudioBoard[]>([]);
@@ -197,6 +208,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const [selected, setSelected] = useState<{ type: 'node' | 'edge'; id: string } | null>(null);
   const [panel, setPanel] = useState<'history' | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
   const [addMenu, setAddMenu] = useState<HTMLElement | null>(null);
   const [nodeMenu, setNodeMenu] = useState<{ nodeId: string; element: HTMLElement } | null>(null);
   const [galleryPick, setGalleryPick] = useState<null | { mode: 'new' | 'replace' | 'attach'; nodeId?: string }>(null);
@@ -204,122 +216,158 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const [taskPick, setTaskPick] = useState<null | { folderOnly: boolean }>(null);
   const [refsPickId, setRefsPickId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const [connectFrom, setConnectFrom] = useState<{ nodeId: string; kind: BoardNode['kind'] } | null>(null);
-  const [connectPoint, setConnectPoint] = useState<{ x: number; y: number } | null>(null);
+  const [linkSource, setLinkSource] = useState<LinkSource | null>(null);
   const [space, setSpace] = useState(false);
   const [starting, setStarting] = useState<Set<string>>(new Set());
 
-  boardRef.current = board;
-  viewRef.current = view;
-  const dragRef = useRef<{ id: string; sx: number; sy: number; ox: number; oy: number; before: StudioBoard; moved: boolean } | null>(null);
-  const panRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null);
-  const connectRef = useRef<{ nodeId: string; kind: BoardNode['kind'] } | null>(null);
   const fileMode = useRef<null | { mode: 'new' | 'replace' | 'attach'; nodeId?: string }>(null);
   const spaceRef = useRef(false);
-
-  const models = state.agents[0]?.models ?? [];
+  const models = state.agents[0]?.models ?? EMPTY_MODELS;
   const agentOnline = Boolean(state.agents[0]?.nodeOnline);
   const agent = state.agents[0] ?? null;
   const defaults = useMemo(() => defaultsFor(state), [state]);
-  const imagesById = useMemo(() => new Map(state.images.map((i) => [i.id, i])), [state.images]);
-  const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs]);
-  const chainOf = (node: ModelBoardNode): StudioRunBlock[] =>
-    (node.runIds ?? (node.runId ? [node.runId] : [])).map((id) => runsById.get(id)).filter((r): r is StudioRunBlock => Boolean(r));
-  const activeOf = (node: ModelBoardNode): StudioRunBlock | undefined => {
+  const imagesById = useMemo(() => new Map(state.images.map((image) => [image.id, image])), [state.images]);
+  const runsById = useMemo(() => new Map(runs.map((run) => [run.id, run])), [runs]);
+  const nodesById = useMemo(() => new Map(board.nodes.map((node) => [node.id, node])), [board.nodes]);
+  const edgesByTarget = useMemo(() => {
+    const index = new Map<string, BoardEdge[]>();
+    for (const edge of board.edges) {
+      const group = index.get(edge.to);
+      if (group) group.push(edge);
+      else index.set(edge.to, [edge]);
+    }
+    return index;
+  }, [board.edges]);
+  const chainOf = useCallback((node: ModelBoardNode): StudioRunBlock[] =>
+    (node.runIds ?? (node.runId ? [node.runId] : [])).map((id) => runsById.get(id)).filter((run): run is StudioRunBlock => Boolean(run)), [runsById]);
+  const activeOf = useCallback((node: ModelBoardNode): StudioRunBlock | undefined => {
     const ids = node.runIds ?? (node.runId ? [node.runId] : []);
     return runsById.get(node.activeRunId || ids[ids.length - 1] || '');
-  };
-  const selectedNode = selected?.type === 'node' ? board.nodes.find((n) => n.id === selected.id) : undefined;
+  }, [runsById]);
+  const selectedNode = selected?.type === 'node' ? nodesById.get(selected.id) : undefined;
   const selectedRun = selectedNode?.kind === 'model' ? activeOf(selectedNode) : undefined;
   const chatThread = selectedRun?.threadId || runs[0]?.threadId || state.threadId;
 
-  // ── загрузка и сохранение доски ───────────────────────────────────────────
-  useEffect(() => {
-    if (!boardKey) return undefined;
-    let alive = true;
-    setLoaded(false);
-    setPast([]);
-    setFuture([]);
-    setSelected(null);
-    void (async () => {
-      let server: StudioBoard | null = null;
-      try {
-        if (boardKey !== 'local') {
-          const got = await studioApi.boardDoc(boardKey);
-          server = normalizeBoard(got.board);
-        }
-      } catch { /* доска ещё не готова — локальная копия */ }
-      if (!alive) return;
-      const local = readLocal(boardKey);
-      let next: StudioBoard;
-      let fit = false;
-      if (server && (server.nodes.length || server.edges.length)) next = server;
-      else if (local && (local.nodes.length || local.edges.length)) next = local;
-      else {
-        next = mergeHistory && runs.length ? historyBoard(runs, defaults) : starterBoard(defaults);
-        fit = true;
-      }
-      const merged = mergeHistory ? mergeRuns(next, runs, defaults) : { board: next, changed: false };
-      if (merged.changed) next = merged.board;
-      boardRef.current = next;
-      setBoard(next);
-      setViewState(next.view);
-      setLoaded(true);
-      setShouldFit(fit);
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const replaceBoard = useCallback((next: StudioBoard) => {
+    boardRef.current = next;
+    if (mounted.current) setBoard(next);
+    scheduleBoardSave(boardKey, next);
   }, [boardKey]);
 
-  // Запуски, пришедшие с другого устройства или из старой истории, всегда
-  // возвращаются на главную доску: задача и её версии не теряются.
+  const mutate = useCallback((fn: (board: StudioBoard) => StudioBoard, history = true) => {
+    if (!initialized.current) return;
+    const prev = boardRef.current;
+    const next = fn(prev);
+    if (next === prev) return;
+    if (history && mounted.current) {
+      setPast((items) => [...items.slice(-49), prev]);
+      setFuture([]);
+    }
+    replaceBoard(next);
+    if (!mounted.current) void flushBoardSave(boardKey);
+  }, [boardKey, replaceBoard]);
+
+  const moveNode = useCallback((id: string, point: Point) => {
+    mutate((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === id ? { ...node, ...point } : node) }));
+  }, [mutate]);
+
+  const finishLink = useCallback((source: LinkSource, target: LinkTarget) => {
+    setLinkSource(null);
+    const nodes = boardRef.current.nodes;
+    if (!nodes.some((node) => node.id === target.id && node.kind === 'model') || !nodes.some((node) => node.id === source.id)) return;
+    if ((source.kind === 'prompt') !== (target.port === 'prompt')) {
+      showToast(source.kind === 'prompt' ? 'Выберите вход «Промпт»' : 'Выберите вход «Изображение»', 'info');
+      return;
+    }
+    mutate((current) => {
+      const edges = connectBoardEdge(current.edges, source, target, boardId('e'));
+      return edges === current.edges ? current : { ...current, edges };
+    });
+  }, [mutate]);
+
+  const keepView = useCallback((view: BoardView) => {
+    setZoom(view.zoom);
+    storeBoardView(boardKey, view);
+  }, [boardKey]);
+  const { viewRef, setView, trackTouch, beginPan, beginDrag, beginWire, stopGesture } = useCanvasInteractions({
+    canvas: wrap, world: stage, grid, draftWire, onViewEnd: keepView, onNodeMove: moveNode, onLink: finishLink,
+  });
+
+  const watchSave = useCallback((listener: () => void) => watchBoardSave(boardKey, listener), [boardKey]);
+  const readSave = useCallback(() => boardSaveStatus(boardKey), [boardKey]);
+  const saveStatus = useSyncExternalStore(watchSave, readSave);
+  const initialData = useRef({ defaults, runs, mergeHistory });
+  useLayoutEffect(() => { initialData.current = { defaults, runs, mergeHistory }; }, [defaults, runs, mergeHistory]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const cached = readBoardCache(boardKey);
+    setLoadError('');
+    void (async () => {
+      let serverBoard: StudioBoard | null = null;
+      let savedLayout = false;
+      let offline = false;
+      try {
+        if (boardKey !== 'local') {
+          const doc = await readBoardDoc(boardKey);
+          serverBoard = normalizeBoard(doc.board);
+          savedLayout = Boolean(serverBoard.nodes.length || serverBoard.edges.length || doc.createdAt !== doc.updatedAt);
+        }
+      } catch {
+        if (!alive) return;
+        offline = true;
+        if (!cached) { setLoadError('Не удалось открыть доску'); return; }
+      }
+      if (!alive) return;
+      const { defaults, runs, mergeHistory } = initialData.current;
+      const saved = cached?.dirty ? cached.board : serverBoard && savedLayout ? serverBoard : cached?.board || null;
+      const next = saved ?? (mergeHistory && runs.length ? historyBoard(runs, defaults) : starterBoard(defaults));
+      const merged = mergeHistory ? mergeRuns(next, runs, defaults) : { board: next, changed: false };
+      const personalView = readBoardView(boardKey);
+      boardRef.current = merged.board;
+      cacheServerBoard(boardKey, merged.board);
+      initialized.current = true;
+      setBoard(merged.board);
+      setView(personalView ?? next.view, false);
+      setZoom((personalView ?? next.view).zoom);
+      setUsingCachedBoard(offline);
+      setLoaded(true);
+      setShouldFit(!personalView && (!saved || (wrap.current?.clientWidth ?? Infinity) < 600));
+      if (!offline && (merged.changed || (!saved && mergeHistory && runs.length))) scheduleBoardSave(boardKey, merged.board);
+      else if (!offline && cached?.dirty) void flushBoardSave(boardKey);
+    })();
+    return () => { alive = false; };
+  }, [boardKey, loadAttempt, setView]);
+
   useEffect(() => {
     if (!loaded || !mergeHistory) return undefined;
     const timer = window.setTimeout(() => {
-      const merged = mergeRuns(boardRef.current, runs, defaults);
-      if (merged.changed) {
-        boardRef.current = merged.board;
-        setBoard(merged.board);
-      }
-    }, 1200);
+      mutate((current) => mergeRuns(current, runs, defaults).board, false);
+    }, 850);
     return () => window.clearTimeout(timer);
-  }, [runs, loaded, mergeHistory, defaults]);
+  }, [runs, loaded, mergeHistory, defaults, mutate]);
 
   useEffect(() => {
-    if (!loaded || !shouldFit) return undefined;
-    let tries = 0;
-    let raf = 0;
-    const attempt = () => {
-      const rect = wrap.current?.getBoundingClientRect();
-      if ((!rect || rect.width < 240 || rect.height < 240) && tries++ < 30) {
-        raf = window.requestAnimationFrame(attempt);
-        return;
-      }
-      setShouldFit(false);
-      fitView();
+    function flush() {
+      if (!initialized.current) return;
+      storeBoardView(boardKey, viewRef.current);
+      void flushBoardSave(boardKey);
+    }
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
     };
-    raf = window.requestAnimationFrame(attempt);
-    return () => window.cancelAnimationFrame(raf);
-  }, [loaded, shouldFit]);
-
-  useEffect(() => {
-    if (!loaded || !boardKey) return undefined;
-    const timer = window.setTimeout(() => {
-      persistBoard(boardKey, { ...boardRef.current, view: viewRef.current });
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [board, view, loaded, boardKey]);
-
-  // Ушли на другую доску — не теряем последние 700 мс правок.
-  useEffect(() => {
-    if (!boardKey) return undefined;
-    return () => persistBoard(boardKey, { ...boardRef.current, view: viewRef.current });
-  }, [boardKey]);
+  }, [boardKey, viewRef]);
 
   // «Доработать» из галереи или листа картинки: находим цепочку, которой
   // принадлежит результат, и помечаем её следующую генерацию как правку.
   useEffect(() => {
-    if (!refineSeed) return;
+    if (!loaded || !refineSeed) return;
     const image = refineSeed.image;
     const owner = boardRef.current.nodes.find((n) => n.kind === 'model' && (n.runIds ?? (n.runId ? [n.runId] : [])).some((id) => runsById.get(id)?.image?.id === image.id)) as ModelBoardNode | undefined;
     if (owner) {
@@ -345,227 +393,152 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setFocusId(prompt.id);
     onRefineSeed();
     window.requestAnimationFrame(() => focusNode(model.id));
-  }, [refineSeed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loaded, refineSeed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── жесты: перетаскивание, панорама, соединение ──────────────────────────
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      if (panRef.current) {
-        const p = panRef.current;
-        setViewState((v) => ({ ...v, x: p.vx + (e.clientX - p.sx), y: p.vy + (e.clientY - p.sy) }));
-      }
-      if (dragRef.current) {
-        const d = dragRef.current;
-        const dx = (e.clientX - d.sx) / viewRef.current.zoom;
-        const dy = (e.clientY - d.sy) / viewRef.current.zoom;
-        if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true;
-        const prev = boardRef.current;
-        const next = { ...prev, nodes: prev.nodes.map((n) => (n.id === d.id ? { ...n, x: d.ox + dx, y: d.oy + dy } : n)) };
-        boardRef.current = next;
-        setBoard(next);
-      }
-      if (connectRef.current) {
-        const rect = wrap.current?.getBoundingClientRect();
-        if (rect) setConnectPoint({ x: (e.clientX - rect.left - viewRef.current.x) / viewRef.current.zoom, y: (e.clientY - rect.top - viewRef.current.y) / viewRef.current.zoom });
-      }
-    };
-    const up = (e: PointerEvent) => {
-      if (dragRef.current) {
-        const d = dragRef.current;
-        dragRef.current = null;
-        if (d.moved) {
-          setPast((p) => [...p.slice(-49), d.before]);
-          setFuture([]);
-        }
-      }
-      panRef.current = null;
-      if (connectRef.current) {
-        const source = connectRef.current;
-        connectRef.current = null;
-        setConnectFrom(null);
-        setConnectPoint(null);
-        const target = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-input-node]');
-        if (!target) return;
-        const to = target.dataset.inputNode || '';
-        const port = target.dataset.inputPort === 'prompt' ? 'prompt' : 'image';
-        if (!to || to === source.nodeId) return;
-        if ((source.kind === 'prompt') !== (port === 'prompt')) {
-          showToast(source.kind === 'prompt' ? 'Промпт входит только в порт «Промпт»' : 'Изображение входит только в порт «Изображение»', 'info');
-          return;
-        }
-        mutate((b) => {
-          let edges = b.edges.filter((edge) => !(edge.to === to && edge.kind === 'prompt'));
-          edges = edges.filter((edge) => !(edge.from === source.nodeId && edge.to === to));
-          const kind: BoardEdge['kind'] = source.kind === 'prompt' ? 'prompt' : source.kind === 'model' ? 'chain' : 'image';
-          return { ...b, edges: [...edges, { id: boardId('e'), from: source.nodeId, to, kind, toPort: port }] };
-        });
-      }
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-    return () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // ── Навигация по холсту ──────────────────────────────────────────────────
+  const fitView = useCallback(() => {
+    const element = wrap.current;
+    if (!element) return;
+    const width = element.clientWidth;
+    const heights = new Map(Array.from(stage.current?.querySelectorAll<HTMLElement>('[data-studio-node]') ?? [],
+      (node) => [node.dataset.studioNode!, node.offsetHeight]));
+    const fitted = fitBoard(boardRef.current.nodes, { width, height: element.clientHeight }, heights, width < 600);
+    if (fitted) setView(fitted);
+  }, [setView]);
 
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
-      e.preventDefault();
+  const focusNode = useCallback((id: string) => {
+    const element = wrap.current;
+    const node = boardRef.current.nodes.find((item) => item.id === id);
+    if (!element || !node) return;
+    const content = stage.current?.querySelector<HTMLElement>(`[data-studio-node="${CSS.escape(id)}"]`);
+    setView(focusBoardNode(node, { width: element.clientWidth, height: element.clientHeight }, content?.offsetHeight, viewRef.current.zoom));
+    setSelected({ type: 'node', id });
+  }, [setView, viewRef]);
+
+  useLayoutEffect(() => {
+    if (!loaded || !shouldFit || !wrap.current?.clientWidth) return;
+    setShouldFit(false);
+    const first = boardRef.current.nodes[0];
+    if (wrap.current.clientWidth < 600 && first) focusNode(first.id);
+    else fitView();
+  }, [loaded, shouldFit, focusNode, fitView]);
+
+  function zoomAt(factor: number) {
+    const element = wrap.current;
+    if (!element) return;
+    const view = viewRef.current;
+    setView(zoomBetween(view, view.zoom * factor, { x: element.clientWidth / 2, y: element.clientHeight / 2 }));
+  }
+
+  function canvasDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!loaded || (event.target as Element).closest('[data-canvas-ui]')) return;
+    if (trackTouch(event)) { event.stopPropagation(); return; }
+    const canGrab = !(event.target as Element).closest('button,input,textarea,select,a,[contenteditable="true"],[data-no-drag]');
+    if (!canGrab || (event.button !== 1 && (event.button !== 0 || (tool !== 'hand' && !spaceRef.current)))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.focus({ preventScroll: true });
+    beginPan(event);
+  }
+
+  function canvasDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!loaded || event.button !== 0 || (event.target as Element).closest('[data-canvas-ui],[data-studio-node],.nst-edge')) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    setSelected(null);
+    setLinkSource(null);
+    beginPan(event);
+  }
+
+  function canvasKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!loaded || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('input,textarea,select,[contenteditable="true"]')) return;
+    const key = event.key.toLowerCase();
+    const shortcut = event.ctrlKey || event.metaKey;
+    if (shortcut && key === 'f') { event.preventDefault(); setFindOpen(true); return; }
+    if (shortcut && (key === 'z' || key === 'y')) {
+      event.preventDefault();
+      if (key === 'y' || event.shiftKey) redo(); else undo();
+      return;
+    }
+    if (shortcut || event.altKey) return;
+    if (event.code === 'Space' && !target.closest('button,a')) {
+      event.preventDefault();
       spaceRef.current = true;
       setSpace(true);
-    };
-    const up = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
+    } else if (key === 'v' || key === 'h') {
+      setTool(key === 'h' ? 'hand' : 'select');
+    } else if (key === '0') {
+      event.preventDefault();
+      fitView();
+    } else if (key === '1') {
+      event.preventDefault();
+      zoomAt(1 / viewRef.current.zoom);
+    } else if ((key === 'delete' || key === 'backspace') && selected) {
+      event.preventDefault();
+      if (selected.type === 'edge') removeEdge(selected.id);
+      else removeNode(selected.id);
+    } else if (key === 'escape') {
+      stopGesture();
+      setLinkSource(null);
+      setSelected(null);
+      setPanel(null);
+    }
+  }
+
+  useEffect(() => {
+    const release = (event: Event) => {
+      if (event.type === 'keyup' && (event as KeyboardEvent).code !== 'Space') return;
+      if (!spaceRef.current) return;
       spaceRef.current = false;
       setSpace(false);
     };
-    window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+    window.addEventListener('keyup', release);
+    window.addEventListener('blur', release);
+    return () => { window.removeEventListener('keyup', release); window.removeEventListener('blur', release); };
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo(); else undo();
-        return;
-      }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
-        e.preventDefault();
-        if (selected.type === 'edge') removeEdge(selected.id);
-        else removeNode(selected.id);
-        return;
-      }
-      if (e.key === 'Escape') { setSelected(null); setPanel(null); setConnectFrom(null); setConnectPoint(null); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }); // подписка на каждое изменение selected/past — обработчик всегда свежий
-
-  function fitView() {
-    const el = wrap.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const nodes = boardRef.current.nodes;
-    if (!nodes.length || rect.width < 240 || rect.height < 240) return;
-    const minX = Math.min(...nodes.map((n) => n.x));
-    const minY = Math.min(...nodes.map((n) => n.y));
-    const maxX = Math.max(...nodes.map((n) => n.x + W[n.kind]));
-    const maxY = Math.max(...nodes.map((n) => n.y + 420));
-    const width = Math.max(1, maxX - minX);
-    const height = Math.max(1, maxY - minY);
-    const zoom = clamp(Math.min((rect.width - 150) / width, (rect.height - 150) / height), 0.3, 1);
-    setViewState({ zoom, x: (rect.width - width * zoom) / 2 - minX * zoom, y: (rect.height - height * zoom) / 2 - minY * zoom });
-  }
-
-  function zoomAt(factor: number, px?: number, py?: number) {
-    const rect = wrap.current?.getBoundingClientRect();
-    if (!rect) return;
-    const cx = px ?? rect.width / 2;
-    const cy = py ?? rect.height / 2;
-    const next = clamp(viewRef.current.zoom * factor, 0.25, 2);
-    const wx = (cx - viewRef.current.x) / viewRef.current.zoom;
-    const wy = (cy - viewRef.current.y) / viewRef.current.zoom;
-    setViewState({ zoom: next, x: cx - wx * next, y: cy - wy * next });
-  }
-
-  useEffect(() => {
-    const el = wrap.current;
-    if (!el) return undefined;
-    const handler = (e: WheelEvent) => {
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        const rect = el.getBoundingClientRect();
-        const next = clamp(viewRef.current.zoom * Math.exp(-e.deltaY * 0.0015), 0.25, 2);
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
-        const wx = (px - viewRef.current.x) / viewRef.current.zoom;
-        const wy = (py - viewRef.current.y) / viewRef.current.zoom;
-        setViewState({ zoom: next, x: px - wx * next, y: py - wy * next });
-      } else {
-        setViewState((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
-      }
-    };
-    el.addEventListener('wheel', handler, { passive: false });
-    return () => el.removeEventListener('wheel', handler);
-  }, []);
-
-  function canvasDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button === 1 || tool === 'hand' || spaceRef.current) {
-      e.preventDefault();
-      panRef.current = { sx: e.clientX, sy: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y };
-      return;
-    }
-    if (e.target === e.currentTarget || (e.target as HTMLElement).closest('.nst-grid-svg')) setSelected(null);
-  }
 
   // ── мутации доски ────────────────────────────────────────────────────────
-  const mutate = useCallback((fn: (b: StudioBoard) => StudioBoard, history = true) => {
-    const prev = boardRef.current;
-    const next = fn(prev);
-    if (next === prev) return;
-    if (history) {
-      setPast((p) => [...p.slice(-49), prev]);
-      setFuture([]);
-    }
-    boardRef.current = next;
-    setBoard(next);
-  }, []);
-
   function undo() {
     if (!past.length) return;
     const prev = past[past.length - 1];
     setPast(past.slice(0, -1));
-    setFuture((f) => [boardRef.current, ...f].slice(0, 50));
-    boardRef.current = prev;
-    setBoard(prev);
+    const current = boardRef.current;
+    setFuture((f) => [current, ...f].slice(0, 50));
+    replaceBoard(prev);
   }
   function redo() {
     if (!future.length) return;
     const next = future[0];
     setFuture(future.slice(1));
-    setPast((p) => [...p.slice(-49), boardRef.current]);
-    boardRef.current = next;
-    setBoard(next);
+    const current = boardRef.current;
+    setPast((p) => [...p.slice(-49), current]);
+    replaceBoard(next);
   }
 
-  const viewCenter = () => {
-    const rect = wrap.current?.getBoundingClientRect();
-    const cx = rect ? rect.width / 2 : 500;
-    const cy = rect ? rect.height / 2 : 300;
-    return { x: (cx - viewRef.current.x) / viewRef.current.zoom - 190, y: (cy - viewRef.current.y) / viewRef.current.zoom - 180 };
-  };
-
-  function focusNode(id: string) {
-    const rect = wrap.current?.getBoundingClientRect();
-    const node = boardRef.current.nodes.find((n) => n.id === id);
-    if (!node || !rect) return;
-    const zoom = Math.max(viewRef.current.zoom, 0.65);
-    setViewState({ zoom, x: rect.width / 2 - (node.x + W[node.kind] / 2) * zoom, y: rect.height / 2 - (node.y + 180) * zoom });
-    setSelected({ type: 'node', id });
-  }
+  const viewCenter = useCallback(() => {
+    const node = worldPoint(viewRef.current, { x: (wrap.current?.clientWidth ?? 1000) / 2, y: (wrap.current?.clientHeight ?? 600) / 2 });
+    return { x: node.x - 160, y: node.y - 120 };
+  }, [viewRef]);
 
   const addPromptNode = (at: { x: number; y: number }, text = '') => {
     const node: PromptBoardNode = { id: boardId('p'), kind: 'prompt', x: at.x, y: at.y, text };
     mutate((b) => ({ ...b, nodes: [...b.nodes, node] }));
-    setSelected({ type: 'node', id: node.id });
+    focusNode(node.id);
     setFocusId(node.id);
     return node.id;
   };
 
-  const addPromptFor = (model: ModelBoardNode) => {
-    const id = addPromptNode({ x: model.x - 380, y: model.y - 30 });
-    mutate((b) => ({ ...b, edges: [...b.edges, { id: boardId('e'), from: id, to: model.id, kind: 'prompt', toPort: 'prompt' }] }));
-  };
+  const addPromptFor = useCallback((model: ModelBoardNode) => {
+    const prompt: PromptBoardNode = { id: boardId('p'), kind: 'prompt', x: model.x - 386, y: model.y - 30, text: '' };
+    mutate((b) => ({
+      ...b, nodes: [...b.nodes, prompt],
+      edges: [...b.edges, { id: boardId('e'), from: prompt.id, to: model.id, kind: 'prompt', toPort: 'prompt' }],
+    }));
+    focusNode(prompt.id);
+    setFocusId(prompt.id);
+  }, [focusNode, mutate]);
 
   const addNoteNode = (at = viewCenter(), note?: { noteId: string; title: string; snippet?: string; updatedAt?: string }) => {
     const node: NoteBoardNode = { id: boardId('n'), kind: 'note', x: at.x, y: at.y, ...(note ?? {}) };
@@ -607,7 +580,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       nodes: [...b.nodes, prompt, model],
       edges: [...b.edges, { id: boardId('e'), from: prompt.id, to: model.id, kind: 'prompt', toPort: 'prompt' }],
     }));
-    setSelected({ type: 'node', id: model.id });
+    focusNode(prompt.id);
     setFocusId(prompt.id);
   };
 
@@ -716,8 +689,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
           runComments: { ...(n.runComments || {}), [run.id]: note },
         } : n)),
       }));
-      setSelected({ type: 'node', id: node.id });
-      focusNode(node.id);
+      if (mounted.current) focusNode(node.id);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Не получилось запустить', 'error');
     } finally {
@@ -854,14 +826,14 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const dragHasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
 
   function onDragOver(e: React.DragEvent) {
-    if (!dragHasFiles(e)) return;
+    if (!loaded || !dragHasFiles(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     if (!dropping) setDropping(true);
   }
 
   function onDragEnter(e: React.DragEvent) {
-    if (!dragHasFiles(e)) return;
+    if (!loaded || !dragHasFiles(e)) return;
     e.preventDefault();
     setDropping(true);
   }
@@ -875,6 +847,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     e.preventDefault();
     setDropping(false);
     const files = Array.from(e.dataTransfer.files).filter(isImageFile);
+    if (!loaded) return;
     if (!files.length) {
       showToast('Нужна картинка: PNG, JPEG, WebP или GIF', 'info');
       return;
@@ -913,22 +886,34 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   }
 
   // ── действия узлов ───────────────────────────────────────────────────────
-  const actions: NodeActions = {
-    select: (id) => setSelected({ type: 'node', id }),
+  const actions = useNodeActions({
+    select: (id) => setSelected((before) => before?.type === 'node' && before.id === id ? before : { type: 'node', id }),
     dragStart: (e, node) => {
-      if (e.button !== 0 || (e.target as HTMLElement).closest('button,input,textarea,select,[data-no-drag]')) return;
+      if (!beginDrag(e, node, nodesById, board.edges)) return;
       e.preventDefault();
       e.stopPropagation();
-      dragRef.current = { id: node.id, sx: e.clientX, sy: e.clientY, ox: node.x, oy: node.y, before: boardRef.current, moved: false };
+      wrap.current?.focus({ preventScroll: true });
       setSelected({ type: 'node', id: node.id });
     },
     connectStart: (e, node) => {
-      e.preventDefault();
       e.stopPropagation();
-      connectRef.current = { nodeId: node.id, kind: node.kind };
-      setConnectFrom({ nodeId: node.id, kind: node.kind });
-      const p = { x: node.x + W[node.kind], y: node.y + OUT_Y[node.kind] };
-      setConnectPoint(p);
+      beginWire(e, node);
+    },
+    connectPick: (node) => {
+      if (isLinkSource(node)) setLinkSource((previous) => previous?.id === node.id ? null : { id: node.id, kind: node.kind });
+    },
+    connectTo: (id, port) => { if (linkSource) finishLink(linkSource, { id, port }); },
+    reveal: (id, target) => {
+      if (!wrap.current?.contains(target)) return;
+      const viewport = wrap.current.getBoundingClientRect();
+      const bounds = target.getBoundingClientRect();
+      const dx = Math.max(12, Math.min(viewport.width - 12 - Math.min(bounds.width, viewport.width - 24), bounds.left - viewport.left)) - (bounds.left - viewport.left);
+      const dy = Math.max(58, Math.min(viewport.height - 65 - Math.min(bounds.height, viewport.height - 123), bounds.top - viewport.top)) - (bounds.top - viewport.top);
+      if (dx || dy) {
+        const view = viewRef.current;
+        setView({ ...view, x: view.x + dx, y: view.y + dy });
+      }
+      setSelected((before) => before?.type === 'node' && before.id === id ? before : { type: 'node', id });
     },
     menu: (e, node) => setNodeMenu({ nodeId: node.id, element: e.currentTarget as HTMLElement }),
     updatePrompt: (id, text) => mutate((b) => ({ ...b, nodes: b.nodes.map((n) => (n.id === id && n.kind === 'prompt' ? { ...n, text } : n)) }), false),
@@ -953,22 +938,21 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     chat: (threadId) => openCorePanel(threadId),
     replaceImage: (node) => askFile('replace', node.id),
     pickImage: (node) => pickGallery('replace', node.id),
-  };
+  });
 
   // ── история и проверка ───────────────────────────────────────────────────
 
   return (
     <div className="nst-canvas-wrap" ref={wrap} data-tool={tool} data-space={space || undefined}
-      onPointerDown={canvasDown} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} tabIndex={-1}>
-      <svg className="nst-grid-svg" aria-hidden="true">
-        <defs>
-          <pattern id="nst-grid-dots" width={24} height={24} patternUnits="userSpaceOnUse"
-            x={view.x % 24} y={view.y % 24}>
-            <circle cx={1.1} cy={1.1} r={1.1} fill="var(--border-color)" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#nst-grid-dots)" />
-      </svg>
+      data-link-port={linkSource ? (linkSource.kind === 'prompt' ? 'prompt' : 'image') : undefined}
+      onPointerDownCapture={canvasDownCapture} onPointerDown={canvasDown} onKeyDown={canvasKey}
+      onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} tabIndex={0} aria-label="Холст доски">
+      <div ref={grid} className="nst-canvas-grid" aria-hidden="true">
+        <svg>
+          <defs><pattern id={gridPattern} width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.05" fill="var(--border-color)" /></pattern></defs>
+          <rect width="100%" height="100%" fill={`url(#${gridPattern})`} />
+        </svg>
+      </div>
 
       {dropping && (
         <div className="nst-dropzone" role="status">
@@ -978,36 +962,33 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         </div>
       )}
 
-      <div className="nst-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
+      <div className="nst-world" ref={stage}>
         <svg className="nst-edges" width="1" height="1" aria-hidden="true">
           {board.edges.map((edge) => {
-            const from = board.nodes.find((n) => n.id === edge.from);
-            const to = board.nodes.find((n) => n.id === edge.to);
-            if (!from || !to || to.kind !== 'model') return null;
-            const p1 = { x: from.x + W[from.kind], y: from.y + OUT_Y[from.kind] };
-            const p2 = { x: to.x, y: to.y + (edge.toPort === 'prompt' ? IN_Y.prompt : IN_Y.image) };
-            const bend = Math.max(70, Math.abs(p2.x - p1.x) * 0.42);
-            const d = `M ${p1.x} ${p1.y} C ${p1.x + bend} ${p1.y}, ${p2.x - bend} ${p2.y}, ${p2.x} ${p2.y}`;
+            const points = edgePoints(edge, nodesById.get(edge.from), nodesById.get(edge.to));
+            if (!points) return null;
+            const d = linkCurve(points.start, points.end);
+            const x = (points.start.x + points.end.x) / 2;
+            const y = (points.start.y + points.end.y) / 2;
+            const isSelected = selected?.type === 'edge' && selected.id === edge.id;
             return (
-              <g key={edge.id} className="nst-edge" data-kind={edge.kind} data-selected={selected?.type === 'edge' && selected.id === edge.id || undefined}>
-                <path className="nst-edge-hit" d={d} onPointerDown={(e) => { e.stopPropagation(); setSelected({ type: 'edge', id: edge.id }); }} />
-                <path className="nst-edge-line" d={d} />
-                {selected?.type === 'edge' && selected.id === edge.id && (
-                  <g className="nst-edge-del" onPointerDown={(e) => { e.stopPropagation(); removeEdge(edge.id); }} role="button" aria-label="Удалить связь">
-                    <circle cx={(p1.x + p2.x) / 2} cy={(p1.y + p2.y) / 2} r="10" />
-                    <path d={`M ${(p1.x + p2.x) / 2 - 3.5} ${(p1.y + p2.y) / 2 - 3.5} L ${(p1.x + p2.x) / 2 + 3.5} ${(p1.y + p2.y) / 2 + 3.5} M ${(p1.x + p2.x) / 2 + 3.5} ${(p1.y + p2.y) / 2 - 3.5} L ${(p1.x + p2.x) / 2 - 3.5} ${(p1.y + p2.y) / 2 + 3.5}`} />
+              <g key={edge.id} className="nst-edge" data-edge-id={edge.id} data-kind={edge.kind} data-selected={isSelected || undefined}>
+                <path className="nst-edge-hit" data-edge-curve="" d={d} onPointerDown={(e) => {
+                  e.stopPropagation();
+                  wrap.current?.focus({ preventScroll: true });
+                  setSelected({ type: 'edge', id: edge.id });
+                }} />
+                <path className="nst-edge-line" data-edge-curve="" d={d} />
+                {isSelected && (
+                  <g className="nst-edge-del" transform={`translate(${x} ${y})`} onPointerDown={(e) => { e.stopPropagation(); removeEdge(edge.id); }}>
+                    <circle r="10" />
+                    <path d="M -3.5 -3.5 L 3.5 3.5 M -3.5 3.5 L 3.5 -3.5" />
                   </g>
                 )}
               </g>
             );
           })}
-          {connectFrom && connectPoint && (() => {
-            const from = board.nodes.find((n) => n.id === connectFrom.nodeId);
-            if (!from) return null;
-            const p1 = { x: from.x + W[from.kind], y: from.y + OUT_Y[from.kind] };
-            const bend = Math.max(70, Math.abs(connectPoint.x - p1.x) * 0.42);
-            return <path className="nst-edge-temp" d={`M ${p1.x} ${p1.y} C ${p1.x + bend} ${p1.y}, ${connectPoint.x - bend} ${connectPoint.y}, ${connectPoint.x} ${connectPoint.y}`} />;
-          })()}
+          <path ref={draftWire} className="nst-edge-temp" style={{ display: 'none' }} />
         </svg>
 
         {board.nodes.map((node) => {
@@ -1031,10 +1012,11 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
           }
           const run = activeOf(node);
           const chain = chainOf(node);
-          const edges = board.edges.filter((e) => e.to === node.id);
-          const promptNode = board.nodes.find((n) => n.kind === 'prompt' && edges.some((e) => e.kind === 'prompt' && e.from === n.id)) as PromptBoardNode | undefined;
+          const edges = edgesByTarget.get(node.id) ?? NO_EDGES;
+          const prompt = nodesById.get(edges.find((edge) => edge.kind === 'prompt')?.from ?? '');
+          const promptNode = prompt?.kind === 'prompt' ? prompt : undefined;
           const inputs = edges.filter((e) => e.kind === 'image' || e.kind === 'chain').map((edge) => {
-            const source = board.nodes.find((n) => n.id === edge.from);
+            const source = nodesById.get(edge.from);
             if (!source) return { edge };
             if (source.kind === 'image') return { edge, image: imagesById.get(source.imageId) };
             const sourceRun = source.kind === 'model' ? activeOf(source) : undefined;
@@ -1048,33 +1030,66 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         })}
       </div>
 
-      <div className="nst-canvas-top">
+      <div className="nst-canvas-top" data-canvas-ui="">
         <button type="button" className="nst-canvas-title" onClick={onOpenBoards} title="Список досок">
           <LayoutGrid size={14} aria-hidden="true" />
           <span className="nst-canvas-title-name">{boardTitle || 'Доска'}</span>
           <ChevronDown size={13} aria-hidden="true" />
-          <span>{board.nodes.length}</span>
         </button>
-        <div className="nst-canvas-top-actions">
-          <button type="button" className="nst-tool-btn" onClick={() => setPanel('history')}><History size={14} aria-hidden="true" /> История</button>
-          {chatThread && <button type="button" className="nst-tool-btn" onClick={() => openCorePanel(chatThread)} title="Открыть чат выбранной задачи в боковой панели «Ядра»"><MessageSquare size={14} aria-hidden="true" /> Чат</button>}
-        </div>
+        {loaded && (
+          <div className="nst-canvas-top-actions">
+            {saveStatus === 'error' ? (
+              <button type="button" className="nst-tool-btn nst-save-error" onClick={() => void flushBoardSave(boardKey)} aria-label="Повторить сохранение доски" title="Повторить сохранение доски">
+                <AlertCircle size={15} aria-hidden="true" /><span>Повторить сохранение</span>
+              </button>
+            ) : (saveStatus === 'pending' || saveStatus === 'saving') && (
+              <span className="nst-save-progress" role="status" title="Сохраняю доску"><LoaderCircle size={15} aria-hidden="true" /><span className="nx-sr">Сохраняю доску</span></span>
+            )}
+            <button type="button" className="nst-tool-btn" aria-label="Найти блок" title="Найти блок (Ctrl+F)" onClick={() => setFindOpen(true)}><Search size={16} aria-hidden="true" /></button>
+            <button type="button" className="nst-tool-btn" onClick={() => setPanel('history')} aria-label="История" title="История"><History size={15} aria-hidden="true" /><span>История</span></button>
+            {chatThread && <button type="button" className="nst-tool-btn" onClick={() => openCorePanel(chatThread)} aria-label="Чат агента" title="Чат агента"><MessageSquare size={15} aria-hidden="true" /><span>Чат</span></button>}
+          </div>
+        )}
       </div>
 
-      <div className="nst-toolbar" role="toolbar" aria-label="Инструменты доски">
-        <button type="button" className="nst-tool" aria-pressed={tool === 'select'} aria-label="Выбор" title="Выбор (V)" onClick={() => setTool('select')}><MousePointer2 size={16} /></button>
-        <button type="button" className="nst-tool" aria-pressed={tool === 'hand'} aria-label="Рука" title="Рука (H, или пробел)" onClick={() => setTool('hand')}><Hand size={16} /></button>
+      {!loaded && (
+        <div className="nst-canvas-loading" data-canvas-ui="" role={loadError ? 'alert' : 'status'}>
+          {loadError ? <><span>{loadError}</span><button type="button" className="nx-ghost" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Повторить</button></>
+            : <><Spinner size={20} /><span>Открываю доску…</span></>}
+        </div>
+      )}
+      {loaded && !board.nodes.length && (
+        <div className="nst-canvas-loading" data-canvas-ui="">
+          <span>На доске пока нет блоков</span>
+          <button type="button" className="nx-primary" onClick={() => addModelNode()}>Добавить промпт и модель</button>
+        </div>
+      )}
+      {linkSource && (
+        <button type="button" className="nst-link-mode" data-canvas-ui="" onClick={() => setLinkSource(null)} title="Отменить соединение (Esc)">
+          Выберите вход «{linkSource.kind === 'prompt' ? 'Промпт' : 'Изображение'}» <X size={15} aria-hidden="true" />
+        </button>
+      )}
+
+      {loaded && <div className="nst-toolbar" role="group" aria-label="Инструменты доски" data-canvas-ui="">
+        <button type="button" className="nst-tool nst-tool-mode" aria-pressed={tool === 'select'} aria-label="Выбор" title="Выбор (V)" onClick={() => setTool('select')}><MousePointer2 size={16} /></button>
+        <button type="button" className="nst-tool nst-tool-mode" aria-pressed={tool === 'hand'} aria-label="Рука" title="Рука (H, или пробел)" onClick={() => setTool('hand')}><Hand size={16} /></button>
         <span className="nst-tool-sep" />
-        <button type="button" className="nst-tool" aria-label="Добавить узел" title="Добавить узел" onClick={(e) => setAddMenu(e.currentTarget)}><Plus size={17} /></button>
-        <button type="button" className="nst-tool" aria-label="Заметка" title="Добавить заметку" onClick={() => addNoteNode()}><StickyNote size={16} /></button>
+        <button type="button" className="nst-tool" aria-label="Добавить узел" title="Добавить узел" data-primary="" onClick={(e) => setAddMenu(e.currentTarget)}><Plus size={17} /><span>Добавить</span></button>
+        <button type="button" className="nst-tool nst-tool-note" aria-label="Заметка" title="Добавить заметку" onClick={() => addNoteNode()}><StickyNote size={16} /></button>
         <button type="button" className="nst-tool" aria-label="Отменить" title="Отменить (Ctrl+Z)" disabled={!past.length} onClick={undo}><Undo2 size={16} /></button>
         <button type="button" className="nst-tool" aria-label="Повторить" title="Повторить (Ctrl+Shift+Z)" disabled={!future.length} onClick={redo}><Redo2 size={16} /></button>
         <span className="nst-tool-sep" />
         <button type="button" className="nst-tool" aria-label="Уменьшить" title="Уменьшить" onClick={() => zoomAt(1 / 1.2)}><Minus size={16} /></button>
-        <button type="button" className="nst-zoom" aria-label="Сбросить масштаб" title="Сбросить масштаб" onClick={() => zoomAt(1 / view.zoom)}>{Math.round(view.zoom * 100)}%</button>
+        <button type="button" className="nst-zoom" aria-label="Сбросить масштаб" title="Сбросить масштаб (1)" onClick={() => zoomAt(1 / viewRef.current.zoom)}>{Math.round(zoom * 100)}%</button>
         <button type="button" className="nst-tool" aria-label="Увеличить" title="Увеличить" onClick={() => zoomAt(1.2)}><Plus size={16} /></button>
-        <button type="button" className="nst-tool" aria-label="Показать всё" title="Показать всё" onClick={fitView}><Maximize size={16} /></button>
-      </div>
+        <button type="button" className="nst-tool" aria-label="Показать всё" title="Показать всё (0)" onClick={fitView}><Maximize size={16} /></button>
+      </div>}
+
+      {findOpen && <FindNodeSheet nodes={board.nodes} onClose={() => setFindOpen(false)} onOpen={(id) => {
+        setFindOpen(false);
+        focusNode(id);
+        window.requestAnimationFrame(() => wrap.current?.focus({ preventScroll: true }));
+      }} />}
 
       {addMenu && (
         <Menu anchor={{ element: addMenu, align: 'start', side: 'above' }} onClose={() => setAddMenu(null)} label="Добавить узел" compact>
@@ -1124,7 +1139,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
             <div className="nst-gallery-pick">
               {state.images.map((image) => (
                 <button key={image.id} type="button" className="nst-gallery-item" onClick={() => chooseGalleryImage(image)} title={image.prompt}>
-                  <img src={image.url} alt={image.prompt} loading="lazy" />
+                  <img src={image.url} alt={image.prompt} loading="lazy" decoding="async" />
                 </button>
               ))}
             </div>
@@ -1154,8 +1169,8 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
 
       <input ref={fileInput} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; void uploadFile(file); }} />
 
-      {agent && !agent.nodeOnline && <div className="nst-canvas-note" role="status">Нода не на связи: запуски не пройдут, пока не подключите агента в «Настройки → Ядро».</div>}
-      {!agent && <div className="nst-canvas-note" role="status">Подключите GPT в «Настройки → Ядро», чтобы рисовать.</div>}
+      {loaded && usingCachedBoard && saveStatus !== 'saved' && <div className="nst-canvas-note" role="status">Открыта локальная копия доски</div>}
+      {loaded && !usingCachedBoard && !agentOnline && <div className="nst-canvas-note" role="status">{agent ? 'Агент не на связи. Проверьте «Настройки → Ядро».' : 'Для генерации подключите GPT в «Настройки → Ядро».'}</div>}
     </div>
   );
 }
@@ -1193,142 +1208,6 @@ function RefsPickSheet({ node, refs, onClose, onSave }: {
 
 // ── выбор файлов и задач ───────────────────────────────────────────────────
 
-function FilePicker({ folderOnly, onClose, onFile, onFolder }: {
-  folderOnly: boolean;
-  onClose: () => void;
-  onFile: (file: CloudFile) => void;
-  onFolder: (id: string, name: string) => void;
-}) {
-  const [folderId, setFolderId] = useState<string | null>(null);
-  const [trail, setTrail] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: 'Файлы' }]);
-  const [data, setData] = useState<{ folders: CloudFolder[]; files: CloudFile[] } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [q, setQ] = useState('');
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    loadFolder(folderId, { force: true })
-      .then((d) => { if (alive) setData(d); })
-      .catch(() => { if (alive) setData({ folders: [], files: [] }); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [folderId]);
-
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const match = (name: string) => words.every((w) => name.toLowerCase().includes(w));
-  const folders = (data?.folders ?? []).filter((f) => match(f.name));
-  const files = folderOnly ? [] : (data?.files ?? []).filter((f) => match(f.name));
-  const current = trail[trail.length - 1];
-  const enter = (folder: CloudFolder) => { setTrail((t) => [...t, { id: folder.id, name: folder.name }]); setFolderId(folder.id); setQ(''); };
-  const back = () => { const next = trail.slice(0, -1); setTrail(next); setFolderId(next[next.length - 1]?.id ?? null); setQ(''); };
-
-  return (
-    <Sheet title={folderOnly ? 'Выберите папку' : 'Выберите файл'} onClose={onClose}
-      footer={(<><span style={{ flex: 1 }} /><button type="button" className="nx-primary" onClick={onClose}>Закрыть</button></>)}>
-      <div className="nst-entitypick">
-        <div className="nst-entitybar">
-          {trail.length > 1 && <button type="button" className="nst-entityback" aria-label="Наверх" onClick={back}><ChevronLeft size={15} /></button>}
-          {current.id !== null && <b title={current.name}>{current.name}</b>}
-          <SearchField value={q} onChange={setQ} placeholder="Поиск файлов и папок" label="Поиск по файлам" />
-        </div>
-        {loading && !data ? <p className="nst-hint">Загружаю…</p> : (
-          <div className="nst-entitylist">
-            {folders.map((folder) => (
-              <button key={folder.id} type="button" onClick={() => enter(folder)}>
-                <span className="nst-entityicon"><FolderOpen size={16} /></span>
-                <span><b>{folder.name}</b><small>папка{folder.fileCount ? ` · ${folder.fileCount} файлов` : ''}</small></span>
-              </button>
-            ))}
-            {files.map((file) => {
-              const kind = kindOf(file.name, file.fileType, file.mimeType);
-              return (
-                <button key={file.id} type="button" onClick={() => onFile(file)}>
-                  <FileGlyph name={file.name} kind={kind} size="sm" />
-                  <span><b>{file.name}</b><small>{kind}</small></span>
-                </button>
-              );
-            })}
-            {!folders.length && !files.length && <p className="nst-hint">Ничего не нашлось.</p>}
-          </div>
-        )}
-        {folderOnly && folderId && (
-          <button type="button" className="nx-primary nst-entityadd" onClick={() => onFolder(folderId, current.name)}>
-            <FolderOpen size={14} /> Добавить папку «{current.name}»
-          </button>
-        )}
-      </div>
-    </Sheet>
-  );
-}
-
-const TASK_STATUS_LABEL: Record<string, string> = {
-  pending: 'в ожидании', 'in-progress': 'в работе', review: 'на проверке', approval: 'на согласовании',
-  approved: 'согласовано', stuck: 'застряла', cancelled: 'отменена', todo: 'к выполнению',
-};
-const TASK_PRIORITY_LABEL: Record<string, string> = { high: 'высокий', medium: 'обычный', low: 'низкий' };
-
-function TaskPicker({ folderOnly, onClose, onTask, onFolder }: {
-  folderOnly: boolean;
-  onClose: () => void;
-  onTask: (task: Task) => void;
-  onFolder: (id: string, name: string, count: number) => void;
-}) {
-  const tasks = useTasks((s) => s.tasks);
-  const lists = useTasks((s) => s.lists);
-  const phase = useTasks((s) => s.phase);
-  const [q, setQ] = useState('');
-  const [listId, setListId] = useState('all');
-
-  useEffect(() => { if (phase !== 'ready') void loadTasks(); }, [phase]);
-
-  const all = Object.values(tasks).filter((t) => !t.archived);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = all.filter((t) => {
-    if (listId !== 'all' && String(t.listId || '') !== listId) return false;
-    return words.every((w) => t.title.toLowerCase().includes(w));
-  }).sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
-  const countFor = (id: string) => all.filter((t) => String(t.listId || '') === id).length;
-
-  return (
-    <Sheet title={folderOnly ? 'Выберите папку задач' : 'Выберите задачу'} onClose={onClose}
-      footer={(<><span style={{ flex: 1 }} /><button type="button" className="nx-primary" onClick={onClose}>Закрыть</button></>)}>
-      <div className="nst-entitypick">
-        <div className="nst-entitybar">
-          <SearchField value={q} onChange={setQ} placeholder="Поиск задач" label="Поиск по задачам" />
-        </div>
-        {folderOnly ? (
-          <div className="nst-entitylist">
-            {lists.map((list) => (
-              <button key={list.id} type="button" onClick={() => onFolder(list.id, list.name, countFor(list.id))}>
-                <span className="nst-entityicon"><FolderKanban size={16} /></span>
-                <span><b>{list.name}</b><small>папка · {countFor(list.id)}</small></span>
-              </button>
-            ))}
-            {!lists.length && <p className="nst-hint">Папок задач пока нет.</p>}
-          </div>
-        ) : (
-          <>
-            <Select label="Папка задач Шара" value={listId} onChange={setListId}
-              groups={[{ options: [{ value: 'all', label: 'Все задачи' }, ...lists.map((l) => ({ value: l.id, label: l.name }))] }]} />
-            {phase === 'loading' && !all.length ? <p className="nst-hint">Загружаю задачи…</p> : (
-              <div className="nst-entitylist">
-                {shown.map((task) => (
-                  <button key={task.id} type="button" onClick={() => onTask(task)}>
-                    <span className="nst-entityicon"><ListChecks size={16} /></span>
-                    <span><b>{task.title}</b><small>{[TASK_STATUS_LABEL[task.status || ''] || task.status, TASK_PRIORITY_LABEL[task.priority || ''] || task.priority].filter(Boolean).join(' · ') || 'задача'}</small></span>
-                  </button>
-                ))}
-                {!shown.length && <p className="nst-hint">Ничего не нашлось.</p>}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </Sheet>
-  );
-}
-
 function HistoryPanel({ runs, onClose, onOpen, onChat }: {
   runs: StudioRunBlock[];
   onClose: () => void;
@@ -1341,7 +1220,7 @@ function HistoryPanel({ runs, onClose, onOpen, onChat }: {
     return runs.filter((run) => words.every((w) => `${run.prompt} ${run.model}`.toLowerCase().includes(w)));
   }, [runs, q]);
   return (
-    <aside className="nst-panel" aria-label="История генераций">
+    <aside className="nst-panel" data-canvas-ui="" aria-label="История генераций">
       <header className="nst-panel-head">
         <b><History size={15} aria-hidden="true" /> История <span>{runs.length}</span></b>
         <button type="button" className="nx-icon-btn" aria-label="Закрыть историю" onClick={onClose}><X size={16} /></button>
@@ -1353,7 +1232,7 @@ function HistoryPanel({ runs, onClose, onOpen, onChat }: {
             <li key={run.id}>
               <button type="button" className="nst-history-row" data-status={run.status} onClick={() => onOpen(run)}>
                 <span className="nst-history-thumb">
-                  {run.image ? <img src={run.image.url} alt="" loading="lazy" /> : <span data-status={run.status} />}
+                  {run.image ? <img src={run.image.url} alt="" loading="lazy" decoding="async" /> : <span data-status={run.status} />}
                 </span>
                 <span className="nst-history-text">
                   <b>{run.prompt.length > 110 ? `${run.prompt.slice(0, 110)}…` : run.prompt}</b>

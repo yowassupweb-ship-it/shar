@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertCircle, BookmarkPlus, ChevronLeft, ImagePlus, Images, LayoutGrid, Pencil, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2,
@@ -9,14 +9,14 @@ import { realtime } from '@/shared/realtime/realtime';
 import { askConfirm, Sheet } from '@/shared/ui/overlay';
 import { SearchField } from '@/shared/ui/SearchField';
 import { Spinner } from '@/shared/ui/Spinner';
+import { lazyComponent } from '@/shared/ui/lazy';
 import { showToast } from '@/shared/ui/Toast';
 import {
-  studioApi, type StudioBoardMeta, type StudioImage, type StudioInsights, type StudioMark, type StudioRef, type StudioRunAgent, type StudioRunBlock, type StudioState,
+  studioApi, type StudioBoardDoc, type StudioBoardMeta, type StudioImage, type StudioInsights, type StudioMark, type StudioRef, type StudioRunAgent, type StudioRunBlock, type StudioState,
 } from './api';
 import { StudioCanvas, type RunInput } from './Canvas';
 import { BoardsSheet } from './BoardsSheet';
-import { ImageSheet } from './ImageSheet';
-import { MarksSheet } from './MarksSheet';
+import { flushBoardSave, forgetBoard, prefetchBoardDoc, readBoardCache, writeBoard } from './boardStorage';
 import './studio.css';
 
 /**
@@ -30,6 +30,19 @@ import './studio.css';
 type Tab = 'create' | 'gallery' | 'refs';
 const TABS: Array<{ id: Tab; label: string }> = [{ id: 'create', label: 'Доска' }, { id: 'gallery', label: 'Галерея' }, { id: 'refs', label: 'Референсы' }];
 const MAX_REF_IMAGES = 6;
+const LAST_BOARD = 'nst:last-board';
+const ImageSheet = lazyComponent(() => import('./ImageSheet').then(({ ImageSheet }) => ({ default: ImageSheet })));
+const MarksSheet = lazyComponent(() => import('./MarksSheet').then(({ MarksSheet }) => ({ default: MarksSheet })));
+
+function docMeta(doc: StudioBoardDoc): StudioBoardMeta {
+  return { id: doc.id, title: doc.title, createdAt: doc.createdAt, updatedAt: doc.updatedAt, nodeCount: doc.board.nodes.length, preview: doc.preview };
+}
+
+function rememberedBoard(boards: StudioBoardMeta[], fallback: string): string {
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(LAST_BOARD); } catch { /* Без памяти открываем последнюю серверную доску. */ }
+  return (boards.some((board) => board.id === saved) ? saved : null) || fallback || boards[0]?.id || '';
+}
 
 const agentView = (message: CoreMessage): StudioRunAgent => {
   const p = message.props || {};
@@ -53,32 +66,57 @@ export default function StudioScreen() {
   const [activeBoardId, setActiveBoardId] = useState('');
   const [primaryId, setPrimaryId] = useState('');
   const [boardsOpen, setBoardsOpen] = useState(false);
+  const [boardsError, setBoardsError] = useState('');
+  const boardsRequest = useRef(0);
+  const initialBoards = useRef(true);
+  const stateRequest = useRef(0);
+  const hasState = useRef(false);
+
+  useEffect(() => {
+    if (!activeBoardId || activeBoardId === 'local') return;
+    try { localStorage.setItem(LAST_BOARD, activeBoardId); } catch { /* Без памяти позиция не запомнится. */ }
+  }, [activeBoardId]);
 
   const load = useCallback(() => {
+    const request = ++stateRequest.current;
+    setError('');
     studioApi.load()
-      .then((s) => { setState(s); setRuns(s.runs || []); setError(''); })
-      .catch((e: Error) => setError(e.message));
+      .then((next) => {
+        if (request !== stateRequest.current) return;
+        hasState.current = true;
+        setState(next);
+        setRuns(next.runs || []);
+      })
+      .catch((cause: Error) => {
+        if (request !== stateRequest.current) return;
+        if (hasState.current) showToast(cause.message, 'error');
+        else setError(cause.message);
+      });
   }, []);
   useEffect(load, [load]);
 
   const loadBoards = useCallback(async () => {
+    const request = ++boardsRequest.current;
+    setBoardsError('');
     try {
       const got = await studioApi.boards();
-      if (!got.stored || !got.boards.length) {
-        const local: StudioBoardMeta = { id: 'local', title: 'Моя доска', createdAt: '', updatedAt: new Date().toISOString(), nodeCount: 0, preview: [] };
+      if (request !== boardsRequest.current) return;
+      if (!got.stored) {
+        const local: StudioBoardMeta = { id: 'local', title: 'Моя доска', createdAt: '', updatedAt: '', nodeCount: 0 };
         setBoards([local]);
         setPrimaryId('local');
-        setActiveBoardId((cur) => (cur && cur !== '' ? cur : 'local'));
+        setActiveBoardId('local');
+        initialBoards.current = false;
         return;
       }
+      const next = rememberedBoard(got.boards, got.activeId);
+      if (initialBoards.current && next) prefetchBoardDoc(next);
+      initialBoards.current = false;
       setBoards(got.boards);
-      setPrimaryId(got.primaryId || got.boards[0].id);
-      setActiveBoardId((cur) => (got.boards.some((b) => b.id === cur) ? cur : (got.activeId || got.boards[0].id)));
-    } catch {
-      const local: StudioBoardMeta = { id: 'local', title: 'Моя доска', createdAt: '', updatedAt: new Date().toISOString(), nodeCount: 0, preview: [] };
-      setBoards([local]);
-      setPrimaryId('local');
-      setActiveBoardId('local');
+      setPrimaryId(got.primaryId || got.boards[0]?.id || '');
+      setActiveBoardId((current) => got.boards.some((board) => board.id === current) ? current : next);
+    } catch (cause) {
+      if (request === boardsRequest.current) setBoardsError(cause instanceof Error ? cause.message : 'Не удалось открыть список досок');
     }
   }, []);
   useEffect(() => { void loadBoards(); }, [loadBoards]);
@@ -103,18 +141,20 @@ export default function StudioScreen() {
     if (e.type === 'core_message' && e.message) {
       const message = e.message;
       if (message.role !== 'agent') return;
-      setRuns((prev) => prev.map((run) => {
-        const byId = run.agentMessageId && run.agentMessageId === message.id;
-        const byThread = !run.agentMessageId && run.threadId === message.threadId;
-        if (!byId && !byThread) return run;
+      setRuns((prev) => {
+        const index = prev.findIndex((run) => run.agentMessageId ? run.agentMessageId === message.id : run.threadId === message.threadId);
+        if (index < 0) return prev;
         const agent = agentView(message);
-        const failed = agent.failed || agent.status === 'failed';
-        return {
+        const run = prev[index];
+        const failed = !run.image && (agent.failed || agent.status === 'failed');
+        const next = prev.slice();
+        next[index] = {
           ...run, agentMessageId: message.id, agentMessage: agent,
-          status: failed && !run.image ? 'failed' : run.status,
-          error: failed && !run.image ? (agent.body || 'Агент завершился с ошибкой') : run.error,
+          status: failed ? 'failed' : run.status,
+          error: failed ? (agent.body || 'Агент завершился с ошибкой') : run.error,
         };
-      }));
+        return next;
+      });
       return;
     }
     if (e.type !== 'studio_ready' || !e.runId) return;
@@ -194,59 +234,95 @@ export default function StudioScreen() {
   const activeBoardTitle = boards.find((board) => board.id === activeBoardId)?.title || 'Доска';
 
   const openBoard = useCallback((id: string) => {
+    if (id !== activeBoardId) prefetchBoardDoc(id);
     setActiveBoardId(id);
     setBoardsOpen(false);
-  }, []);
+  }, [activeBoardId]);
 
   const createBoard = useCallback(async () => {
     try {
-      const got = await studioApi.createBoard({ title: 'Новая доска' });
-      setBoardsOpen(false);
-      await loadBoards();
-      setActiveBoardId(got.id);
+      if (activeBoardId) void flushBoardSave(activeBoardId);
+      const got = await writeBoard(() => studioApi.createBoard({ title: 'Новая доска' }));
+      ++boardsRequest.current;
+      setBoards((previous) => [docMeta(got), ...previous.filter((board) => board.id !== got.id)]);
+      openBoard(got.id);
       showToast('Доска создана', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не создалось', 'error');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не создалось', 'error');
+      return false;
     }
-  }, [loadBoards]);
+  }, [activeBoardId, openBoard]);
 
   const renameBoard = useCallback(async (id: string, title: string) => {
     try {
-      await studioApi.renameBoard(id, title);
-      await loadBoards();
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не переименовалось', 'error');
+      void flushBoardSave(id);
+      const got = await writeBoard(() => studioApi.renameBoard(id, title));
+      ++boardsRequest.current;
+      setBoards((previous) => previous.map((board) => board.id === id ? got : board));
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не переименовалось', 'error');
+      return false;
     }
-  }, [loadBoards]);
+  }, []);
 
   const duplicateBoard = useCallback(async (id: string) => {
     try {
-      const doc = await studioApi.boardDoc(id);
-      const got = await studioApi.createBoard({ title: `${doc.title} (копия)`, board: doc.board });
-      setBoardsOpen(false);
-      await loadBoards();
-      setActiveBoardId(got.id);
+      const meta = boards.find((board) => board.id === id);
+      const cached = readBoardCache(id);
+      const doc = cached?.dirty ? cached : await studioApi.boardDoc(id);
+      if (activeBoardId) void flushBoardSave(activeBoardId);
+      const title = meta?.title || 'Доска';
+      const got = await writeBoard(() => studioApi.createBoard({ title: `${title.slice(0, 110)} (копия)`, board: doc.board }));
+      ++boardsRequest.current;
+      setBoards((previous) => [docMeta(got), ...previous.filter((board) => board.id !== got.id)]);
+      openBoard(got.id);
       showToast('Копия доски создана', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не скопировалось', 'error');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не скопировалось', 'error');
+      return false;
     }
-  }, [loadBoards]);
+  }, [activeBoardId, boards, openBoard]);
 
   const deleteBoard = useCallback(async (board: StudioBoardMeta) => {
     if (!await askConfirm({
       title: `Удалить доску «${board.title}»?`,
       text: 'Раскладка блоков удалится. Картинки и запуски останутся в галерее и истории.',
       confirm: 'Удалить', tone: 'danger',
-    })) return;
+    })) return false;
     try {
-      const got = await studioApi.deleteBoard(board.id);
-      await loadBoards();
-      setActiveBoardId((cur) => (cur === board.id ? got.activeId : cur));
+      void flushBoardSave(board.id);
+      const got = await writeBoard(() => studioApi.deleteBoard(board.id));
+      forgetBoard(board.id);
+      if (board.id === activeBoardId && got.activeId) prefetchBoardDoc(got.activeId);
+      setActiveBoardId((current) => current === board.id ? got.activeId : current);
+      setBoards((previous) => previous.filter((item) => item.id !== board.id));
+      void loadBoards();
       showToast('Доска удалена', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не удалилось', 'error');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не удалась попытка удалить доску', 'error');
+      return false;
     }
-  }, [loadBoards]);
+  }, [activeBoardId, loadBoards]);
+
+  const openBoards = useCallback(() => { setBoardsOpen(true); void loadBoards(); }, [loadBoards]);
+  const rateImage = useCallback((image: StudioImage, value: 1 | -1) => patchImage(image, { rating: image.rating === value ? 0 : value }), [patchImage]);
+  const favoriteImage = useCallback((image: StudioImage) => patchImage(image, { favorite: !image.favorite }), [patchImage]);
+  const consumeRefine = useCallback(() => setRefineSeed(null), []);
+
+  function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = TABS.length - 1;
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? last
+      : event.key === 'ArrowLeft' ? (index + last) % TABS.length
+        : event.key === 'ArrowRight' ? (index + 1) % TABS.length : null;
+    if (target === null) return;
+    event.preventDefault();
+    setTab(TABS[target].id);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+  }
 
   const opened = state?.images.find((i) => i.id === open) ?? null;
 
@@ -257,8 +333,9 @@ export default function StudioScreen() {
           <button type="button" className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" onClick={() => navigate(paths.more)}><ChevronLeft size={20} /></button>
           <h1>Студия</h1>
           <div className="nst-switch" role="tablist" aria-label="Разделы студии">
-            {TABS.map((t) => (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+            {TABS.map((t, index) => (
+              <button key={t.id} id={`nst-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="nst-tab-panel"
+                tabIndex={tab === t.id ? 0 : -1} onKeyDown={(event) => tabKeys(event, index)} onClick={() => setTab(t.id)}>
                 {t.id === 'create' ? <LayoutGrid size={14} aria-hidden="true" /> : t.id === 'gallery' ? <Images size={14} aria-hidden="true" /> : <BookmarkPlus size={14} aria-hidden="true" />}
                 {t.label}{state && t.id === 'refs' && state.refs.length ? <span className="nst-switch-count">{state.refs.length}</span> : null}
               </button>
@@ -266,22 +343,25 @@ export default function StudioScreen() {
           </div>
         </header>
 
+        <div className="nst-tab-panel" id="nst-tab-panel" role="tabpanel" aria-labelledby={`nst-tab-${tab}`}>
         {error ? (
-          <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{error}</p></div></div></div>
+          <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{error}</p><button type="button" className="nx-ghost" onClick={load}>Повторить</button></div></div></div>
         ) : !state ? (
           <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state"><Spinner size={22} label="Открываю студию" /></div></div></div>
         ) : tab === 'create' ? (
           activeBoardId ? (
             <div className="nst-canvas-host">
-              <StudioCanvas state={state} runs={runs} startRun={startRun} refineSeed={refineSeed} onRefineSeed={() => setRefineSeed(null)}
+              <StudioCanvas key={activeBoardId} state={state} runs={runs} startRun={startRun} refineSeed={refineSeed} onRefineSeed={consumeRefine}
                 onOpenImage={setOpen} onSaveMarks={saveMarks} onImageAdded={applyImage} onRefresh={refreshRuns}
-                onRate={(image, value) => patchImage(image, { rating: image.rating === value ? 0 : value })}
-                onFavorite={(image) => patchImage(image, { favorite: !image.favorite })}
+                onRate={rateImage} onFavorite={favoriteImage}
                 boardId={activeBoardId} boardTitle={activeBoardTitle} mergeHistory={activeBoardId === primaryId}
-                onOpenBoards={() => { setBoardsOpen(true); void loadBoards(); }} />
+                onOpenBoards={openBoards} />
             </div>
           ) : (
-            <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state"><Spinner size={22} label="Открываю доски" /></div></div></div>
+            <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state">
+              {boardsError ? <><AlertCircle size={24} /><p role="alert">{boardsError}</p><button type="button" className="nx-ghost" onClick={() => void loadBoards()}>Повторить</button></>
+                : <Spinner size={22} label="Открываю доски" />}
+            </div></div></div>
           )
         ) : (
           <div className="nst-sections nx-scroll-y">
@@ -297,10 +377,11 @@ export default function StudioScreen() {
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {boardsOpen && (
-        <BoardsSheet boards={boards} activeId={activeBoardId} onOpen={openBoard} onCreate={createBoard}
+        <BoardsSheet boards={boards} activeId={activeBoardId} error={boardsError} onRetry={loadBoards} onOpen={openBoard} onCreate={createBoard}
           onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onClose={() => setBoardsOpen(false)} />
       )}
       {opened && state && (
@@ -356,7 +437,7 @@ function GalleryTab({ state, onOpen }: { state: StudioState; onOpen: (id: string
 function Thumb({ image, onOpen }: { image: StudioImage; onOpen: (id: string) => void }) {
   return (
     <button type="button" className="nst-thumb" onClick={() => onOpen(image.id)} title={image.prompt} data-rating={image.rating || undefined}>
-      <img src={image.url} alt={image.prompt} loading="lazy" />
+      <img src={image.url} alt={image.prompt} loading="lazy" decoding="async" />
       <span className="nst-badges">
         {image.favorite && <Star size={12} fill="currentColor" aria-label="В избранном" />}
         {image.rating > 0 && <ThumbsUp size={12} aria-label="Понравилось" />}
@@ -417,7 +498,7 @@ function RefsTab({ state, onChange, onUse }: { state: StudioState; onChange: () 
         <div className="nst-grid nst-refgrid">
           {state.refs.map((r) => (
             <article key={r.id} className="nst-ref">
-              <img src={r.url} alt={r.name} loading="lazy" />
+              <img src={r.url} alt={r.name} loading="lazy" decoding="async" />
               <div className="nst-ref-body">
                 <b title={r.name}>{r.name}</b>
                 <span className="nst-kind">{r.kindLabel}{(r.images?.length || 1) > 1 ? ` · ${r.images.length} фото` : ''}{r.uses ? ` · использован ${r.uses}` : ''}</span>

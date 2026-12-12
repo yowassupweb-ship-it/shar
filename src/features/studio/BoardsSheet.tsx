@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, LayoutGrid, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { Menu, MenuItem, Sheet } from '@/shared/ui/overlay';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, LayoutGrid, MoreHorizontal, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
+import { SearchField } from '@/shared/ui/SearchField';
+import { Spinner } from '@/shared/ui/Spinner';
+import { plural } from '@/shared/ui/format';
 import type { StudioBoardMeta } from './api';
 
 const fmt = (iso: string) => {
@@ -42,88 +45,115 @@ function BoardThumb({ board }: { board: StudioBoardMeta }) {
  * временем правки. Отсюда открывают, создают, переименовывают, дублируют и
  * удаляют доски; сама доска при этом не теряется.
  */
-export function BoardsSheet({ boards, activeId, onOpen, onCreate, onRename, onDuplicate, onDelete, onClose }: {
+export function BoardsSheet({ boards, activeId, error, onRetry, onOpen, onCreate, onRename, onDuplicate, onDelete, onClose }: {
   boards: StudioBoardMeta[];
   activeId: string;
+  error: string;
+  onRetry: () => void;
   onOpen: (id: string) => void;
-  onCreate: () => void;
-  onRename: (id: string, title: string) => Promise<void> | void;
-  onDuplicate: (id: string) => Promise<void> | void;
-  onDelete: (board: StudioBoardMeta) => Promise<void> | void;
+  onCreate: () => Promise<boolean>;
+  onRename: (id: string, title: string) => Promise<boolean>;
+  onDuplicate: (id: string) => Promise<boolean>;
+  onDelete: (board: StudioBoardMeta) => Promise<boolean>;
   onClose: () => void;
 }) {
+  const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [menu, setMenu] = useState<{ x: number; y: number; board: StudioBoardMeta } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState<{ anchor: MenuAnchor; board: StudioBoardMeta } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const local = boards.some((board) => board.id === 'local');
+  const results = useMemo(() => {
+    const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е');
+    const words = normalize(query.trim()).split(/\s+/).filter(Boolean);
+    return boards.filter((board) => words.every((word) => normalize(board.title).includes(word)));
+  }, [boards, query]);
 
   useEffect(() => { if (renaming) { input.current?.focus(); input.current?.select(); } }, [renaming]);
 
-  const startRename = (board: StudioBoardMeta) => {
+  async function runAction(action: () => Promise<boolean>) {
+    if (busy) return false;
+    setBusy(true);
+    try { return await action(); } finally { setBusy(false); }
+  }
+
+  function startRename(board: StudioBoardMeta) {
     setRenaming(board.id);
     setDraft(board.title);
-  };
+  }
 
-  const commitRename = async () => {
+  async function commitRename() {
     const id = renaming;
     const title = draft.trim();
-    setRenaming(null);
-    if (!id || !title || title === boards.find((b) => b.id === id)?.title) return;
-    await onRename(id, title);
-  };
+    if (!id || !title) return;
+    if (title === boards.find((board) => board.id === id)?.title || await runAction(() => onRename(id, title))) setRenaming(null);
+  }
 
   return (
     <>
-      <Sheet wide title="Доски" onClose={onClose}
-        footer={(<>
-          <span className="nst-boards-foot-hint">Каждая доска — отдельное поле для промптов, картинок и заметок</span>
-          <span style={{ flex: 1 }} />
-          <button type="button" className="nx-primary" onClick={onCreate}><Plus size={15} aria-hidden="true" /> Новая доска</button>
-        </>)}>
+      <Sheet wide title="Доски" onClose={onClose} busy={busy}
+        footer={local ? <span className="nst-boards-foot-hint">Эта доска хранится на устройстве</span> : (
+          <button type="button" className="nx-primary nst-board-create" disabled={busy} onClick={() => void runAction(onCreate)}>
+            {busy ? <Spinner size={15} /> : <Plus size={15} aria-hidden="true" />} Новая доска
+          </button>
+        )}>
         <div className="nst-boards">
-          {boards.length ? (
+          {boards.length > 1 && <SearchField value={query} onChange={(value) => { setQuery(value); setRenaming(null); }}
+            label="Поиск по доскам" placeholder="Название доски" />}
+          {error && <div className="nst-boards-error" role="status"><span>Не удалось обновить список досок</span><button type="button" className="nx-ghost" onClick={onRetry}>Повторить</button></div>}
+          {results.length ? (
             <div className="nst-boards-grid">
-              {boards.map((board) => (
+              {results.map((board) => (
                 <article key={board.id} className="nst-board-card" data-active={board.id === activeId || undefined}
-                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, board }); }}>
-                  <button type="button" className="nst-board-open" onClick={() => onOpen(board.id)} title={`Открыть «${board.title}»`}>
+                  onContextMenu={(event) => {
+                    if (board.id === 'local' || busy) return;
+                    event.preventDefault();
+                    setMenu({ anchor: { x: event.clientX, y: event.clientY }, board });
+                  }}>
+                  <button type="button" className="nst-board-open" onClick={() => onOpen(board.id)}
+                    aria-current={board.id === activeId ? 'true' : undefined} aria-label={`Открыть «${board.title}»`} disabled={busy}>
                     <BoardThumb board={board} />
-                    {renaming !== board.id && (
-                      <>
-                        <span className="nst-board-title">{board.title}</span>
-                        <span className="nst-board-meta">{board.nodeCount} {board.nodeCount === 1 ? 'блок' : board.nodeCount < 5 ? 'блока' : 'блоков'} · {fmt(board.updatedAt)}</span>
-                      </>
-                    )}
+                    {renaming !== board.id && <>
+                      <span className="nst-board-title">{board.title}</span>
+                      <span className="nst-board-meta">
+                        {board.id === 'local' ? 'На устройстве' : `${board.nodeCount} ${plural(board.nodeCount, ['блок', 'блока', 'блоков'])}${fmt(board.updatedAt) ? ` · ${fmt(board.updatedAt)}` : ''}`}
+                      </span>
+                    </>}
                   </button>
-                  {renaming === board.id && (
-                    <form className="nst-board-rename" onSubmit={(e) => { e.preventDefault(); void commitRename(); }}>
+                  {renaming === board.id ? (
+                    <form className="nst-board-rename" onSubmit={(event) => { event.preventDefault(); void commitRename(); }}>
                       <input ref={input} value={draft} maxLength={120} aria-label={`Название доски «${board.title}»`}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); } }} />
-                      <button type="submit" className="nx-icon-btn" aria-label="Сохранить название"><Check size={14} /></button>
-                      <button type="button" className="nx-icon-btn" aria-label="Отменить переименование" onClick={() => setRenaming(null)}><X size={14} /></button>
+                        onChange={(event) => setDraft(event.target.value)} readOnly={busy}
+                        onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) setRenaming(null); } }} />
+                      <button type="submit" className="nx-icon-btn" aria-label="Сохранить название" disabled={busy || !draft.trim()}><Check size={14} /></button>
+                      <button type="button" className="nx-icon-btn" aria-label="Отменить переименование" disabled={busy} onClick={() => setRenaming(null)}><X size={14} /></button>
                     </form>
+                  ) : board.id !== 'local' && (
+                    <button type="button" className="nx-icon-btn nst-board-more" aria-label={`Действия с доской «${board.title}»`}
+                      aria-haspopup="menu" aria-expanded={menu?.board.id === board.id} disabled={busy}
+                      onClick={(event) => setMenu({ anchor: { element: event.currentTarget, align: 'end' }, board })}>
+                      <MoreHorizontal size={17} aria-hidden="true" />
+                    </button>
                   )}
                 </article>
               ))}
             </div>
           ) : (
-            <div className="nst-boards-empty">
-              <LayoutGrid size={26} aria-hidden="true" />
-              <b>Пока нет досок</b>
-              <p>Создайте первую доску — на ней можно собрать промпты, картинки, заметки и файлы.</p>
-              <button type="button" className="nx-primary" onClick={onCreate}><Plus size={15} /> Создать доску</button>
+            <div className="nst-boards-empty" role="status">
+              <LayoutGrid size={24} aria-hidden="true" />
+              <b>{query.trim() ? 'Доски не найдены' : 'Пока нет досок'}</b>
             </div>
           )}
         </div>
       </Sheet>
 
       {menu && (
-        <Menu anchor={{ x: menu.x, y: menu.y }} onClose={() => setMenu(null)} label="Действия с доской" compact>
+        <Menu anchor={menu.anchor} onClose={() => setMenu(null)} label="Действия с доской" compact>
           <MenuItem icon={<Pencil size={15} />} onSelect={() => { setMenu(null); startRename(menu.board); }}>Переименовать</MenuItem>
-          <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); void onDuplicate(menu.board.id); }}>Дублировать</MenuItem>
+          <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); void runAction(() => onDuplicate(menu.board.id)); }}>Дублировать</MenuItem>
           <MenuItem icon={<Trash2 size={15} />} tone="danger" disabled={boards.length <= 1}
-            onSelect={() => { setMenu(null); void onDelete(menu.board); }}>Удалить</MenuItem>
+            onSelect={() => { setMenu(null); void runAction(() => onDelete(menu.board)); }}>Удалить</MenuItem>
         </Menu>
       )}
     </>

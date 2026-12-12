@@ -1,33 +1,39 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  ArrowUpRight, Bookmark, Brain, ChevronDown, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Image as ImageIcon, ListChecks, ListTree, MoreHorizontal, PencilRuler, Plus, Ratio, RotateCcw, Star, StickyNote, Type, Wand2, X, ThumbsUp,
+  ArrowUpRight, Bookmark, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Image as ImageIcon, ListChecks, ListTree, MoreHorizontal, PencilRuler, Plus, Ratio, RotateCcw, Star, Type, Wand2, X, ThumbsUp,
 } from 'lucide-react';
-import { Chain, EffortIcon, effortOptions, effortTitle, MarkdownText, modelLabel } from '@/features/core';
+import { EffortIcon, effortOptions, effortTitle, modelLabel } from '@/features/core';
 import { plural } from '@/shared/ui/format';
-import { FileGlyph, kindOf } from '@/features/files';
-import { workspaceApi, parseTabs, type RecentNote } from '@/features/workspace';
+import type { RecentNote } from '@/features/workspace';
 import { links, paths } from '@/shared/navigation/routes';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { lazyComponent } from '@/shared/ui/lazy';
-import { SearchField } from '@/shared/ui/SearchField';
 import { Select } from '@/shared/ui/Select';
 import { showToast } from '@/shared/ui/Toast';
 import { GenDots } from './GenDots';
-import { InlineMarks } from './InlineMarks';
-import type { ModelBoardNode, PromptBoardNode, ImageBoardNode, NoteBoardNode, FileBoardNode, TaskBoardNode, FolderBoardNode, BoardNode, BoardEdge } from './board';
+import { IN_Y, OUT_Y } from './boardGeometry';
+import type { ModelBoardNode, PromptBoardNode, ImageBoardNode, TaskBoardNode, FolderBoardNode, BoardNode, BoardEdge } from './board';
 import type { StudioImage, StudioMark, StudioRunBlock } from './api';
 
 const ASPECT_LABEL: Record<string, string> = { '': 'Авто', '1:1': '1:1', '4:5': '4:5', '3:4': '3:4', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
 const ASPECTS = Object.keys(ASPECT_LABEL);
+export const NoteNodeView = lazyComponent(() => import('./NoteNodeView'));
+export const FileNodeView = lazyComponent(() => import('./FileNodeView'));
+
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
+const InlineMarks = lazyComponent(() => import('./InlineMarks').then(({ InlineMarks }) => ({ default: InlineMarks })));
+const RunTrace = lazyComponent(() => import('./RunTrace'));
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const STATUS: Record<StudioRunBlock['status'], string> = { working: 'Рисую', done: 'Готово', failed: 'Ошибка' };
 
 export interface NodeActions {
   select: (id: string) => void;
+  reveal: (id: string, target: HTMLElement) => void;
   dragStart: (event: React.PointerEvent, node: BoardNode) => void;
   connectStart: (event: React.PointerEvent, node: BoardNode) => void;
+  connectPick: (node: BoardNode) => void;
+  connectTo: (id: string, port: 'prompt' | 'image') => void;
   menu: (event: React.MouseEvent, node: BoardNode) => void;
   updatePrompt: (id: string, text: string) => void;
   updatePromptValue: (id: string, name: string, value: string) => void;
@@ -51,7 +57,7 @@ export interface NodeActions {
   pickImage: (node: ImageBoardNode) => void;
 }
 
-interface CommonNodeProps {
+export interface CommonNodeProps {
   selected: boolean;
   actions: NodeActions;
 }
@@ -61,7 +67,7 @@ function Status({ run }: { run?: StudioRunBlock }) {
   return <span className="nst-node-status" data-status={run.status}>{STATUS[run.status]}</span>;
 }
 
-function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtra, children, footer, outPort, inPorts }: {
+export function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtra, children, footer, outPort, inPorts }: {
   node: BoardNode;
   title: string;
   icon: ReactNode;
@@ -75,30 +81,37 @@ function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtr
   inPorts?: Array<{ y: number; port: 'prompt' | 'image'; color: 'prompt' | 'image'; label: string; connected: boolean }>;
 }) {
   return (
-    <div className={`nst-node nst-node-${node.kind}`} data-selected={selected || undefined} style={{ left: node.x, top: node.y }}
-      role="group" aria-label={title} onPointerDown={() => actions.select(node.id)}>
-      <header className="nst-node-head" onPointerDown={(e) => actions.dragStart(e, node)}>
-        <span className="nst-node-icon" data-kind={node.kind}>{icon}</span>
-        <span className="nst-node-title">{titleNode ?? title}</span>
-        {headerExtra}
-        <button type="button" className="nst-node-menu" aria-label={`Действия: ${title}`}
-          onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); actions.menu(e, node); }}>
-          <MoreHorizontal size={15} />
-        </button>
-      </header>
-      {children}
-      {footer && <footer className="nst-node-foot">{footer}</footer>}
+    <div className={`nst-node nst-node-${node.kind}`} data-studio-node={node.id} data-selected={selected || undefined} style={{ left: node.x, top: node.y }}
+      role="group" aria-label={title} onPointerDown={() => actions.select(node.id)} onFocus={(event) => {
+        if (event.target.matches(':focus-visible')) actions.reveal(node.id, event.target as HTMLElement);
+      }}>
+      <div className="nst-node-content">
+        <header className="nst-node-head" onPointerDown={(e) => actions.dragStart(e, node)}>
+          <span className="nst-node-icon" data-kind={node.kind}>{icon}</span>
+          <span className="nst-node-title">{titleNode ?? title}</span>
+          {headerExtra}
+          <button type="button" className="nst-node-menu" aria-label={`Действия: ${title}`}
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); actions.menu(e, node); }}>
+            <MoreHorizontal size={15} />
+          </button>
+        </header>
+        {children}
+        {footer && <footer className="nst-node-foot">{footer}</footer>}
+      </div>
       {outPort && (
         <button type="button" className={`nst-port nst-port-out nst-port-${outPort.color}`} style={{ top: outPort.y - 7 }}
-          aria-label={`Выход: ${outPort.label}`} title={outPort.label} onPointerDown={(e) => actions.connectStart(e, node)}>
+          aria-label={`Выход: ${outPort.label}`} title={outPort.label} onPointerDown={(e) => actions.connectStart(e, node)}
+          onClick={() => actions.connectPick(node)}>
           <span className="nst-port-dot" /><span className="nst-port-label">{outPort.label}</span>
         </button>
       )}
       {inPorts?.map((port) => (
-        <span key={port.port} className={`nst-port nst-port-in nst-port-${port.color}`} style={{ top: port.y - 7 }}
-          data-input-node={node.id} data-input-port={port.port} data-connected={port.connected || undefined}>
+        <button key={port.port} type="button" className={`nst-port nst-port-in nst-port-${port.color}`} style={{ top: port.y - 7 }}
+          data-input-node={node.id} data-input-port={port.port} data-connected={port.connected || undefined}
+          aria-label={`Вход: ${port.label}${port.connected ? ', подключён' : ''}`}
+          onPointerDown={(e) => e.stopPropagation()} onClick={() => actions.connectTo(node.id, port.port)}>
           <span className="nst-port-dot" /><span className="nst-port-label">{port.label}</span>
-        </span>
+        </button>
       ))}
     </div>
   );
@@ -106,9 +119,9 @@ function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtr
 
 // ── Промпт ──────────────────────────────────────────────────────────────────
 
-export function PromptNodeView({ node, selected, actions, focus }: CommonNodeProps & { node: PromptBoardNode; focus: boolean }) {
+export const PromptNodeView = memo(function PromptNodeView({ node, selected, actions, focus }: CommonNodeProps & { node: PromptBoardNode; focus: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (focus) area.current?.focus(); }, [focus]);
+  useEffect(() => { if (focus) area.current?.focus({ preventScroll: true }); }, [focus]);
   const vars = useMemo(() => {
     const found = new Set<string>();
     for (const match of node.text.matchAll(/\{\{\s*([^{}]{1,60})\s*\}\}/g)) found.add(match[1].trim());
@@ -125,7 +138,7 @@ export function PromptNodeView({ node, selected, actions, focus }: CommonNodePro
   };
   return (
     <NodeFrame node={node} title="Промпт" icon={<Type size={15} />} selected={selected} actions={actions}
-      outPort={{ y: 76, color: 'prompt', label: 'Промпт' }}
+      outPort={{ y: OUT_Y.prompt, color: 'prompt', label: 'Промпт' }}
       footer={(<>
         <button type="button" className="nst-node-link" onClick={addVariable}><Plus size={12} aria-hidden="true" /> Переменная</button>
         <span className="nst-node-foot-space" />
@@ -133,7 +146,7 @@ export function PromptNodeView({ node, selected, actions, focus }: CommonNodePro
       </>)}>
       <div className="nst-node-body">
         <textarea ref={area} className="nst-node-textarea" value={node.text} rows={7} maxLength={4000}
-          placeholder="Опишите изображение: сюжет, стиль, свет, текст на картинке. {{переменная}} подставит значение."
+          placeholder="Опишите, что нужно создать"
           aria-label="Промпт" onPointerDown={(e) => e.stopPropagation()}
           onChange={(e) => actions.updatePrompt(node.id, e.target.value)} />
         {vars.length > 0 && (
@@ -150,219 +163,11 @@ export function PromptNodeView({ node, selected, actions, focus }: CommonNodePro
       </div>
     </NodeFrame>
   );
-}
+});
 
 // ── Заметка ────────────────────────────────────────────────────────────────
 
-export function NoteNodeView({ node, selected, actions, focus }: CommonNodeProps & { node: NoteBoardNode; focus: boolean }) {
-  const navigate = useNavigate();
-  const box = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const [notes, setNotes] = useState<RecentNote[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [content, setContent] = useState<string | null>(null);
-  const [title, setTitle] = useState(node.title || '');
-  const [mode, setMode] = useState<'view' | 'edit' | 'create'>('view');
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftText, setDraftText] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (focus && !node.noteId) setOpen(true);
-  }, [focus, node.noteId]);
-  useEffect(() => {
-    if (!open) return undefined;
-    let alive = true;
-    setLoading(true);
-    workspaceApi.recentNotes()
-      .then((list) => { if (alive) setNotes(list); })
-      .catch(() => { if (alive) setNotes([]); })
-      .finally(() => { if (alive) setLoading(false); });
-    const onDown = (event: PointerEvent) => {
-      if (box.current && !box.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => { alive = false; document.removeEventListener('pointerdown', onDown); };
-  }, [open]);
-
-  // Текст заметки читаем из Шара, а не из сниппета, сохранённого при выборе:
-  // заметку могли поправить в «Офисе» уже после того, как она попала на доску.
-  useEffect(() => {
-    if (!node.noteId) { setContent(null); return undefined; }
-    let alive = true;
-    workspaceApi.get(node.noteId)
-      .then((item) => {
-        if (!alive) return;
-        setContent(item.content || '');
-        if (item.title) setTitle(item.title);
-      })
-      .catch(() => { if (alive) setContent(node.snippet || ''); });
-    return () => { alive = false; };
-  }, [node.noteId, node.snippet, selected]);
-
-  useEffect(() => { setTitle(node.title || ''); }, [node.noteId, node.title]);
-
-  const shown = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return (notes ?? []).filter((note) => words.every((w) => `${note.title} ${note.snippet}`.toLowerCase().includes(w)));
-  }, [notes, q]);
-
-  const preview = useMemo(() => {
-    if (content === null) return '';
-    const tabs = parseTabs(content);
-    const text = tabs
-      .map((tab) => (tabs.length > 1 ? `${tab.title}\n${tab.content.trim()}` : tab.content.trim()))
-      .filter(Boolean)
-      .join('\n\n');
-    return text || content.trim();
-  }, [content]);
-
-  const toRecent = (item: { id: string; title: string; snippet: string; updatedAt: string }): RecentNote => ({
-    id: item.id, title: item.title || 'Без заголовка', snippet: item.snippet || '', updatedAt: item.updatedAt, seenAt: null,
-  });
-
-  const startEdit = () => {
-    setDraftTitle(title === 'Без заголовка' ? '' : title);
-    setDraftText(content ?? node.snippet ?? '');
-    setOpen(false);
-    setMode('edit');
-  };
-
-  const startCreate = (text = '') => {
-    setDraftTitle('');
-    setDraftText(text);
-    setOpen(false);
-    setQ('');
-    setMode('create');
-  };
-
-  const cancel = () => setMode('view');
-
-  const save = async () => {
-    if (!node.noteId) return;
-    setBusy(true);
-    try {
-      const item = await workspaceApi.patch(node.noteId, { title: draftTitle.trim(), content: draftText });
-      setContent(item.content ?? draftText);
-      setTitle(item.title || 'Без заголовка');
-      actions.setNote(node.id, toRecent(item));
-      setMode('view');
-      showToast('Заметка сохранена', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не сохранилось', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const create = async () => {
-    setBusy(true);
-    try {
-      const item = await workspaceApi.create({ kind: 'note', title: draftTitle.trim(), content: draftText });
-      setContent(item.content ?? draftText);
-      setTitle(item.title || 'Без заголовка');
-      actions.setNote(node.id, toRecent(item));
-      setMode('view');
-      showToast('Заметка создана', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не создалось', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <NodeFrame node={node} title="Заметка" icon={<StickyNote size={15} />} selected={selected} actions={actions}>
-      <div className="nst-node-body nst-note-body" ref={box}>
-        {mode === 'edit' || mode === 'create' ? (
-          <div className="nst-note-edit">
-            <span className="nst-note-edithead">{mode === 'edit' ? 'Правка заметки' : 'Новая заметка'}</span>
-            <input className="nst-note-titleinput" value={draftTitle} maxLength={200} placeholder="Заголовок"
-              aria-label="Заголовок заметки" onChange={(e) => setDraftTitle(e.target.value)} />
-            <textarea className="nst-note-area" rows={6} value={draftText} maxLength={20000} placeholder="Текст заметки"
-              aria-label="Текст заметки" onChange={(e) => setDraftText(e.target.value)} />
-            <div className="nst-note-actions">
-              <button type="button" className="nx-ghost" disabled={busy} onClick={cancel}>Отмена</button>
-              <span className="nst-node-foot-space" />
-              <button type="button" className="nx-primary" disabled={busy} onClick={() => void (mode === 'edit' ? save() : create())}>
-                {mode === 'edit' ? 'Сохранить' : 'Создать'}
-              </button>
-            </div>
-          </div>
-        ) : node.noteId ? (
-          <div className="nst-note-card" title="Двойной клик — редактировать"
-            onDoubleClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; startEdit(); }}>
-            <button type="button" className="nst-note-open" onClick={() => navigate(links.office('note', node.noteId!))} title="Открыть заметку Шара">
-              <b>{title || 'Заметка Шара'}</b>
-            </button>
-            <button type="button" className="nst-note-switch" aria-label="Сменить заметку" onClick={() => setOpen((v) => !v)}><ChevronDown size={13} /></button>
-            {content === null ? (
-              <p className="nst-note-empty">Загружаю текст…</p>
-            ) : preview ? (
-              <div className="nst-note-text">{preview}</div>
-            ) : (
-              <p className="nst-note-empty">Пустая заметка — двойной клик, чтобы написать текст.</p>
-            )}
-          </div>
-        ) : node.text ? (
-          <>
-            <p className="nst-note-legacy">{node.text}</p>
-            <div className="nst-note-actions">
-              <button type="button" className="nx-ghost" onClick={() => startCreate(node.text)}><Plus size={12} aria-hidden="true" /> Создать заметку</button>
-              <button type="button" className="nx-ghost" onClick={() => setOpen(true)}><StickyNote size={12} aria-hidden="true" /> Выбрать</button>
-            </div>
-          </>
-        ) : (
-          <div className="nst-note-start">
-            <button type="button" className="nx-primary" onClick={() => startCreate()}><Plus size={13} aria-hidden="true" /> Создать заметку</button>
-            <button type="button" className="nst-node-emptyline" onClick={() => setOpen(true)}>
-              <StickyNote size={14} aria-hidden="true" /> Выбрать из Шара
-            </button>
-          </div>
-        )}
-
-        {open && mode === 'view' && (
-          <div className="nst-note-picker">
-            <SearchField value={q} onChange={setQ} placeholder="Поиск заметки" label="Поиск по заметкам Шара" />
-            <button type="button" className="nst-note-new" onPointerDown={(e) => e.stopPropagation()} onClick={() => startCreate()}>
-              <Plus size={14} aria-hidden="true" /> Новая заметка
-            </button>
-            <div className="nst-note-list">
-              {loading && !notes ? <p className="nst-hint">Загружаю заметки…</p> : null}
-              {!loading && notes && !shown.length ? <p className="nst-hint">Ничего не нашлось.</p> : null}
-              {shown.map((note) => (
-                <button key={note.id} type="button" className="nst-note-item" onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => { actions.setNote(node.id, note); setOpen(false); setQ(''); }}>
-                  <b>{note.title}</b>
-                  {note.snippet && <span>{note.snippet}</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    </NodeFrame>
-  );
-}
-
 // ── Файл, задача, папка ────────────────────────────────────────────────────
-
-export function FileNodeView({ node, selected, actions }: CommonNodeProps & { node: FileBoardNode }) {
-  const navigate = useNavigate();
-  const kind = kindOf(node.name, node.fileType, node.mime);
-  return (
-    <NodeFrame node={node} title={node.name} icon={<FileGlyph name={node.name} kind={kind} size="xs" />} selected={selected} actions={actions}>
-      <div className="nst-node-body">
-        <button type="button" className="nst-linkcard" onClick={() => navigate(links.file(node.fileId))} title="Открыть файл в «Файлах»">
-          <FileGlyph name={node.name} kind={kind} size="lg" />
-          <span><b>{kind.toUpperCase()}</b><small>открыть файл</small></span>
-          <ArrowUpRight size={14} aria-hidden="true" />
-        </button>
-      </div>
-    </NodeFrame>
-  );
-}
 
 const TASK_STATUS: Record<string, string> = {
   pending: 'в ожидании', 'in-progress': 'в работе', review: 'на проверке', approval: 'на согласовании',
@@ -370,7 +175,7 @@ const TASK_STATUS: Record<string, string> = {
 };
 const TASK_PRIORITY: Record<string, string> = { high: 'высокий', medium: 'обычный', low: 'низкий' };
 
-export function TaskNodeView({ node, selected, actions }: CommonNodeProps & { node: TaskBoardNode }) {
+export const TaskNodeView = memo(function TaskNodeView({ node, selected, actions }: CommonNodeProps & { node: TaskBoardNode }) {
   const navigate = useNavigate();
   return (
     <NodeFrame node={node} title={node.title} icon={<ListChecks size={15} />} selected={selected} actions={actions}>
@@ -383,9 +188,9 @@ export function TaskNodeView({ node, selected, actions }: CommonNodeProps & { no
       </div>
     </NodeFrame>
   );
-}
+});
 
-export function FolderNodeView({ node, selected, actions }: CommonNodeProps & { node: FolderBoardNode }) {
+export const FolderNodeView = memo(function FolderNodeView({ node, selected, actions }: CommonNodeProps & { node: FolderBoardNode }) {
   const navigate = useNavigate();
   const Icon = node.folderKind === 'tasks' ? FolderKanban : FolderOpen;
   return (
@@ -399,13 +204,13 @@ export function FolderNodeView({ node, selected, actions }: CommonNodeProps & { 
       </div>
     </NodeFrame>
   );
-}
+});
 
 // ── Изображение ─────────────────────────────────────────────────────────────
-export function ImageNodeView({ node, image, selected, actions }: CommonNodeProps & { node: ImageBoardNode; image?: StudioImage }) {
+export const ImageNodeView = memo(function ImageNodeView({ node, image, selected, actions }: CommonNodeProps & { node: ImageBoardNode; image?: StudioImage }) {
   return (
     <NodeFrame node={node} title={image?.name || node.label || 'Изображение'} icon={<ImageIcon size={15} />}
-      selected={selected} actions={actions} outPort={{ y: 150, color: 'image', label: 'Изображение' }}
+      selected={selected} actions={actions} outPort={{ y: OUT_Y.image, color: 'image', label: 'Изображение' }}
       footer={(<>
         <button type="button" className="nst-node-link" onClick={() => actions.replaceImage(node)}><Plus size={12} aria-hidden="true" /> Заменить</button>
         <span className="nst-node-foot-space" />
@@ -414,7 +219,7 @@ export function ImageNodeView({ node, image, selected, actions }: CommonNodeProp
       <div className="nst-node-body">
         {image ? (
           <button type="button" className="nst-node-photo" onClick={() => actions.openImage(image.id)} aria-label="Открыть изображение">
-            <img src={image.url} alt={image.prompt || image.name} draggable={false} />
+            <img src={image.url} alt={image.prompt || image.name} draggable={false} loading="lazy" decoding="async" />
           </button>
         ) : (
           <div className="nst-node-photo nst-node-photo-empty"><ImageIcon size={22} aria-hidden="true" /><span>Изображение не найдено</span></div>
@@ -422,11 +227,11 @@ export function ImageNodeView({ node, image, selected, actions }: CommonNodeProp
       </div>
     </NodeFrame>
   );
-}
+});
 
 // ── Модель / генерация ──────────────────────────────────────────────────────
 
-export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, selected, actions, agentOnline, models, starting, refCount }: CommonNodeProps & {
+export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns, promptNode, inputs, selected, actions, agentOnline, models, starting, refCount }: CommonNodeProps & {
   node: ModelBoardNode;
   run?: StudioRunBlock;
   chainRuns: StudioRunBlock[];
@@ -447,7 +252,8 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
   const failed = run?.status === 'failed';
   const effort = useMemo(() => effortOptions('codex'), []);
   const canRun = Boolean(promptNode?.text.trim()) && agentOnline;
-  const connectedInputs = inputs.filter((i) => i.image);
+  const connectedInputs = inputs.filter((input) => input.image);
+  const versions = [...chainRuns].reverse();
   const versionNumber = run ? chainRuns.findIndex((r) => r.id === run.id) + 1 : 0;
   const title = modelLabel(node.model) || 'Генерация';
   const checkerId = useId().replace(/:/g, '');
@@ -468,20 +274,20 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
         </span>
       ) : <span className="nst-node-modelname">{modelLabel(node.model) || title}</span>}
       headerExtra={<Status run={run} />}
-      outPort={{ y: 174, color: 'chain', label: 'Результат' }}
+      outPort={{ y: OUT_Y.model, color: 'chain', label: 'Результат' }}
       inPorts={[
-        { y: 58, port: 'prompt', color: 'prompt', label: 'Промпт', connected: Boolean(promptNode) },
-        { y: 174, port: 'image', color: 'image', label: 'Изображение', connected: connectedInputs.length > 0 },
+        { y: IN_Y.prompt, port: 'prompt', color: 'prompt', label: 'Промпт', connected: Boolean(promptNode) },
+        { y: IN_Y.image, port: 'image', color: 'image', label: 'Изображение', connected: connectedInputs.length > 0 },
       ]}
       footer={marking ? undefined : commentOpen ? (
         <div className="nst-variant-comment">
           <input autoFocus value={commentText} maxLength={300} placeholder="Комментарий к варианту"
             aria-label="Комментарий к новому варианту" onChange={(e) => setCommentText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); actions.run(node, commentText.trim()); setCommentOpen(false); setCommentText(''); }
+              if (e.key === 'Enter' && canRun && !starting && !running && !e.nativeEvent.isComposing) { e.preventDefault(); actions.run(node, commentText.trim()); setCommentOpen(false); setCommentText(''); }
               if (e.key === 'Escape') { setCommentOpen(false); setCommentText(''); }
             }} />
-          <button type="button" className="nst-node-run" disabled={!canRun || starting}
+          <button type="button" className="nst-node-run" disabled={!canRun || starting || Boolean(running)}
             onClick={() => { actions.run(node, commentText.trim()); setCommentOpen(false); setCommentText(''); }}>
             Запустить
           </button>
@@ -520,7 +326,7 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
           <div className="nst-node-inputs">
             {connectedInputs.map(({ edge, image }) => (
               <span key={edge.id} className="nst-node-input">
-                <img src={image!.url} alt="" draggable={false} />
+                <img src={image!.url} alt="" draggable={false} loading="lazy" decoding="async" />
                 <button type="button" aria-label="Убрать изображение из входа" title="Убрать из входа" onClick={() => actions.removeEdge(edge.id)}><X size={10} /></button>
               </span>
             ))}
@@ -554,17 +360,17 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
               </div>
               <button type="button" className="nst-node-picture" onClick={() => { setChatOpen(false); setViewerOpen(true); }} aria-label="Открыть картинку в просмотрщике" title="Открыть в просмотрщике">
                 <Checker id={checkerId} className="nst-node-picture-checker" />
-                <img src={run.image.url} alt={run.prompt} draggable={false} />
+                <img src={run.image.url} alt={run.prompt} draggable={false} loading="lazy" decoding="async" />
                 <MarkPins marks={run.image.marks} />
               </button>
               {chainRuns.length > 1 && (
                 <div className="nst-result-versions" aria-label="История версий задачи">
-                  {[...chainRuns].reverse().map((version) => {
-                    const number = chainRuns.findIndex((r) => r.id === version.id) + 1;
+                  {versions.map((version, index) => {
+                    const number = chainRuns.length - index;
                     const note = node.runComments?.[version.id];
                     return (
                       <button key={version.id} type="button" className="nst-node-version" data-active={version.id === run?.id || undefined}
-                        onClick={() => actions.selectRun(node.id, version.id)} title={`Версия ${number}${note ? `: ${note}` : ''} · ${STATUS[version.status]}${version.createdAt ? ` · ${fmt(version.createdAt)}` : ''}`}>
+                        aria-pressed={version.id === run?.id} onClick={() => actions.selectRun(node.id, version.id)} title={`Версия ${number}${note ? `: ${note}` : ''} · ${STATUS[version.status]}${version.createdAt ? ` · ${fmt(version.createdAt)}` : ''}`}>
                         {version.image ? <img src={version.image.url} alt={`Версия ${number}`} loading="lazy" /> : <span className="nst-node-version-empty" data-status={version.status} />}
                         <span className="nst-node-version-num">{number}</span>
                       </button>
@@ -577,7 +383,7 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
           {failed && (
             <div className="nst-node-error">
               <b>Не получилось</b>
-              <p>{run?.error || 'Агент не отдал картинку'}</p>
+              <p className="nst-error-message">{run?.error || 'Агент не отдал картинку'}</p>
               <div className="nst-node-actions">
                 <button type="button" className="nx-ghost" onClick={() => actions.run(node)}><RotateCcw size={13} /> Повторить</button>
                 {run && <button type="button" className="nx-ghost" onClick={() => setChatOpen(true)}>Чат</button>}
@@ -586,7 +392,6 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
           )}
           {!working && !run?.image && !failed && (
             <div className="nst-node-emptyart">
-              <Checker id={`${checkerId}-empty`} className="nst-node-picture-checker" />
               <div className="nst-node-emptybadge">
                 <span className="nst-node-emptyicon"><CoreContour size={21} /></span>
                 <b>Здесь появится результат</b>
@@ -674,7 +479,11 @@ export function ModelNodeView({ node, run, chainRuns, promptNode, inputs, select
       )}
     </NodeFrame>
   );
-}
+}, (prev, next) => prev.node === next.node && prev.run === next.run && prev.selected === next.selected
+  && prev.actions === next.actions && prev.promptNode === next.promptNode && prev.models === next.models
+  && prev.agentOnline === next.agentOnline && prev.starting === next.starting && prev.refCount === next.refCount
+  && prev.chainRuns.length === next.chainRuns.length && prev.chainRuns.every((run, i) => run === next.chainRuns[i])
+  && prev.inputs.length === next.inputs.length && prev.inputs.every((input, i) => input.edge === next.inputs[i].edge && input.image === next.inputs[i].image));
 
 function AspectCustom({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const preset = !value || ASPECTS.includes(value);
@@ -692,27 +501,6 @@ function AspectCustom({ value, onChange }: { value: string; onChange: (value: st
       onChange={(e) => setText(e.target.value.replace(/[^\d:xх]/g, ''))}
       onBlur={apply}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }} />
-  );
-}
-
-function RunTrace({ run }: { run: StudioRunBlock }) {
-  const agent = run.agentMessage;
-  if (!agent) return null;
-  const steps = agent.steps || [];
-  const reasoning = agent.reasoning || [];
-  if (!steps.length && !reasoning.length && !agent.body) return null;
-  return (
-    <div className="nst-trace" data-live={run.status === 'working' || undefined}>
-      <Chain steps={steps} live={run.status === 'working' && agent.status === 'working'}
-        durationMs={agent.work?.duration_ms} body={agent.body} />
-      {agent.body && <div className="nst-trace-text"><MarkdownText text={agent.body} /></div>}
-      {!!reasoning.length && (
-        <details className="nst-reason">
-          <summary><Brain size={12} aria-hidden="true" /> Ход мысли</summary>
-          {reasoning.map((text, i) => <p key={i}>{text}</p>)}
-        </details>
-      )}
-    </div>
   );
 }
 

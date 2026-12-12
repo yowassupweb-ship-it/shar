@@ -11,17 +11,7 @@ import './chain.css';
 
 export const EFFORT_LABEL: Record<string, string> = { low: 'быстро', medium: 'обычно', high: 'тщательно' };
 
-/** «claude-sonnet-5-5» → «Sonnet 5.5», «gemini-3.5-flash-lite» → «3.5 Flash-Lite»: человеку не нужен идентификатор API. */
-export function modelLabel(model?: string): string {
-  if (!model) return '';
-  const words = model.replace(/^(claude|gemini|gpt)-/i, '').split('-');
-  const out: string[] = [];
-  for (const w of words) {
-    if (/^\d+$/.test(w) && /^\d+$/.test(out[out.length - 1] || '')) out[out.length - 1] += `.${w}`;
-    else out.push(/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
-  }
-  return out.join(' ').replace(' Lite', '-Lite').replace(/\s+\d{8}$/, '');
-}
+export { modelLabel } from './modelLabel';
 
 export function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace('.', ',')} млн`;
