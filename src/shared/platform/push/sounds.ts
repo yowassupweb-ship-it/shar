@@ -145,14 +145,14 @@ export const DEFAULT_RINGTONE_ID = 'pink-floyd';
 
 // Order is the order in Settings: the default first.
 export const BUILTIN_RINGTONES: RingtoneDef[] = [
-  { id: 'pink-floyd', name: 'Pink Floyd · атмосфера', src: soundUrl('ringtones/ringtone-pink-floyd.mp3') },
-  { id: 'tihiy',      name: 'Тихий',                  src: soundUrl('ringtones/ringtone-tihiy.mp3') },
-  { id: 'svetlyi',    name: 'Светлый',                src: soundUrl('ringtones/ringtone-svetlyi.mp3') },
-  { id: 'nu-disco',   name: 'nu-disco',               src: soundUrl('ringtones/ringtone-nu-disco.mp3') },
-  { id: 'disturbed',  name: 'Disturbed · эпик',       src: soundUrl('ringtones/ringtone-disturbed.mp3') },
-  { id: 'lofi',       name: 'лоу-фай',                src: soundUrl('ringtones/ringtone-lofi.mp3') },
-  { id: 'jazzhop',    name: 'jazzhop',                src: soundUrl('ringtones/ringtone-jazzhop.mp3') },
-  { id: 'acoustic',   name: 'Акустика',               src: soundUrl('ringtones/ringtone-acoustic.mp3') },
+  { id: 'pink-floyd', name: 'Atmosphere',   src: soundUrl('ringtones/ringtone-pink-floyd.mp3') },
+  { id: 'svetlyi',    name: 'Light',        src: soundUrl('ringtones/ringtone-svetlyi.mp3') },
+  { id: 'tihiy',      name: 'Lonely',       src: soundUrl('ringtones/ringtone-tihiy.mp3') },
+  { id: 'nu-disco',   name: 'Disco',        src: soundUrl('ringtones/ringtone-nu-disco.mp3') },
+  { id: 'disturbed',  name: 'Ultimate Epic', src: soundUrl('ringtones/ringtone-disturbed.mp3') },
+  { id: 'lofi',       name: 'LoFi',         src: soundUrl('ringtones/ringtone-lofi.mp3') },
+  { id: 'jazzhop',    name: 'Jazz Hop',     src: soundUrl('ringtones/ringtone-jazzhop.mp3') },
+  { id: 'acoustic',   name: 'Acoustic',     src: soundUrl('ringtones/ringtone-acoustic.mp3') },
 ];
 
 // Old synthesized ids keep working after the switch to assets.
