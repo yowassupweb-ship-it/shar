@@ -1,38 +1,67 @@
 // ── UI sounds ────────────────────────────────────────────────────────────────
-// Message send/receive chimes and call ringtones, synthesized with the Web Audio
-// API so there are zero binary assets to ship. All state lives in localStorage so
-// it works without a network round-trip and is readable from anywhere (chat page,
-// incoming-call modal, settings).
+// Notification, message, call and ringtone assets live in /public/sounds.
+// The approved set was generated for Shar; state stays in localStorage so it
+// works without a network round-trip and is readable from anywhere.
 
-const LS_MSG_SOUNDS   = 'shar_message_sounds';   // 'on' | 'off'  (default on)
-const LS_RINGTONE     = 'shar_ringtone';         // builtin id | 'custom'
-const LS_RINGTONE_CUS = 'shar_ringtone_custom';  // data: URL of an uploaded file
-const LS_NOTIFY_VOLUME = 'shar_notification_volume'; // 0…2 (1 = как раньше), громкость сигналов сообщений и уведомлений
+const LS_MSG_SOUNDS    = 'shar_message_sounds';   // 'on' | 'off' (default on)
+const LS_RINGTONE      = 'shar_ringtone';         // builtin id | 'custom'
+const LS_RINGTONE_CUS  = 'shar_ringtone_custom';  // data: URL of an uploaded file
+const LS_NOTIFY_VOLUME = 'shar_notification_volume'; // 0…2 (1 = как раньше)
 
-let _ctx: AudioContext | null = null;
-function ctx(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
+const SOUND_ROOT = '/sounds';
+
+/** URL of a shipped sound file, for callers that need an <audio> element. */
+export function soundUrl(name: string): string {
+  return `${SOUND_ROOT}/${name}`;
+}
+
+function clampVolume(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function prepare(name: string, volume: number, loop = false): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
   try {
-    if (!_ctx) _ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    if (_ctx.state === 'suspended') void _ctx.resume();
-    return _ctx;
-  } catch { return null; }
+    const audio = new Audio(soundUrl(name));
+    audio.volume = clampVolume(volume);
+    audio.loop = loop;
+    audio.preload = 'auto';
+    return audio;
+  } catch {
+    return null;
+  }
 }
 
-// Browsers create the AudioContext SUSPENDED until the user interacts with the page —
-// so a sound triggered purely by an incoming SSE event (a notification arriving while
-// the user is just reading) is silently dropped. Resume it on the first real gesture and
-// keep it warm on every gesture after, so notification sounds actually play.
+/**
+ * Play one shipped sound. Returns the element so the caller can stop it;
+ * autoplay rejection is swallowed (the browser will allow it after a gesture).
+ */
+export function playSoundFile(name: string, volume = 0.5, loop = false): HTMLAudioElement | null {
+  const audio = prepare(name, volume, loop);
+  if (!audio) return null;
+  void audio.play().catch(() => undefined);
+  return audio;
+}
+
+// Short UI sounds are tiny; preload them once so the first notification is not
+// delayed by a network round-trip.
+const PRELOAD = [
+  'notify.wav', 'sent.wav', 'tap.wav', 'toggle.wav',
+  'ui-error.wav', 'ui-success.wav',
+  'call-connect.wav', 'call-end.wav', 'call-missed.wav', 'ringback.wav',
+];
 if (typeof window !== 'undefined') {
-  const unlock = () => {
-    try { const c = ctx(); if (c && c.state === 'suspended') void c.resume(); } catch { /* ignore */ }
+  const warm = () => {
+    for (const name of PRELOAD) {
+      const audio = prepare(name, 0);
+      if (audio) audio.load();
+    }
   };
-  ['pointerdown', 'keydown', 'touchstart'].forEach(ev =>
-    window.addEventListener(ev, unlock, { passive: true })
-  );
+  if (document.readyState === 'complete') warm();
+  else window.addEventListener('load', warm, { once: true });
 }
 
-// ── Message sounds ──────────────────────────────────────────────────────────
+// ── Volume and toggles ───────────────────────────────────────────────────────
 
 /** Громкость сигналов уведомлений: 0 — тишина, 1 — как раньше, до 2 — вдвое громче. */
 export function getNotificationVolume(): number {
@@ -58,115 +87,89 @@ export function setMessageSoundsEnabled(on: boolean): void {
   localStorage.setItem(LS_MSG_SOUNDS, on ? 'on' : 'off');
 }
 
-// A short two-note chime. 'out' (sent) rises brightly; 'in' (received) is softer
-// and lands a touch lower so the two never sound identical.
-function chime(freqs: number[], opts: { gain?: number; dur?: number; type?: OscillatorType } = {}): void {
-  const ac = ctx();
-  if (!ac) return;
-  const now = ac.currentTime;
-  const dur = opts.dur ?? 0.12;
-  const peak = Math.min(0.9, (opts.gain ?? 0.09) * getNotificationVolume());
-  if (peak <= 0.0002) return;
-  freqs.forEach((f, i) => {
-    const t0 = now + i * (dur * 0.8);
-    const osc = ac.createOscillator();
-    const g = ac.createGain();
-    osc.type = opts.type ?? 'sine';
-    osc.frequency.setValueAtTime(f, t0);
-    // Soft attack + exponential release so it reads as a gentle "ding", not a beep.
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g); g.connect(ac.destination);
-    osc.start(t0); osc.stop(t0 + dur + 0.02);
-  });
+// ── Message and notification sounds ──────────────────────────────────────────
+
+let _lastNotifyAt = 0;
+/**
+ * Один звук на все уведомления. Дебаунс общий: пуш, SSE и приход сообщения
+ * могут обнаружить одно и то же событие и не должны играть дважды.
+ */
+function playNotification(volume: number): void {
+  const now = Date.now();
+  if (now - _lastNotifyAt < 800) return;
+  _lastNotifyAt = now;
+  playSoundFile('notify.wav', volume);
 }
 
-// A single note with a smooth frequency glide + soft bell envelope. Reads as one
-// warm "swoosh"/"bloop" rather than discrete beeps — much gentler than two tones.
-function glide(fFrom: number, fTo: number, opts: { gain?: number; dur?: number; type?: OscillatorType } = {}): void {
-  const ac = ctx();
-  if (!ac) return;
-  const now = ac.currentTime;
-  const dur = opts.dur ?? 0.15;
-  const peak = Math.min(0.9, (opts.gain ?? 0.06) * getNotificationVolume());
-  if (peak <= 0.0002) return;
-  const osc = ac.createOscillator();
-  const g = ac.createGain();
-  osc.type = opts.type ?? 'triangle';
-  osc.frequency.setValueAtTime(fFrom, now);
-  osc.frequency.exponentialRampToValueAtTime(Math.max(1, fTo), now + dur);
-  g.gain.setValueAtTime(0.0001, now);
-  g.gain.exponentialRampToValueAtTime(peak, now + 0.02);   // soft attack
-  g.gain.exponentialRampToValueAtTime(0.0001, now + dur);  // gentle release
-  osc.connect(g); g.connect(ac.destination);
-  osc.start(now); osc.stop(now + dur + 0.03);
-}
-
+/** Один звук на все уведомления: колокол → бас (500 мс). */
 export function playMessageSound(dir: 'in' | 'out'): void {
   if (!messageSoundsEnabled()) return;
-  // Sent — a soft, airy upward "swoosh" (one gliding triangle note). Warm, not beepy.
-  if (dir === 'out') glide(493.88, 783.99, { type: 'triangle', dur: 0.16, gain: 0.05 });
-  // Received — a gentle two-note fall, kept soft so it's distinct but unobtrusive.
-  else               chime([523.25, 415.3], { gain: 0.07, dur: 0.14, type: 'sine' });
-}
-
-// A struck-bell "clang" for «Колокольчик» notifications: a sharp attack, several
-// INHARMONIC partials (what makes metal sound like a bell, not a tone) and a long
-// exponential ring-out. Still synthesized — no audio asset to ship.
-let _lastBellAt = 0;
-export function playBellStrike(): void {
-  if (!messageSoundsEnabled()) return;
-  // The SSE handler and the polling push-service can both detect the same notification;
-  // debounce so it never double-strikes.
-  const nowMs = Date.now();
-  if (nowMs - _lastBellAt < 800) return;
-  _lastBellAt = nowMs;
   const volume = getNotificationVolume();
   if (volume <= 0.01) return;
-  const ac = ctx();
-  if (!ac) return;
-  const now = ac.currentTime;
-  const fundamental = 587.33; // a touch higher — reads as a crisp notification "ding"
-  // mult ratios are the classic inharmonic bell series (hum/prime/tierce/quint/nominal…).
-  // Short ring-out so it lands like a notification, not a church bell.
-  const partials = [
-    { mult: 1.0,  gain: 0.16, dur: 0.5 },
-    { mult: 2.0,  gain: 0.10, dur: 0.38 },
-    { mult: 2.76, gain: 0.08, dur: 0.3 },
-    { mult: 5.4,  gain: 0.045, dur: 0.2 },
-    { mult: 8.1,  gain: 0.025, dur: 0.14 },
-  ];
-  partials.forEach(p => {
-    const osc = ac.createOscillator();
-    const g = ac.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(fundamental * p.mult, now);
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(Math.min(0.9, p.gain * volume), now + 0.004); // sharp metallic strike
-    g.gain.exponentialRampToValueAtTime(0.0001, now + p.dur); // long ring-out
-    osc.connect(g); g.connect(ac.destination);
-    osc.start(now); osc.stop(now + p.dur + 0.05);
-  });
+  // Sent is deliberately quieter: it confirms an action the user just took.
+  // Until a dedicated sent sound is approved, the soft tap is used.
+  if (dir === 'out') playSoundFile('sent.wav', 0.34 * volume);
+  else playNotification(0.62 * volume);
 }
 
-// ── Ringtones ───────────────────────────────────────────────────────────────
+/** Push/mention bell — the same single notification sound, via the shared debounce. */
+export function playBellStrike(): void {
+  if (!messageSoundsEnabled()) return;
+  const volume = getNotificationVolume();
+  if (volume <= 0.01) return;
+  playNotification(0.65 * volume);
+}
 
-export type RingtoneDef = { id: string; name: string; pattern: number[]; type?: OscillatorType };
+export type UiSound = 'tap' | 'toggle' | 'error' | 'success';
 
-// Each ringtone is a short melodic loop (Hz per step, 0 = rest). Kept musical and
-// distinct so they're easy to tell apart when previewing in Settings.
+const UI_FILES: Record<UiSound, { file: string; volume: number }> = {
+  tap:    { file: 'tap.wav',       volume: 0.32 },
+  toggle: { file: 'toggle.wav',    volume: 0.30 },
+  error:  { file: 'ui-error.wav',  volume: 0.50 },
+  success:{ file: 'ui-success.wav',volume: 0.46 },
+};
+
+/** Короткие звуки интерфейса: нажатие, тумблер, ошибка, успех. */
+export function playUiSound(kind: UiSound): void {
+  const entry = UI_FILES[kind];
+  const volume = getNotificationVolume();
+  if (volume <= 0.01) return;
+  playSoundFile(entry.file, entry.volume * volume);
+}
+
+// ── Ringtones ────────────────────────────────────────────────────────────────
+
+export type RingtoneDef = { id: string; name: string; src: string };
+
+export const DEFAULT_RINGTONE_ID = 'pink-floyd';
+
+// Order is the order in Settings: the default first.
 export const BUILTIN_RINGTONES: RingtoneDef[] = [
-  { id: 'classic', name: 'Классический', pattern: [880, 0, 880, 0, 660, 880, 0, 0] },
-  { id: 'marimba', name: 'Маримба',      pattern: [523, 659, 784, 659, 523, 0, 0, 0], type: 'triangle' },
-  { id: 'pulse',   name: 'Пульс',        pattern: [440, 440, 0, 440, 440, 0, 0, 0], type: 'square' },
-  { id: 'chimes',  name: 'Колокольчики', pattern: [1046, 784, 1318, 1046, 0, 0, 0, 0], type: 'sine' },
-  { id: 'ripple',  name: 'Рябь',         pattern: [659, 784, 988, 784, 659, 523, 0, 0], type: 'triangle' },
+  { id: 'pink-floyd', name: 'Pink Floyd · атмосфера', src: soundUrl('ringtones/ringtone-pink-floyd.mp3') },
+  { id: 'tihiy',      name: 'Тихий',                  src: soundUrl('ringtones/ringtone-tihiy.mp3') },
+  { id: 'svetlyi',    name: 'Светлый',                src: soundUrl('ringtones/ringtone-svetlyi.mp3') },
+  { id: 'nu-disco',   name: 'nu-disco',               src: soundUrl('ringtones/ringtone-nu-disco.mp3') },
+  { id: 'disturbed',  name: 'Disturbed · эпик',       src: soundUrl('ringtones/ringtone-disturbed.mp3') },
+  { id: 'lofi',       name: 'лоу-фай',                src: soundUrl('ringtones/ringtone-lofi.mp3') },
+  { id: 'jazzhop',    name: 'jazzhop',                src: soundUrl('ringtones/ringtone-jazzhop.mp3') },
+  { id: 'acoustic',   name: 'Акустика',               src: soundUrl('ringtones/ringtone-acoustic.mp3') },
 ];
 
+// Old synthesized ids keep working after the switch to assets.
+const LEGACY_RINGTONE: Record<string, string> = {
+  classic: 'pink-floyd',
+  marimba: 'tihiy',
+  pulse: 'svetlyi',
+  chimes: 'nu-disco',
+  ripple: 'disturbed',
+};
+
 export function getRingtoneId(): string {
-  if (typeof window === 'undefined') return 'classic';
-  return localStorage.getItem(LS_RINGTONE) || 'classic';
+  if (typeof window === 'undefined') return DEFAULT_RINGTONE_ID;
+  const stored = localStorage.getItem(LS_RINGTONE) || '';
+  const mapped = LEGACY_RINGTONE[stored] || stored;
+  if (mapped === 'custom' && getCustomRingtone()) return 'custom';
+  return BUILTIN_RINGTONES.some((r) => r.id === mapped) ? mapped : DEFAULT_RINGTONE_ID;
 }
 export function setRingtoneId(id: string): void {
   if (typeof window === 'undefined') return;
@@ -181,47 +184,32 @@ export function setCustomRingtone(dataUrl: string): void {
   localStorage.setItem(LS_RINGTONE_CUS, dataUrl);
 }
 
-// Play one pass of a synthesized ringtone (Settings preview). The incoming-call
-// ring lives in features/calls/ringtone.ts — one implementation, one stop button.
-function playSynthRingtone(def: RingtoneDef): () => void {
-  const ac = ctx();
-  if (!ac) return () => {};
-  const step = 0.16;
-  const voices: OscillatorNode[] = [];
-  const schedulePass = (start: number) => {
-    def.pattern.forEach((f, i) => {
-      if (!f) return;
-      const t0 = start + i * step;
-      const osc = ac.createOscillator();
-      const g = ac.createGain();
-      osc.type = def.type ?? 'sine';
-      osc.frequency.setValueAtTime(f, t0);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + step * 0.9);
-      osc.connect(g); g.connect(ac.destination);
-      osc.start(t0); osc.stop(t0 + step);
-      voices.push(osc);
-    });
-  };
-  schedulePass(ac.currentTime + 0.02);
-  return () => {
-    for (const osc of voices.splice(0)) {
-      try { osc.stop(); } catch { /* уже отыграл */ }
-    }
-  };
+/** The audio source for the currently selected ringtone, built-in or uploaded. */
+export function getRingtoneSource(id = getRingtoneId()): string | null {
+  if (id === 'custom') return getCustomRingtone();
+  return BUILTIN_RINGTONES.find((r) => r.id === id)?.src || null;
 }
 
-// Preview a ringtone by id (built-in synth, or the uploaded custom file).
-// Returns a stop() function.
+export function ringtoneName(id: string): string {
+  if (id === 'custom') return 'Свой рингтон';
+  return BUILTIN_RINGTONES.find((r) => r.id === id)?.name || 'Рингтон';
+}
+
+// Preview one pass in Settings; returns a stop() function.
 export function previewRingtone(id: string): () => void {
-  if (id === 'custom') {
-    const src = getCustomRingtone();
-    if (!src || typeof Audio === 'undefined') return () => {};
-    const a = new Audio(src);
-    a.play().catch(() => {});
-    return () => { a.pause(); a.currentTime = 0; };
+  const src = getRingtoneSource(id);
+  if (!src || typeof Audio === 'undefined') return () => {};
+  let audio: HTMLAudioElement | null = null;
+  try {
+    audio = new Audio(src);
+    audio.volume = 0.85;
+    void audio.play().catch(() => undefined);
+  } catch {
+    return () => {};
   }
-  const def = BUILTIN_RINGTONES.find(r => r.id === id) || BUILTIN_RINGTONES[0];
-  return playSynthRingtone(def);
+  if (!audio) return () => {};
+  const current = audio;
+  return () => {
+    try { current.pause(); current.currentTime = 0; } catch { /* already stopped */ }
+  };
 }

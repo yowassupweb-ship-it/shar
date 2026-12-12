@@ -114,7 +114,7 @@ function IncomingCall() {
           <span>{kind === 'video' ? 'Входящий видеозвонок' : 'Входящий звонок'}</span>
         </div>
         <div className="shcall-incoming-actions">
-          <button type="button" className="shcall-round shcall-decline" onClick={decline} aria-label="Отклонить" title="Отклонить">
+          <button type="button" className="shcall-round shcall-decline" onClick={() => decline()} aria-label="Отклонить" title="Отклонить">
             <PhoneOff size={22} />
           </button>
           <button type="button" className="shcall-round shcall-accept" onClick={() => void accept()} aria-label="Принять" title="Принять">

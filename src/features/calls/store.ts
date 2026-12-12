@@ -6,7 +6,7 @@ import { showToast } from '@/shared/ui/Toast';
 import { useChatStore } from '@/features/chat/store';
 import { callsApi } from './api';
 import { absoluteUrl, callDesktop, type DesktopCallAction, type DesktopIslandState } from './desktop';
-import { playConnectChime, startRingtone, stopRingtone } from './ringtone';
+import { playCallEvent, playConnectChime, startRingtone, stopRingtone } from './ringtone';
 import type { CallConnection, CallEvent, CallKind, CallPeer, CallPhase } from './types';
 
 /**
@@ -48,7 +48,7 @@ interface CallState {
 interface CallActions {
   startCall: (chatId: string, peerId: string, kind: CallKind) => Promise<void>;
   acceptIncoming: () => Promise<void>;
-  declineIncoming: () => void;
+  declineIncoming: (missed?: boolean) => void;
   hangup: () => void;
   toggleMinimized: (value?: boolean) => void;
   setCardOffset: (x: number, y: number) => void;
@@ -181,10 +181,11 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     }
   },
 
-  declineIncoming: () => {
+  declineIncoming: (missed = false) => {
     const st = get();
     if (st.phase !== 'incoming' || !st.callId || !st.chatId) return;
     stopRingtone();
+    if (missed) playCallEvent('missed');
     sendLeave(st);
     reset();
   },
@@ -257,7 +258,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
         startRingtone('incoming');
         console.info('[calls]', 'incoming', JSON.stringify({ callId, from: peer.name, kind, desktop }));
         incomingTimer = window.setTimeout(() => {
-          if (get().phase === 'incoming' && get().callId === callId) get().declineIncoming();
+          if (get().phase === 'incoming' && get().callId === callId) get().declineIncoming(true);
         }, INCOMING_TIMEOUT_MS);
         return;
       }
@@ -303,6 +304,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     }
     if (type === 'leave') {
       if (st.phase === 'incoming') {
+        playCallEvent('missed');
         reset();
       } else {
         finish(st.startedAt ? 'Собеседник завершил звонок' : 'Звонок отменён');
@@ -433,13 +435,13 @@ function applyDesktopAction(action: DesktopCallAction | null | undefined) {
     return;
   }
   if (type === 'reject' || type === 'cancel') {
-    if (st.phase === 'incoming') st.declineIncoming();
+    if (st.phase === 'incoming') st.declineIncoming(type === 'cancel');
     else st.hangup();
     return;
   }
   if (type === 'hangup' || type === 'closed') {
     // Окно закрыли посреди разговора — это и есть завершение звонка.
-    if (st.phase === 'incoming') st.declineIncoming();
+    if (st.phase === 'incoming') st.declineIncoming(true);
     else if (['outgoing', 'connecting', 'active'].includes(st.phase)) st.hangup();
     return;
   }
@@ -487,6 +489,7 @@ function finish(reason: string) {
   const st = useCallStore.getState();
   if (st.phase === 'idle') return;
   stopRingtone();
+  playCallEvent(st.phase === 'incoming' && !st.startedAt ? 'missed' : 'end');
   if (!left) sendLeave(st);
   console.info('[calls]', 'finish', JSON.stringify({
     reason,

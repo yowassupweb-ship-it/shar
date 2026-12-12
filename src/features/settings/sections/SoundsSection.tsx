@@ -3,7 +3,7 @@ import { Check, Play, Square, Upload } from 'lucide-react';
 import { showToast } from '@/shared/ui/Toast';
 import {
   BUILTIN_RINGTONES, getCustomRingtone, getNotificationVolume, getRingtoneId, messageSoundsEnabled, playMessageSound,
-  previewRingtone, setCustomRingtone, setMessageSoundsEnabled, setNotificationVolume, setRingtoneId,
+  playUiSound, previewRingtone, setCustomRingtone, setMessageSoundsEnabled, setNotificationVolume, setRingtoneId,
 } from '@/shared/platform/push/sounds';
 import { Group, Row, Slider, Switch } from '@/shared/ui/controls';
 
@@ -14,21 +14,30 @@ export default function SoundsSection() {
   const [volume, setVolume] = useState(() => Math.round(getNotificationVolume() * 100));
   const desktop = typeof window !== 'undefined' && Boolean(window.sharDesktop);
   const previewTimer = useRef(0);
+  const previewStopTimer = useRef(0);
   const [ringtone, setRingtone] = useState(getRingtoneId);
   const [hasCustom, setHasCustom] = useState(() => Boolean(getCustomRingtone()));
   const [playing, setPlaying] = useState<string | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => () => stopRef.current?.(), []);
+  useEffect(() => () => {
+    stopRef.current?.();
+    window.clearTimeout(previewStopTimer.current);
+  }, []);
 
   const toggleMessages = (on: boolean) => {
     setMessages(on);
     setMessageSoundsEnabled(on);
     if (on) playMessageSound('in');
+    else playUiSound('toggle');
   };
 
-  const choose = (id: string) => { setRingtone(id); setRingtoneId(id); };
+  const choose = (id: string, quiet = false) => {
+    setRingtone(id);
+    setRingtoneId(id);
+    if (!quiet) playUiSound('tap');
+  };
 
   // Громкость применяется сразу; после паузы в движении ползунка проигрываем сигнал — слышно, что получилось.
   const changeVolume = (percent: number) => {
@@ -39,24 +48,31 @@ export default function SoundsSection() {
   };
 
   const preview = (id: string) => {
+    window.clearTimeout(previewStopTimer.current);
     stopRef.current?.();
     stopRef.current = null;
     if (playing === id) { setPlaying(null); return; }
     stopRef.current = previewRingtone(id);
     setPlaying(id);
-    window.setTimeout(() => setPlaying((cur) => (cur === id ? null : cur)), 2200);
+    // Рингтон длинный: даём послушать начало и останавливаем, чтобы звук не жил в фоне.
+    previewStopTimer.current = window.setTimeout(() => {
+      stopRef.current?.();
+      stopRef.current = null;
+      setPlaying(null);
+    }, 6000);
   };
 
   const upload = (file: File) => {
-    if (!file.type.startsWith('audio/')) { showToast('Нужен аудиофайл: MP3 или M4A', 'error'); return; }
-    if (file.size > MAX_RINGTONE) { showToast('Файл больше 2 МБ — выберите покороче', 'error'); return; }
+    if (!file.type.startsWith('audio/')) { playUiSound('error'); showToast('Нужен аудиофайл: MP3 или M4A', 'error'); return; }
+    if (file.size > MAX_RINGTONE) { playUiSound('error'); showToast('Файл больше 2 МБ — выберите покороче', 'error'); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const url = String(reader.result || '');
       if (!url) return;
       setCustomRingtone(url);
       setHasCustom(true);
-      choose('custom');
+      choose('custom', true);
+      playUiSound('success');
     };
     reader.readAsDataURL(file);
   };
