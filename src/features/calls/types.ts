@@ -6,6 +6,9 @@ export type CallPhase = 'idle' | 'incoming' | 'outgoing' | 'connecting' | 'activ
 
 export type CallConnection = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed';
 
+/** Качество текущего соединения по RTT и потерям пакетов. */
+export type CallQuality = 'unknown' | 'good' | 'ok' | 'poor';
+
 export interface CallPeer {
   id: string;
   name: string;

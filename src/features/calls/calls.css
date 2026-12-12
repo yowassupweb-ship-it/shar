@@ -46,7 +46,17 @@
 .shcall-avatar { position: relative; display: grid; place-items: center; width: var(--call-avatar, 140px); height: var(--call-avatar, 140px); isolation: isolate; }
 .shcall-avatar > .nx-avatar { position: relative; z-index: 1; }
 .shcall-pulse { display: block; }
-.shcall-audio-sink { display: none; }
+/* Невидимый приёмник звука. Именно 1px, а не display:none: <video> в мобильном
+   браузере всё равно должен играть — им включается громкая связь без setSinkId. */
+.shcall-audio-sink {
+  position: fixed; left: -2px; bottom: -2px; width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+.shcall-speaker { display: none; }
+.shcall-device-note {
+  margin-left: 6px; color: var(--text-muted); font-size: var(--text-2xs);
+  white-space: nowrap;
+}
 @keyframes shcall-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 
 /* ── Окно разговора ───────────────────────────────────────────────────────── */
@@ -68,6 +78,15 @@
 .shcall-head-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-semibold, 600); }
 .shcall-head-text span { color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .shcall-head-text span[data-live="true"] { color: var(--accent-color); }
+.shcall-status { display: inline-flex; align-items: center; gap: 6px; }
+.shcall-quality { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+.shcall-quality i { display: block; width: 3px; border-radius: 1.5px; background: currentColor; opacity: .22; }
+.shcall-quality i:nth-child(1) { height: 4px; }
+.shcall-quality i:nth-child(2) { height: 7px; }
+.shcall-quality i:nth-child(3) { height: 10px; }
+.shcall-quality-good i { opacity: .9; color: #34c759; }
+.shcall-quality-ok i:nth-child(1), .shcall-quality-ok i:nth-child(2) { opacity: .95; color: #ff9f0a; }
+.shcall-quality-poor i:nth-child(1) { opacity: .95; color: #ff3b30; }
 .shcall-head-actions { display: flex; flex: none; gap: 2px; }
 .shcall-icon {
   display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
@@ -124,6 +143,8 @@
   .shcall-stage { flex: 1; min-height: 0; }
   .shcall-bar { right: 10px; bottom: calc(10px + var(--nx-nav-space, 0px)); width: calc(100vw - 20px); }
   .shcall-incoming-card { width: min(370px, calc(100vw - 24px)); }
+  .shcall-speaker { display: grid; }
+  .shcall-controls { gap: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -7,7 +7,7 @@
  * он звучит и в вебе, и в Shar OS и не оставляет звонок немым.
  */
 
-import { getRingtoneSource, playSoundFile } from '@/shared/platform/push/sounds';
+import { getRingtoneSource, playSoundFile, soundUrl } from '@/shared/platform/push/sounds';
 
 type RingKind = 'incoming' | 'outgoing';
 type CallEvent = 'end' | 'missed';
@@ -102,13 +102,27 @@ function startSynthFallback(kind: RingKind) {
 /** Попробовать файл; вернуть false, если браузер не дал даже создать Audio. */
 function startAsset(kind: RingKind): boolean {
   if (kind === 'outgoing') {
-    const pulse = () => {
-      const audio = playSoundFile('ringback.wav', 0.28);
-      if (!audio) ringOnce('outgoing');
-    };
-    pulse();
-    ringTimer = window.setInterval(pulse, 3800);
-    return true;
+    if (typeof Audio === 'undefined') return false;
+    try {
+      // Один зацикленный файл: 1 с гудок + 3 с тишины. Интервал не нужен —
+      // значит, hot-reload и повторные старты не наслаивают гудки друг на друга.
+      const audio = new Audio(soundUrl('ringback-loop.wav'));
+      audio.loop = true;
+      audio.volume = 0.28;
+      ringAudio = audio;
+      const played = audio.play();
+      if (played) {
+        played.catch(() => {
+          if (ringAudio !== audio) return;
+          ringAudio = null;
+          try { audio.pause(); } catch { /* уже остановлен */ }
+          startSynthFallback('outgoing');
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   const src = getRingtoneSource();
@@ -136,11 +150,18 @@ function startAsset(kind: RingKind): boolean {
 export function startRingtone(kind: RingKind) {
   stopRingtone();
   console.info('[calls]', 'ringtone', JSON.stringify({ action: 'start', kind }));
+  if (kind === 'incoming') {
+    // Как в Telegram: короткая вибрация на входящий. На десктопе API нет — молча пропускаем.
+    try { navigator.vibrate?.([280, 520, 280, 760]); } catch { /* не поддерживается */ }
+  }
   if (!startAsset(kind)) startSynthFallback(kind);
 }
 
 /** Гасит и интервал, и выбранный рингтон, и уже звучащие тоны — без «хвоста». */
 export function stopRingtone() {
+  if (typeof navigator !== 'undefined') {
+    try { navigator.vibrate?.(0); } catch { /* не поддерживается */ }
+  }
   if (ringTimer !== null) {
     window.clearInterval(ringTimer);
     ringTimer = null;

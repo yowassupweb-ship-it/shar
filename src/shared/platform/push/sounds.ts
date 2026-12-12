@@ -48,7 +48,7 @@ export function playSoundFile(name: string, volume = 0.5, loop = false): HTMLAud
 const PRELOAD = [
   'notify.wav', 'sent.wav', 'tap.wav', 'toggle.wav',
   'ui-error.wav', 'ui-success.wav',
-  'call-connect.wav', 'call-end.wav', 'call-missed.wav', 'ringback.wav',
+  'call-connect.wav', 'call-end.wav', 'call-missed.wav', 'ringback-loop.wav',
 ];
 if (typeof window !== 'undefined') {
   const warm = () => {

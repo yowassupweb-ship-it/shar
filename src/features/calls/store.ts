@@ -7,7 +7,7 @@ import { useChatStore } from '@/features/chat/store';
 import { callsApi } from './api';
 import { absoluteUrl, callDesktop, type DesktopCallAction, type DesktopIslandState } from './desktop';
 import { playCallEvent, playConnectChime, startRingtone, stopRingtone } from './ringtone';
-import type { CallConnection, CallEvent, CallKind, CallPeer, CallPhase } from './types';
+import type { CallConnection, CallEvent, CallKind, CallPeer, CallPhase, CallQuality } from './types';
 
 /**
  * Звонки — прямой WebRTC между двумя людьми (P2P, без сервера медиа).
@@ -40,9 +40,17 @@ interface CallState {
   startedAt: number | null;
   endedAt: number | null;
   connection: CallConnection;
+  /** Качество связи: RTT и потери пакетов, обновляется во время разговора. */
+  quality: CallQuality;
   error: string | null;
   /** Куда человек перетащил окно звонка (смещение от обычного места). */
   cardOffset: { x: number; y: number };
+  /** Выбранный микрофон (deviceId). null — системный по умолчанию. */
+  audioInputId: string | null;
+  /** Выбранный выход звука (deviceId). null — системный по умолчанию. */
+  audioOutputId: string | null;
+  /** Громкая связь: на телефоне выводит звук в динамик, а не в ушной динамик. */
+  speakerOn: boolean;
 }
 
 interface CallActions {
@@ -54,7 +62,91 @@ interface CallActions {
   setCardOffset: (x: number, y: number) => void;
   toggleMic: () => void;
   toggleCam: () => void;
+  setAudioInput: (deviceId: string | null) => Promise<void>;
+  setAudioOutput: (deviceId: string | null) => void;
+  setSpeakerOn: (on: boolean) => Promise<void>;
   handleEvent: (event: CallEvent) => void;
+}
+
+// Устройства запоминаем между звонками: человек один раз выбирает гарнитуру,
+// и она остаётся выбранной. localStorage, а не сервер: это настройка конкретного
+// компьютера/телефона, на другом устройстве она не нужна.
+const MIC_KEY = 'shar.call.mic';
+const OUT_KEY = 'shar.call.output';
+
+function storedDevice(key: string): string | null {
+  try { return window.localStorage.getItem(key) || null; } catch { return null; }
+}
+
+function rememberDevice(key: string, id: string | null) {
+  try {
+    if (id) window.localStorage.setItem(key, id);
+    else window.localStorage.removeItem(key);
+  } catch { /* приватный режим — просто не запомним */ }
+}
+
+/**
+ * Микрофон-«захват звука» (Stereo Mix, виртуальный кабель, монитор) возвращает
+ * собеседнику его же голос: человек слышит себя и не слышит другого. Такие
+ * устройства не выбираем по умолчанию и помечаем в списке.
+ */
+const LOOPBACK_RE = /stereo\s*mix|what\s*u\s*hear|loopback|monitor|cable\s*output|voicemeeter|virtual\s*audio|vb-audio|blackhole|soundflower|aggregate/i;
+export function isLoopbackLabel(label: string | undefined | null): boolean {
+  return LOOPBACK_RE.test(String(label || ''));
+}
+
+/** Устройство вывода, похожее на динамик, а не на ушной динамик/гарнитуру. */
+function looksLikeSpeaker(label: string | undefined | null): boolean {
+  const text = String(label || '');
+  if (!text || /earpiece|receiver|headset|headphone|наушник|гарнитур|bluetooth|airpods|hands[- ]free/i.test(text)) return false;
+  return /speaker|loudspeaker|динамик|громк|speakers/i.test(text);
+}
+
+type SinkableMedia = HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
+type AudioSessionLike = { type: string };
+
+function canSelectOutput(): boolean {
+  if (typeof HTMLMediaElement === 'undefined') return false;
+  return typeof (HTMLMediaElement.prototype as SinkableMedia).setSinkId === 'function';
+}
+
+function audioSession(): AudioSessionLike | null {
+  return (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession || null;
+}
+
+/** Выход по умолчанию — это не «динамик», а ушной динамик/гарнитура на телефоне. */
+function speakerDevice(outputs: MediaDeviceInfo[]): MediaDeviceInfo | null {
+  const real = outputs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  return real.find((d) => looksLikeSpeaker(d.label))
+    || real.find((d) => !/earpiece|receiver|headset|headphone|наушник|гарнитур|bluetooth|airpods|hands[- ]free/i.test(d.label))
+    || null;
+}
+
+function audioConstraints(deviceId: string | null): MediaTrackConstraints {
+  return {
+    // AEC обязателен: без него динамики возвращают голос собеседнику.
+    echoCancellation: { ideal: true },
+    noiseSuppression: { ideal: true },
+    autoGainControl: { ideal: true },
+    channelCount: { ideal: 1 },
+    sampleRate: { ideal: 48_000 },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+  };
+}
+
+/** Звук с выбранного микрофона (или системного). */
+async function getAudioStream(deviceId = useCallStore.getState().audioInputId): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(deviceId), video: false });
+  } catch (err) {
+    // Устройство отключили/забрали — не блокируем звонок, возвращаемся к системному.
+    if (deviceId && (err as { name?: string })?.name === 'OverconstrainedError') {
+      rememberDevice(MIC_KEY, null);
+      useCallStore.setState({ audioInputId: null });
+      return navigator.mediaDevices.getUserMedia({ audio: audioConstraints(null), video: false });
+    }
+    throw err;
+  }
 }
 
 const IDLE: Omit<CallState, never> = {
@@ -74,8 +166,12 @@ const IDLE: Omit<CallState, never> = {
   startedAt: null,
   endedAt: null,
   connection: 'new',
+  quality: 'unknown',
   error: null,
   cardOffset: { x: 0, y: 0 },
+  audioInputId: storedDevice(MIC_KEY),
+  audioOutputId: storedDevice(OUT_KEY),
+  speakerOn: false,
 };
 
 export const useCallStore = create<CallState & CallActions>((set, get) => ({
@@ -110,6 +206,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       localStream: stream,
       micOn: true,
       camOn: kind === 'video',
+      speakerOn: kind === 'video',
       desktop,
       connection: 'new',
     });
@@ -164,6 +261,7 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       localStream: stream,
       micOn: true,
       camOn: st.kind === 'video',
+      speakerOn: st.kind === 'video',
       connection: 'connecting',
       minimized: false,
     });
@@ -215,6 +313,114 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     localStream.getVideoTracks().forEach((t) => { t.enabled = on; });
     set({ camOn: on });
     syncDesktopControls();
+  },
+
+  /**
+   * Переключение микрофона на живом звонке. Не пересоздаём peer connection:
+   * replaceTrack подменяет только звуковую дорожку, видео и ICE остаются.
+   */
+  setAudioInput: async (deviceId) => {
+    const st = get();
+    const next = deviceId || null;
+    if (next === st.audioInputId) return;
+    const previous = st.audioInputId;
+    rememberDevice(MIC_KEY, next);
+    set({ audioInputId: next });
+
+    // До ответа/оффера pc ещё нет: выбор применится при следующем getMedia.
+    if (!pc || !localStream) return;
+
+    try {
+      const fresh = await getAudioStream(next);
+      const track = fresh.getAudioTracks()[0];
+      if (!track) throw new Error('no audio track');
+      const senders = pc.getSenders().filter((s) => s.track?.kind === 'audio');
+      if (!senders.length) {
+        // Дорожку ещё не добавляли (странная гонка) — добавим как локальную.
+        pc.addTrack(track, fresh);
+      } else {
+        await Promise.all(senders.map((s) => s.replaceTrack(track)));
+      }
+      localStream.getAudioTracks().forEach((old) => { old.stop(); localStream?.removeTrack(old); });
+      localStream.addTrack(track);
+      track.enabled = st.micOn;
+      set({ localStream: new MediaStream(localStream.getTracks()) });
+      console.info('[calls]', 'mic-changed', JSON.stringify({
+        label: track.label,
+        deviceId: track.getSettings().deviceId,
+        echoCancellation: track.getSettings().echoCancellation,
+      }));
+    } catch (err) {
+      rememberDevice(MIC_KEY, previous);
+      set({ audioInputId: previous });
+      console.warn('[calls]', 'mic-change-failed', (err as { name?: string })?.name || String(err));
+      showToast('Не удалось переключить микрофон', 'error');
+    }
+  },
+
+  setAudioOutput: (deviceId) => {
+    const next = deviceId || null;
+    rememberDevice(OUT_KEY, next);
+    set({ audioOutputId: next });
+    console.info('[calls]', 'output-changed', JSON.stringify({ deviceId: next }));
+    if (next && !canSelectOutput()) {
+      showToast('Браузер не умеет выбирать устройство звука — используйте громкую связь', 'info');
+    }
+  },
+
+  /**
+   * Громкая связь. На Android/iOS у веб-звонка нет одного универсального API:
+   * сначала пробуем setSinkId (iOS 18.4+, десктоп), затем AudioSession
+   * (Safari: play-and-record — ушной динамик, playback — динамик), а если нет
+   * ни того, ни другого, интерфейс сам переключает удалённый поток на <video>
+   * (мобильные браузеры выводят его в динамик).
+   */
+  setSpeakerOn: async (on) => {
+    set({ speakerOn: on });
+    console.info('[calls]', 'speaker', JSON.stringify({ on }));
+    if (!on) {
+      rememberDevice(OUT_KEY, null);
+      set({ audioOutputId: null });
+      const session = audioSession();
+      if (session) {
+        try { session.type = 'play-and-record'; } catch { /* старый Safari */ }
+      }
+      return;
+    }
+
+    if (canSelectOutput()) {
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const chosen = speakerDevice(all.filter((d) => d.kind === 'audiooutput'));
+        if (chosen) {
+          rememberDevice(OUT_KEY, chosen.deviceId);
+          set({ audioOutputId: chosen.deviceId });
+          console.info('[calls]', 'speaker-device', JSON.stringify({ label: chosen.label, deviceId: chosen.deviceId }));
+          return;
+        }
+      } catch { /* нет разрешения на список — ниже попробуем сессию/видео */ }
+    }
+
+    const session = audioSession();
+    if (session) {
+      try {
+        session.type = 'playback';
+        await new Promise((resolve) => { window.setTimeout(resolve, 250); });
+        const live = localStream?.getAudioTracks()[0];
+        if (live && live.readyState !== 'live') {
+          session.type = 'play-and-record';
+          showToast('Громкая связь не включилась — микрофон остался активен', 'info');
+          return;
+        }
+        console.info('[calls]', 'speaker-audiosession', 'playback');
+        return;
+      } catch {
+        try { session.type = 'play-and-record'; } catch { /* ignore */ }
+      }
+    }
+
+    // setSinkId и AudioSession недоступны: RemoteMedia переключится на <video>.
+    console.info('[calls]', 'speaker-video-sink');
   },
 
   handleEvent: (event) => {
@@ -352,6 +558,9 @@ let ringTimer = 0;
 let connectTimer = 0;
 let incomingTimer = 0;
 let endedTimer = 0;
+let statsTimer = 0;
+let iceRestartTimer = 0;
+let iceRestartAttempts = 0;
 let logged = false;
 // Уже отправили 'leave' за этот звонок: второй раз комнату не трогаем.
 let left = false;
@@ -483,6 +692,9 @@ function clearCallTimers() {
   window.clearTimeout(incomingTimer); incomingTimer = 0;
   window.clearTimeout(connectTimer); connectTimer = 0;
   window.clearTimeout(endedTimer); endedTimer = 0;
+  window.clearTimeout(iceRestartTimer); iceRestartTimer = 0;
+  iceRestartAttempts = 0;
+  stopQualityStats();
 }
 
 function finish(reason: string) {
@@ -552,6 +764,112 @@ async function ensureIce(): Promise<RTCIceServer[]> {
   }
 }
 
+type StatFields = Record<string, unknown>;
+
+function stopQualityStats() {
+  if (statsTimer) window.clearInterval(statsTimer);
+  statsTimer = 0;
+}
+
+/**
+ * Раз в 3 секунды смотрим RTT и потери пакетов. Три состояния хватает, чтобы
+ * показать «плохо/норм/хорошо» без технического шума, как в Telegram.
+ */
+function startQualityStats(connection: RTCPeerConnection) {
+  stopQualityStats();
+  const tick = async () => {
+    if (pc !== connection || connection.connectionState !== 'connected') return;
+    try {
+      const report = await connection.getStats();
+      let rttMs = 0;
+      let loss = 0;
+      let received = 0;
+      let lost = 0;
+      report.forEach((stat) => {
+        const s = stat as unknown as StatFields;
+        if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') {
+          rttMs = Math.max(rttMs, s.currentRoundTripTime * 1000);
+        }
+        if (s.type === 'remote-inbound-rtp' && s.kind === 'audio') {
+          if (typeof s.roundTripTime === 'number') rttMs = Math.max(rttMs, s.roundTripTime * 1000);
+          if (typeof s.fractionLost === 'number') loss = Math.max(loss, s.fractionLost);
+        }
+        if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+          if (typeof s.packetsReceived === 'number') received = Math.max(received, s.packetsReceived);
+          if (typeof s.packetsLost === 'number') lost = Math.max(lost, s.packetsLost);
+        }
+      });
+      const lossPct = received + lost > 0 ? (lost / (received + lost)) * 100 : loss * 100;
+      const quality: CallQuality = (rttMs > 350 || lossPct > 8) ? 'poor'
+        : (rttMs > 180 || lossPct > 2) ? 'ok'
+          : 'good';
+      useCallStore.setState({ quality });
+    } catch { /* getStats sometimes fails right after a reconnect */ }
+  };
+  void tick();
+  statsTimer = window.setInterval(() => void tick(), 3000);
+}
+
+function clearIceRestart() {
+  if (iceRestartTimer) window.clearTimeout(iceRestartTimer);
+  iceRestartTimer = 0;
+  iceRestartAttempts = 0;
+}
+
+function scheduleIceRestart(reason: string) {
+  if (iceRestartTimer) return;
+  if (iceRestartAttempts >= 2) return;
+  const st = useCallStore.getState();
+  if (st.phase !== 'active' && st.phase !== 'connecting') return;
+  useCallStore.setState({ connection: 'disconnected' });
+  iceRestartTimer = window.setTimeout(() => {
+    iceRestartTimer = 0;
+    void restartIce(reason);
+  }, 2500);
+}
+
+/**
+ * Пересобираем ICE, не сбрасывая звонок: новый offer с iceRestart, собеседник
+ * отвечает как на обычный. Двух попыток хватает; после них честно завершаем.
+ */
+async function restartIce(reason: string) {
+  const connection = pc;
+  const st = useCallStore.getState();
+  if (!connection || (st.phase !== 'active' && st.phase !== 'connecting')) return;
+  if (connection.connectionState === 'connected') return;
+  if (iceRestartAttempts >= 2) {
+    showToast('Связь не восстанавливается', 'error');
+    useCallStore.getState().hangup();
+    return;
+  }
+  iceRestartAttempts += 1;
+  console.info('[calls]', 'ice-restart', JSON.stringify({ reason, attempt: iceRestartAttempts }));
+  useCallStore.setState({ connection: 'disconnected' });
+  try {
+    const offer = await connection.createOffer({ iceRestart: true });
+    await connection.setLocalDescription(offer);
+    await sendSignal('offer', { sdp: connection.localDescription?.toJSON() });
+    startConnectTimeout();
+    window.setTimeout(() => {
+      if (pc !== connection) return;
+      if (connection.connectionState !== 'connected') scheduleIceRestart('retry');
+    }, 8000);
+  } catch (err) {
+    console.warn('[calls]', 'ice-restart-failed', (err as { name?: string })?.name || String(err));
+    if (iceRestartAttempts >= 2) {
+      showToast('Связь не восстанавливается', 'error');
+      useCallStore.getState().hangup();
+    } else {
+      scheduleIceRestart('retry');
+    }
+  }
+}
+
+function handleNetworkOnline() {
+  const st = useCallStore.getState();
+  if (st.phase === 'active' || st.phase === 'connecting') scheduleIceRestart('network-online');
+}
+
 async function ensurePc(): Promise<RTCPeerConnection> {
   if (pc) return pc;
   const servers = await ensureIce();
@@ -562,9 +880,21 @@ async function ensurePc(): Promise<RTCPeerConnection> {
   };
   pc.ontrack = (e) => {
     const stream = e.streams[0] || new MediaStream([e.track]);
+    // Защита от самопрослушивания: если браузер вернул нам нашу же дорожку
+    // (бывает при кривом SDP/эхе сигналинга), не выводим её в динамик.
+    if (localStream?.getTracks().some((t) => t.id === e.track.id)) {
+      console.warn('[calls]', 'remote-track-is-local', JSON.stringify({ trackId: e.track.id }));
+      showToast('Звук собеседника не подключён — браузер вернул ваш микрофон', 'error');
+      return;
+    }
     // Пришёл звук собеседника — соединение состоялось, гудки больше не нужны.
     stopRingtone();
-    console.info('[calls]', 'remote-track', JSON.stringify({ kind: e.track.kind, streams: e.streams.length }));
+    console.info('[calls]', 'remote-track', JSON.stringify({
+      kind: e.track.kind,
+      streams: e.streams.length,
+      trackId: e.track.id,
+      streamId: stream.id,
+    }));
     useCallStore.setState({ remoteStream: stream });
   };
   pc.onconnectionstatechange = () => {
@@ -574,17 +904,27 @@ async function ensurePc(): Promise<RTCPeerConnection> {
     console.info('[calls]', 'connection', state);
     useCallStore.setState({ connection: state });
     if (state === 'connected') {
+      clearIceRestart();
       window.clearTimeout(connectTimer);
-      // Сначала тишина, потом короткий «дзынь» соединения: обрывок рингтона
-      // в начале разговора недопустим.
+      stopQualityStats();
+      startQualityStats(p);
       stopRingtone();
       const st = useCallStore.getState();
       if (st.phase !== 'active') playConnectChime();
       useCallStore.setState({ phase: 'active', startedAt: st.startedAt || Date.now() });
       if (st.desktop) callDesktop()?.updateState('connected');
+    } else if (state === 'disconnected') {
+      scheduleIceRestart('disconnected');
     } else if (state === 'failed') {
-      showToast('Связь потеряна', 'error');
-      useCallStore.getState().hangup();
+      scheduleIceRestart('failed');
+    }
+  };
+  pc.oniceconnectionstatechange = () => {
+    const p = pc;
+    if (!p) return;
+    if (p.iceConnectionState === 'failed') scheduleIceRestart('ice-failed');
+    if ((p.iceConnectionState === 'connected' || p.iceConnectionState === 'completed') && p.connectionState === 'connected') {
+      clearIceRestart();
     }
   };
   return pc;
@@ -650,10 +990,61 @@ async function sendSignal(type: 'offer' | 'answer' | 'ice-candidate', payload: R
 }
 
 async function getMedia(kind: CallKind): Promise<MediaStream> {
-  return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    video: kind === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false,
-  });
+  const preferred = useCallStore.getState().audioInputId;
+  const video: MediaTrackConstraints | false = kind === 'video'
+    ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
+    : false;
+
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(preferred), video });
+  } catch (err) {
+    // Выбранную гарнитуру отключили — не оставляем человека без звонка.
+    if (preferred && (err as { name?: string })?.name === 'OverconstrainedError') {
+      rememberDevice(MIC_KEY, null);
+      useCallStore.setState({ audioInputId: null });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(null), video });
+    } else {
+      throw err;
+    }
+  }
+
+  // Системный микрофон может оказаться Stereo Mix / виртуальным кабелем:
+  // собеседник услышит сам себя. Если человек не выбрал устройство явно,
+  // молча переходим на первый настоящий микрофон.
+  if (!preferred) {
+    const first = stream.getAudioTracks()[0];
+    if (first && isLoopbackLabel(first.label)) {
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const real = all.find((d) => d.kind === 'audioinput'
+          && d.deviceId !== 'default' && d.deviceId !== 'communications'
+          && !isLoopbackLabel(d.label));
+        if (real) {
+          const better = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(real.deviceId), video });
+          stream.getTracks().forEach((t) => t.stop());
+          stream = better;
+          console.info('[calls]', 'mic-auto', JSON.stringify({ label: real.label, deviceId: real.deviceId }));
+          showToast('Системный микрофон захватывал звук — включён настоящий. Проверьте «Звук» в звонке.', 'info');
+        } else {
+          showToast('Микрофон захватывает звук системы — выберите настоящий в «Звук»', 'info');
+        }
+      } catch { /* не мешаем звонку из-за списка устройств */ }
+    }
+  }
+
+  const track = stream.getAudioTracks()[0];
+  if (track) {
+    const s = track.getSettings();
+    console.info('[calls]', 'media', JSON.stringify({
+      label: track.label,
+      deviceId: s.deviceId,
+      echoCancellation: s.echoCancellation,
+      noiseSuppression: s.noiseSuppression,
+      autoGainControl: s.autoGainControl,
+    }));
+  }
+  return stream;
 }
 
 function mediaError(err: unknown): string {
@@ -679,6 +1070,7 @@ export function startCallEvents() {
   unsubscribe = realtime.subscribe((event) => {
     useCallStore.getState().handleEvent(event as CallEvent);
   });
+  window.addEventListener('online', handleNetworkOnline);
   const desk = callDesktop();
   if (!desk) return;
   // Действия из отдельного окна звонка (ответ, сброс, микрофон) и его островок.
@@ -691,6 +1083,7 @@ export function startCallEvents() {
 export function stopCallEvents() {
   unsubscribe?.();
   unsubscribe = null;
+  window.removeEventListener('online', handleNetworkOnline);
   desktopOff.forEach((off) => { try { off(); } catch { /* уже отписан */ } });
   desktopOff = [];
   reset();
