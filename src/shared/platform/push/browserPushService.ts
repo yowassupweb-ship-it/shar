@@ -300,7 +300,10 @@ export class BrowserPushService {
     if (type === 'new_message' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
       const msg = (data.message ?? {}) as Record<string, unknown>;
       const meta = (msg.metadata ?? {}) as Record<string, unknown>;
-      if (String(meta.source || '') === 'manager') {
+      // In Electron the durable main-process socket owns the card and its sound;
+      // a second bell from the renderer would double-strike it.
+      const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
+      if (String(meta.source || '') === 'manager' && !cardOwnsSound) {
         try { playBellStrike(); } catch { /* audio unavailable */ }
       }
     }
@@ -1076,7 +1079,8 @@ export class BrowserPushService {
 
       // In-app bell for «Колокольчик» notifications while the tab is focused (we've
       // already skipped the hidden-tab case above, which the SW push covers).
-      if (isNotifChat) { try { playBellStrike(); } catch { /* audio unavailable */ } }
+      const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
+      if (isNotifChat && !cardOwnsSound) { try { playBellStrike(); } catch { /* audio unavailable */ } }
 
       const notifTitle = isNotifChat ? '🔔 Колокольчик' : (isGroupChat && title ? `${authorName} → ${title}` : authorName);
       const notifBody = isGroupChat ? snippet : snippet;
