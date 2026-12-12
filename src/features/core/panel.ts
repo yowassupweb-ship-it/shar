@@ -30,6 +30,9 @@ useCorePanel.subscribe((s) => {
 export const toggleCorePanel = () => useCorePanel.setState((s) => ({ open: !s.open }));
 export const closeCorePanel = () => useCorePanel.setState({ open: false });
 export const setCorePanelThread = (thread: string | null) => useCorePanel.setState({ thread });
+/** Открыть «Ядро» сразу на нужном чате — боковая панель, не переход на экран. */
+export const openCorePanel = (thread?: string | null) =>
+  useCorePanel.setState((s) => ({ open: true, thread: thread === undefined ? s.thread : thread }));
 
 /** Ширина: не уже PANEL_MIN и не шире 60% окна — разделу слева должно остаться место. */
 export function setCorePanelWidth(width: number) {

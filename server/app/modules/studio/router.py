@@ -25,10 +25,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -46,6 +48,8 @@ log = logging.getLogger("shar.studio")
 
 KINDS = {"style": "Стиль", "character": "Персонаж", "product": "Предмет", "logo": "Логотип", "scene": "Место и фон", "other": "Другое"}
 MAX_REFS_PER_RUN = 6
+MAX_REF_IMAGES = 6
+MAX_REF_IMAGES_PER_RUN = 12
 GALLERY_LIMIT = 300
 
 schema.register("studio", """
@@ -87,6 +91,12 @@ CREATE TABLE IF NOT EXISTS studio_refs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_studio_refs_user ON studio_refs (user_id, created_at DESC);
+ALTER TABLE studio_refs ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS studio_boards (
+    user_id TEXT PRIMARY KEY,
+    data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """)
 
 
@@ -117,6 +127,244 @@ def _guard(me: Identity) -> None:
         raise HTTPException(status_code=503, detail="Студия ещё не готова: администратору нужно обновить схему базы")
 
 
+# ── доска студии: узлы, связи, вид ───────────────────────────────────────────
+# Доска — свободное поле, поэтому её раскладка живёт отдельно от запусков:
+# запуски и картинки остаются в своих таблицах, а здесь только координаты и
+# состав узлов. Схема может догнаться позже — без таблицы доска просто не
+# сохраняется на сервере, и клиент работает с локальной копией.
+
+MAX_BOARD_NODES = 200
+MAX_BOARD_EDGES = 400
+MAX_BOARD_BYTES = 512 * 1024
+MAX_BOARDS = 50
+MAX_BOARDS_BYTES = 4 * 1024 * 1024
+DEFAULT_BOARD_TITLE = "Моя доска"
+BOARD_KINDS = {"prompt", "image", "model", "note", "file", "task", "folder"}
+BOARD_PREVIEW_W = {"prompt": 320, "image": 300, "model": 460, "note": 260, "file": 280, "task": 280, "folder": 240}
+BOARD_PREVIEW_H = {"prompt": 230, "image": 200, "model": 430, "note": 170, "file": 120, "task": 120, "folder": 100}
+
+
+def board_ready() -> bool:
+    try:
+        from app.modules.workspace import store as ws_store
+
+        return ws_store.table_ready("studio_boards")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def clean_board(raw: Any) -> dict:
+    """Доска из запроса → безопасный вид: только известные поля, лимиты и числа."""
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="Доска должна быть объектом")
+    nodes = []
+    seen = set()
+    for item in raw.get("nodes") if isinstance(raw.get("nodes"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        node_id = str(item.get("id") or "")[:64]
+        kind = str(item.get("kind") or "")
+        if not node_id or node_id in seen or kind not in BOARD_KINDS:
+            continue
+        seen.add(node_id)
+        try:
+            x, y = float(item.get("x") or 0), float(item.get("y") or 0)
+        except (TypeError, ValueError):
+            x = y = 0.0
+        node: dict[str, Any] = {"id": node_id, "kind": kind,
+                                "x": max(-50000, min(50000, round(x, 1))), "y": max(-50000, min(50000, round(y, 1)))}
+        if kind == "prompt":
+            node["text"] = str(item.get("text") or "")[:4000]
+            values = item.get("values") if isinstance(item.get("values"), dict) else {}
+            node["values"] = {str(k)[:60]: str(v)[:500] for k, v in list(values.items())[:20]}
+        elif kind == "note":
+            node["noteId"] = str(item.get("noteId") or "")[:64]
+            node["title"] = str(item.get("title") or "")[:160]
+            node["snippet"] = str(item.get("snippet") or "")[:400]
+            node["updatedAt"] = str(item.get("updatedAt") or "")[:40]
+        elif kind == "file":
+            node["fileId"] = str(item.get("fileId") or "")[:64]
+            node["name"] = str(item.get("name") or "")[:200]
+            node["url"] = str(item.get("url") or "")[:800]
+            node["fileType"] = str(item.get("fileType") or "")[:40]
+            node["mime"] = str(item.get("mime") or "")[:120]
+        elif kind == "task":
+            node["taskId"] = str(item.get("taskId") or "")[:64]
+            node["title"] = str(item.get("title") or "")[:240]
+            node["status"] = str(item.get("status") or "")[:30]
+            node["priority"] = str(item.get("priority") or "")[:20]
+            node["listId"] = str(item.get("listId") or "")[:64]
+        elif kind == "folder":
+            node["folderKind"] = "tasks" if item.get("folderKind") == "tasks" else "files"
+            node["folderId"] = str(item.get("folderId") or "")[:64]
+            node["name"] = str(item.get("name") or "")[:200]
+            try:
+                node["count"] = int(item.get("count") or 0)
+            except (TypeError, ValueError):
+                node["count"] = 0
+        elif kind == "image":
+            node["imageId"] = str(item.get("imageId") or "")[:64]
+            node["label"] = str(item.get("label") or "")[:160]
+        else:
+            node["runId"] = str(item.get("runId") or "")[:80]
+            run_ids = item.get("runIds") if isinstance(item.get("runIds"), list) else []
+            node["runIds"] = [str(r)[:80] for r in run_ids][:60] or ([node["runId"]] if node["runId"] else [])
+            active = str(item.get("activeRunId") or "")[:80]
+            node["activeRunId"] = active if active in node["runIds"] else (node["runIds"][-1] if node["runIds"] else "")
+            node["editParentId"] = str(item.get("editParentId") or "")[:64]
+            node["model"] = str(item.get("model") or "")[:80]
+            node["effort"] = str(item.get("effort") or "")[:10]
+            node["aspect"] = str(item.get("aspect") or "")[:8]
+            node["useStyle"] = bool(item.get("useStyle"))
+            node["title"] = str(item.get("title") or "")[:120]
+            comments = item.get("runComments") if isinstance(item.get("runComments"), dict) else {}
+            node["runComments"] = {str(k)[:80]: str(v)[:300] for k, v in list(comments.items())[:60]}
+            node["refs"] = [str(r)[:64] for r in (item.get("refs") if isinstance(item.get("refs"), list) else [])][:6]
+        nodes.append(node)
+        if len(nodes) >= MAX_BOARD_NODES:
+            break
+    edges = []
+    seen_edges = set()
+    for item in raw.get("edges") if isinstance(raw.get("edges"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        source, target = str(item.get("from") or "")[:64], str(item.get("to") or "")[:64]
+        if source not in seen or target not in seen or source == target:
+            continue
+        key = f"{source}>{target}"
+        if key in seen_edges:
+            continue
+        seen_edges.add(key)
+        edge_kind = str(item.get("kind") or "")[:20]
+        edges.append({"id": str(item.get("id") or key)[:80], "from": source, "to": target, "kind": edge_kind,
+                      "toPort": "prompt" if edge_kind == "prompt" else "image"})
+        if len(edges) >= MAX_BOARD_EDGES:
+            break
+    view = raw.get("view") if isinstance(raw.get("view"), dict) else {}
+    try:
+        vx, vy, zoom = float(view.get("x") or 0), float(view.get("y") or 0), float(view.get("zoom") or 1)
+    except (TypeError, ValueError):
+        vx, vy, zoom = 0.0, 0.0, 1.0
+    board = {"nodes": nodes, "edges": edges,
+             "view": {"x": max(-20000, min(20000, round(vx, 1))), "y": max(-20000, min(20000, round(vy, 1))),
+                      "zoom": max(0.25, min(2, round(zoom, 3)))}}
+    if len(json.dumps(board, ensure_ascii=False).encode("utf-8")) > MAX_BOARD_BYTES:
+        raise HTTPException(status_code=413, detail="Доска слишком большая — удалите лишние узлы")
+    return board
+
+
+# ── несколько досок ──────────────────────────────────────────────────────────
+# В таблице studio_boards по-прежнему одна строка на человека; внутри неё —
+# список досок {v: 2, activeId, docs}. Так список досок появляется без новой
+# таблицы, а старая одиночная раскладка заворачивается в «Мою доску» при
+# первом чтении. Каждая доска проверяется тем же clean_board, что и раньше.
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _empty_board() -> dict:
+    return {"nodes": [], "edges": [], "view": {"x": 0, "y": 0, "zoom": 1}}
+
+
+def _clean_title(value: Any, fallback: str = "Доска") -> str:
+    title = " ".join(str(value or "").split())[:120]
+    return title or fallback
+
+
+def _new_doc(title: str, board: dict, stamp: str | None = None) -> dict:
+    when = stamp or _now_iso()
+    return {"id": f"b-{uuid.uuid4().hex[:12]}", "title": _clean_title(title, DEFAULT_BOARD_TITLE),
+            "board": board, "createdAt": when, "updatedAt": when}
+
+
+def _unique_title(docs: list[dict], base: str) -> str:
+    taken = {str(doc.get("title") or "") for doc in docs}
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base} ({n})" in taken:
+        n += 1
+    return f"{base} ({n})"[:120]
+
+
+def _normalize_state(data: Any, updated_at: Any = None) -> dict:
+    """Старая одиночная доска или новый список → одно состояние v2."""
+    stamp = updated_at.isoformat() if hasattr(updated_at, "isoformat") else (str(updated_at) if updated_at else _now_iso())
+    if isinstance(data, dict) and data.get("v") == 2 and isinstance(data.get("docs"), list):
+        docs: list[dict] = []
+        seen: set[str] = set()
+        for raw in data["docs"][:MAX_BOARDS]:
+            if not isinstance(raw, dict):
+                continue
+            board_id = str(raw.get("id") or "")[:64] or f"b-{uuid.uuid4().hex[:12]}"
+            if board_id in seen:
+                continue
+            seen.add(board_id)
+            board = raw.get("board")
+            docs.append({
+                "id": board_id,
+                "title": _clean_title(raw.get("title"), "Доска"),
+                "board": board if isinstance(board, dict) else _empty_board(),
+                "createdAt": str(raw.get("createdAt") or stamp)[:40],
+                "updatedAt": str(raw.get("updatedAt") or stamp)[:40],
+            })
+        if not docs:
+            docs = [_new_doc(DEFAULT_BOARD_TITLE, _empty_board(), stamp)]
+        active = str(data.get("activeId") or "")
+        if active not in {doc["id"] for doc in docs}:
+            active = docs[0]["id"]
+        primary = str(data.get("primaryId") or "")
+        if primary not in {doc["id"] for doc in docs}:
+            primary = docs[0]["id"]
+        return {"v": 2, "activeId": active, "primaryId": primary, "docs": docs}
+    if isinstance(data, dict) and isinstance(data.get("nodes"), list):
+        doc = _new_doc(DEFAULT_BOARD_TITLE, data, stamp)
+        return {"v": 2, "activeId": doc["id"], "primaryId": doc["id"], "docs": [doc]}
+    doc = _new_doc(DEFAULT_BOARD_TITLE, _empty_board(), stamp)
+    return {"v": 2, "activeId": doc["id"], "primaryId": doc["id"], "docs": [doc]}
+
+
+def _write_state(me: Identity, state: dict) -> None:
+    if len(json.dumps(state, ensure_ascii=False).encode("utf-8")) > MAX_BOARDS_BYTES:
+        raise HTTPException(status_code=413, detail="Досок слишком много — удалите старые")
+    db.conn.execute_query(
+        "INSERT INTO studio_boards (user_id, data, updated_at) VALUES (%s, %s, now()) "
+        "ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
+        (me.user_id, Json(state)))
+
+
+def _read_state(me: Identity) -> dict:
+    row = db.conn.fetch_one("SELECT data, updated_at FROM studio_boards WHERE user_id = %s", (me.user_id,))
+    data = row.get("data") if row else None
+    state = _normalize_state(data, row.get("updated_at") if row else None)
+    # Первое чтение старой доски сразу переносит её в список досок.
+    if not isinstance(data, dict) or data.get("v") != 2:
+        _write_state(me, state)
+    return state
+
+
+def _find_doc(state: dict, board_id: str) -> dict:
+    for doc in state["docs"]:
+        if doc["id"] == board_id:
+            return doc
+    raise HTTPException(status_code=404, detail="Доска не найдена")
+
+
+def _doc_meta(doc: dict) -> dict:
+    board = doc.get("board") if isinstance(doc.get("board"), dict) else {}
+    nodes = [n for n in (board.get("nodes") or []) if isinstance(n, dict)]
+    # Мини-раскладка для карточки в списке досок: без картинок и текста,
+    # только прямоугольники узлов — как превью файла в Фигме.
+    preview = []
+    for node in nodes[:30]:
+        kind = str(node.get("kind") or "")
+        preview.append({"x": float(node.get("x") or 0), "y": float(node.get("y") or 0),
+                        "w": BOARD_PREVIEW_W.get(kind, 260), "h": BOARD_PREVIEW_H.get(kind, 140), "k": kind})
+    return {"id": doc["id"], "title": doc["title"], "createdAt": doc["createdAt"], "updatedAt": doc["updatedAt"],
+            "nodeCount": len(nodes), "preview": preview}
+
+
 # ── представление ────────────────────────────────────────────────────────────
 
 def _image_view(r: dict) -> dict:
@@ -128,9 +376,26 @@ def _image_view(r: dict) -> dict:
     }
 
 
+def _ref_images_raw(r: dict) -> list[dict]:
+    """Все картинки референса; старая запись без images — одна обложка."""
+    raw = r.get("images")
+    if isinstance(raw, list) and raw:
+        out = []
+        for item in raw:
+            if isinstance(item, dict) and item.get("url"):
+                out.append({"url": str(item["url"]), "key": str(item.get("key") or ""),
+                            "mime": str(item.get("mime") or "image/png"), "size": int(item.get("size") or 0)})
+        if out:
+            return out
+    return [{"url": r["url"], "key": r.get("upload_key") or "", "mime": r.get("mime") or "image/png",
+             "size": int(r.get("size") or 0)}]
+
+
 def _ref_view(r: dict) -> dict:
+    images = [{k: img[k] for k in ("url", "mime", "size")} for img in _ref_images_raw(r)]
     return {"id": r["id"], "name": r["name"], "kind": r["kind"], "kindLabel": KINDS.get(r["kind"], "Другое"), "note": r["note"],
-            "url": r["url"], "tags": list(r["tags"] or []), "uses": int(r["uses"] or 0), "createdAt": r["created_at"].isoformat()}
+            "url": images[0]["url"], "images": images, "tags": list(r["tags"] or []), "uses": int(r["uses"] or 0),
+            "createdAt": r["created_at"].isoformat()}
 
 
 def list_refs(user_id: str, ids: Optional[list[str]] = None) -> list[dict]:
@@ -343,13 +608,41 @@ STUDIO_THREAD = "Студия: картинки"
 RUN_TTL_MIN = 60
 
 
-def _studio_thread(user_id: str, provider: str) -> dict:
-    """Чат «Ядра», куда уходят запуски студии: один на человека, чтобы ход работы агентов был в одном месте."""
-    row = db.conn.fetch_one("SELECT * FROM core_threads WHERE user_id = %s AND title = %s ORDER BY created_at DESC LIMIT 1", (user_id, STUDIO_THREAD))
-    if row:
-        return dict(row)
+def _studio_thread_title(prompt: str) -> str:
+    """Название чата цепочки: начало запроса, чтобы в «Ядре» было видно, про что она."""
+    text = " ".join(str(prompt or "").split())[:60].strip()
+    return f"Студия: {text}" if text else STUDIO_THREAD
+
+
+def _unique_thread_title(user_id: str, base: str) -> str:
+    rows = db.conn.fetch_all(
+        "SELECT title FROM core_threads WHERE user_id = %s AND (title = %s OR title LIKE %s)",
+        (user_id, base, base + " (%"),
+    ) or []
+    taken = {str(r["title"] or "") for r in rows}
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base} ({n})" in taken:
+        n += 1
+    return f"{base} ({n})"
+
+
+def _studio_thread(user_id: str, provider: str, *, thread_id: str | None = None, prompt: str = "") -> dict:
+    """Чат одной цепочки: у каждой связки «промпт → модель» своя память и своя переписка.
+
+    thread_id приходит от клиента, когда это следующий вариант уже начатой цепочки;
+    для новой связки создаём отдельный чат с названием по первому запросу.
+    """
+    if thread_id:
+        row = db.conn.fetch_one("SELECT * FROM core_threads WHERE id = %s AND user_id = %s", (thread_id, user_id))
+        # Старый общий чат «Студия: картинки» больше не продолжаем: у каждой
+        # цепочки должен быть свой чат, иначе память разных задач смешивается.
+        if row and str(row.get("title") or "") != STUDIO_THREAD:
+            return dict(row)
+    title = _unique_thread_title(user_id, _studio_thread_title(prompt))
     return dict(db.conn.fetch_one("INSERT INTO core_threads (id, user_id, title, peer) VALUES (%s, %s, %s, %s) RETURNING *",
-                                  (uuid.uuid4().hex[:24], user_id, STUDIO_THREAD, provider)))
+                                  (uuid.uuid4().hex[:24], user_id, title, provider)))
 
 
 # Студия рисует картинки, а не векторные заглушки: встроенный генератор изображений есть только у GPT (Codex).
@@ -370,8 +663,9 @@ def image_agents(user_id: str) -> list[dict]:
     return sorted(out, key=lambda x: IMAGE_PROVIDERS.index(x["id"]))
 
 
-def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_ids: Optional[list[str]] = None, parent_id: Optional[str] = None,
-         use_style: bool = False) -> dict:
+def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_ids: Optional[list[str]] = None,
+         image_ref_ids: Optional[list[str]] = None, parent_id: Optional[str] = None,
+         use_style: bool = False, effort: str = "", thread_id: Optional[str] = None) -> dict:
     """Поручить картинку агенту «Ядра». Ответ сразу — {runId}; картинка придёт, когда агент закончит (finished → studio_ready)."""
     from app.modules.core_agents import dispatch, images
     from app.modules.core_chat.router import _announce, _touch, present_message
@@ -380,6 +674,7 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     prompt = str(prompt or "").strip()
     if not prompt:
         raise StudioError("Опишите, что нарисовать")
+    effort = effort if effort in ("low", "medium", "high") else ""
     choices = image_agents(user_id)
     provider, _, wanted_model = (agent or "").partition(":")
     chosen = next((a for a in choices if a["id"] == provider), None) or (choices[0] if choices else None)
@@ -390,6 +685,13 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     known_models = [m["id"] for m in chosen.get("models") or [] if m.get("id")]
     model = wanted_model if wanted_model in known_models else chosen["model"]
     refs = list_refs(user_id, list(dict.fromkeys(ref_ids or []))[:MAX_REFS_PER_RUN]) if ref_ids else []
+    image_refs = []
+    if image_ref_ids:
+        wanted = [i for i in dict.fromkeys(image_ref_ids or []) if i]
+        if wanted:
+            rows = db.conn.fetch_all("SELECT * FROM studio_images WHERE user_id = %s AND id = ANY(%s)", (user_id, wanted[:MAX_REFS_PER_RUN])) or []
+            order = {i: n for n, i in enumerate(wanted)}
+            image_refs = sorted((dict(r) for r in rows), key=lambda r: order.get(str(r["id"]), 99))
     parent = None
     if parent_id:
         parent = db.conn.fetch_one("SELECT * FROM studio_images WHERE id = %s AND user_id = %s", (parent_id, user_id))
@@ -416,8 +718,23 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
             except images.ImageError:
                 pass
     if refs:
-        attachments += [{"name": r["name"] or "референс", "url": r["url"], "type": "image/png"} for r in refs]
+        added = 0
+        for ref in refs:
+            ref_images = _ref_images_raw(ref)
+            for index, img in enumerate(ref_images):
+                if added >= MAX_REF_IMAGES_PER_RUN:
+                    break
+                suffix = f" · {index + 1}" if len(ref_images) > 1 else ""
+                attachments.append({"name": f"{ref['name'] or 'референс'}{suffix}", "url": img["url"],
+                                    "type": img.get("mime") or "image/png"})
+                added += 1
+            if added >= MAX_REF_IMAGES_PER_RUN:
+                break
         lines.append("Референсы человека приложены — учитывайте: " + "; ".join(f"«{r['name']}» — {r['kindLabel'].lower()}{(': ' + r['note']) if r.get('note') else ''}" for r in refs) + ".")
+    if image_refs:
+        attachments += [{"name": r.get("name") or "изображение", "url": r["url"], "type": r.get("mime") or "image/png"} for r in image_refs]
+        lines.append("Изображения с доски приложены как входные: " + "; ".join(f"«{r.get('name') or str(r['id'])[:8]}»" for r in image_refs)
+                     + ". Используйте их как образец/материал, но не копируйте один в один.")
     if use_style:
         style = style_text(user_id)
         if style:
@@ -425,11 +742,15 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     lines.append("Сделайте ровно одну картинку встроенным генератором изображений и отдайте её человеку как файл. "
                  "Вопросов не задавайте, ответьте одной строкой, что нарисовали.")
 
-    thread = _studio_thread(user_id, chosen["id"])
+    thread = _studio_thread(user_id, chosen["id"], thread_id=thread_id, prompt=prompt)
     user = db.get_user_by_id(user_id) or {}
     run_id = f"studio-{uuid.uuid4().hex[:20]}"
-    props = {"studioRun": {"prompt": prompt, "aspect": aspect, "refs": [r["id"] for r in refs], "parentId": parent_id or None,
-                           "agent": chosen["id"], "model": model},
+    refs_snapshot = [{"id": r["id"], "name": r["name"], "url": r["url"], "kindLabel": r["kindLabel"]} for r in refs]
+    refs_snapshot += [{"id": str(r["id"]), "name": str(r.get("name") or "Изображение"), "url": r["url"], "kindLabel": "Изображение"} for r in image_refs]
+    props = {"studioRun": {"prompt": prompt, "aspect": aspect, "refs": [*[r["id"] for r in refs], *[str(r["id"]) for r in image_refs]],
+                           "refsSnapshot": refs_snapshot, "parentId": parent_id or None, "agent": chosen["id"],
+                           "agentLabel": chosen["label"], "model": model, "effort": effort, "useStyle": bool(use_style),
+                           "threadId": thread["id"]},
              "agentNote": "\n\n".join(lines), "attachments": attachments}
     created = db.conn.fetch_one(
         """INSERT INTO core_messages (id, thread_id, user_id, role, actor, body, props, status)
@@ -438,13 +759,19 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     _touch(thread["id"])
     message = present_message(created)
     _announce(user_id, message, thread["id"])
-    reply = dispatch.dispatch(user_id, thread, message, wanted=f"{chosen['id']}:{model}" if model else chosen["id"])
+    reply = dispatch.dispatch(user_id, thread, message, wanted=f"{chosen['id']}:{model}" if model else chosen["id"], effort=effort)
     if reply is None:
         raise StudioError("Не получилось запустить агента: проверьте подключение в настройках «Ядра»")
     if reply.get("status") == "failed":
         _mark_done(run_id, error=str(reply.get("body") or "Агент не запустился"))
         raise StudioError(str(reply.get("body") or "Агент не запустился"))
-    return {"runId": run_id, "agent": chosen["label"], "model": model, "threadId": thread["id"]}
+    agent_message_id = str(reply.get("id") or "")
+    if agent_message_id:
+        db.conn.execute_query(
+            "UPDATE core_messages SET props = jsonb_set(props, '{studioRun,agentMessageId}', to_jsonb(%s::text), true) WHERE id = %s",
+            (agent_message_id, run_id))
+    return {"runId": run_id, "agent": chosen["label"], "model": model, "effort": effort,
+            "agentMessageId": agent_message_id, "threadId": thread["id"]}
 
 
 def _mark_done(run_id: str, *, error: str = "", image_id: str = "") -> None:
@@ -462,6 +789,116 @@ def pending_runs(user_id: str) -> list[dict]:
         (user_id, RUN_TTL_MIN)) or []
     return [{"runId": r["id"], "prompt": (r["props"].get("studioRun") or {}).get("prompt") or "", "agent": (r["props"].get("studioRun") or {}).get("agent") or "",
              "startedAt": r["created_at"].isoformat() if r.get("created_at") else None} for r in rows]
+
+
+# ── история запусков: каждый запуск — блок «запрос → работа агента → результат» ──
+# Студия показывает не только картинку, но и весь ход: что просили, какая модель и
+# нагрузка, какие референсы и метки, что агент думал и делал. Источник — сообщения
+# чата «Студия: картинки»: user-сообщение с props.studioRun и ответ агента.
+
+RUN_HISTORY_LIMIT = 50
+
+
+def _clip(value: Any, limit: int) -> str:
+    return str(value or "")[:limit]
+
+
+def _agent_view(row: dict) -> dict:
+    props = row.get("props") or {}
+    steps = []
+    for step in (props.get("steps") or [])[-40:]:
+        if not isinstance(step, dict):
+            continue
+        steps.append({k: (_clip(v, 3000) if isinstance(v, str) else v) for k, v in step.items()
+                      if k in ("kind", "name", "hint", "input", "output", "is_error", "ms", "text")})
+    return {
+        "id": row["id"], "body": _clip(row.get("body"), 20000), "status": row.get("status") or "done",
+        "reasoning": [_clip(x, 4000) for x in (props.get("reasoning") or [])][-20:],
+        "steps": steps, "work": props.get("work") or {}, "phase": _clip(props.get("phase"), 300),
+        "failed": bool(props.get("failed")), "model": _clip(props.get("model"), 80), "effort": _clip(props.get("effort"), 20),
+    }
+
+
+def _run_status(run: dict, result: dict, image: Optional[dict], agent: Optional[dict]) -> str:
+    if image:
+        return "done"
+    if result.get("error") or (agent or {}).get("status") in ("failed", "cancelled"):
+        return "failed"
+    if run.get("doneAt"):
+        return "failed"
+    return "working"
+
+
+def list_runs(user_id: str, *, limit: int = RUN_HISTORY_LIMIT) -> list[dict]:
+    """Последние запуски студии: запрос, настройки, ход агента, результат. Новые — первыми."""
+    if not ready():
+        return []
+    rows = db.conn.fetch_all(
+        "SELECT id, thread_id, body, props, status, created_at FROM core_messages "
+        "WHERE user_id = %s AND role = 'user' AND props ? 'studioRun' ORDER BY created_at DESC LIMIT %s",
+        (user_id, max(1, min(limit, 100)))) or []
+    if not rows:
+        return []
+
+    runs = [dict(r) for r in rows]
+    agent_ids = []
+    for row in runs:
+        run = (row.get("props") or {}).get("studioRun") or {}
+        if run.get("agentMessageId"):
+            agent_ids.append(str(run["agentMessageId"]))
+    agents: dict[str, dict] = {}
+    if agent_ids:
+        for got in db.conn.fetch_all(
+                "SELECT id, body, props, status, created_at FROM core_messages WHERE id = ANY(%s)", (agent_ids,)) or []:
+            agents[str(got["id"])] = dict(got)
+
+    image_ids = []
+    for row in runs:
+        result = (row.get("props") or {}).get("studioResult") or {}
+        if result.get("imageId"):
+            image_ids.append(str(result["imageId"]))
+    images: dict[str, dict] = {}
+    if image_ids:
+        for got in db.conn.fetch_all(
+                "SELECT * FROM studio_images WHERE user_id = %s AND id = ANY(%s)", (user_id, image_ids)) or []:
+            images[str(got["id"])] = _image_view(dict(got))
+
+    out = []
+    for row in runs:
+        props = row.get("props") or {}
+        run = props.get("studioRun") or {}
+        result = props.get("studioResult") or {}
+        agent_row = agents.get(str(run.get("agentMessageId") or ""))
+        if agent_row is None:
+            # Старые запуски (до agentMessageId): ответ агента — следующее сообщение в том же чате.
+            agent_row = db.conn.fetch_one(
+                "SELECT id, body, props, status, created_at FROM core_messages "
+                "WHERE thread_id = %s AND role = 'agent' AND created_at >= %s ORDER BY created_at ASC LIMIT 1",
+                (row["thread_id"], row["created_at"]))
+            agent_row = dict(agent_row) if agent_row else None
+        agent = _agent_view(agent_row) if agent_row else None
+        image = images.get(str(result.get("imageId") or "")) if result.get("imageId") else None
+        refs = run.get("refsSnapshot")
+        if not isinstance(refs, list):
+            refs = list_refs(user_id, list(run.get("refs") or [])) if run.get("refs") else []
+        error = _clip(result.get("error"), 800)
+        if not error and agent and agent["status"] in ("failed", "cancelled"):
+            error = agent["body"] or "Агент завершился с ошибкой"
+        out.append({
+            "id": row["id"], "threadId": row["thread_id"], "prompt": _clip(run.get("prompt") or row.get("body"), 4000),
+            "aspect": _clip(run.get("aspect"), 8), "agent": _clip(run.get("agent"), 40),
+            "agentLabel": _clip(run.get("agentLabel") or run.get("agent"), 80),
+            "model": _clip(run.get("model"), 80), "effort": _clip(run.get("effort"), 20),
+            "useStyle": bool(run.get("useStyle")), "parentId": run.get("parentId") or None,
+            "refs": [{"id": str(r.get("id") or ""), "name": _clip(r.get("name"), 120), "url": _clip(r.get("url"), 800),
+                      "kindLabel": _clip(r.get("kindLabel"), 40)} for r in refs if isinstance(r, dict)],
+            "agentMessageId": agent["id"] if agent else str(run.get("agentMessageId") or ""),
+            "agentMessage": agent, "image": image, "error": error,
+            "status": _run_status(run, result, image, agent),
+            "createdAt": row["created_at"].isoformat() if row.get("created_at") else None,
+            "doneAt": run.get("doneAt") or None,
+        })
+    return out
 
 
 def finished(job: dict, kind: str, body: str) -> None:
@@ -505,8 +942,11 @@ class GenerateBody(BaseModel):
     agent: str = Field(default="", max_length=80)
     aspect: str = Field(default="", max_length=8)
     refs: list[str] = Field(default_factory=list, max_length=MAX_REFS_PER_RUN)
+    imageRefs: list[str] = Field(default_factory=list, max_length=MAX_REFS_PER_RUN)
     parentId: Optional[str] = Field(default=None, max_length=64)
     useStyle: bool = False
+    effort: str = Field(default="", max_length=10)
+    threadId: Optional[str] = Field(default=None, max_length=64)
 
 
 class ImagePatch(BaseModel):
@@ -529,8 +969,14 @@ class RefBody(BaseModel):
     kind: str = Field(default="style", max_length=20)
     note: str = Field(default="", max_length=600)
     key: Optional[str] = Field(default=None, max_length=200)
+    keys: list[str] = Field(default_factory=list, max_length=MAX_REF_IMAGES)
     imageId: Optional[str] = Field(default=None, max_length=64)
     tags: list[str] = Field(default_factory=list, max_length=10)
+
+
+class RefImageBody(BaseModel):
+    key: Optional[str] = Field(default=None, max_length=200)
+    imageId: Optional[str] = Field(default=None, max_length=64)
 
 
 class RefPatch(BaseModel):
@@ -538,6 +984,24 @@ class RefPatch(BaseModel):
     kind: Optional[str] = Field(default=None, max_length=20)
     note: Optional[str] = Field(default=None, max_length=600)
     tags: Optional[list[str]] = Field(default=None, max_length=10)
+
+
+class BoardBody(BaseModel):
+    board: dict = Field(default_factory=dict)
+
+
+class BoardCreateBody(BaseModel):
+    title: str = Field(default="", max_length=120)
+    board: Optional[dict] = None
+
+
+class BoardSaveBody(BaseModel):
+    board: dict = Field(default_factory=dict)
+    title: Optional[str] = Field(default=None, max_length=120)
+
+
+class BoardRenameBody(BaseModel):
+    title: str = Field(default="", max_length=120)
 
 
 def _tags(items: list[str]) -> list[str]:
@@ -550,9 +1014,135 @@ def get_studio(me: Identity = Depends(current_identity)):
     from app.modules.core_agents import images
 
     agents = image_agents(me.user_id)
+    thread = db.conn.fetch_one(
+        "SELECT thread_id FROM core_messages WHERE user_id = %s AND role = 'user' AND props ? 'studioRun' "
+        "ORDER BY created_at DESC LIMIT 1", (me.user_id,))
     return {"images": list_images(me.user_id), "refs": list_refs(me.user_id), "insights": insights(me.user_id),
-            "agents": agents, "pending": pending_runs(me.user_id), "hasKey": bool(agents),
-            "kinds": KINDS, "aspects": sorted(images.ASPECTS), "model": ""}
+            "agents": agents, "pending": pending_runs(me.user_id), "hasKey": bool(agents), "runs": list_runs(me.user_id),
+            "threadId": str(thread["thread_id"]) if thread else "", "kinds": KINDS, "aspects": sorted(images.ASPECTS), "model": ""}
+
+
+@router.get("/api/studio/board")
+def get_board(me: Identity = Depends(current_identity)):
+    """Раскладка активной доски: старый адрес, чтобы не ломать уже открытые клиенты."""
+    _guard(me)
+    if not board_ready():
+        return {"board": None, "stored": False}
+    state = _read_state(me)
+    doc = next((d for d in state["docs"] if d["id"] == state["activeId"]), state["docs"][0])
+    return {"board": doc["board"], "stored": True, "updatedAt": doc["updatedAt"],
+            "boardId": doc["id"], "title": doc["title"]}
+
+
+@router.put("/api/studio/board")
+def put_board(body: BoardBody, me: Identity = Depends(current_identity)):
+    """Сохранить активную доску (старый адрес; новые клиенты пишут в конкретную)."""
+    _guard(me)
+    board = clean_board(body.board)
+    if not board_ready():
+        return {"ok": True, "stored": False}
+    state = _read_state(me)
+    doc = next((d for d in state["docs"] if d["id"] == state["activeId"]), state["docs"][0])
+    doc["board"] = board
+    doc["updatedAt"] = _now_iso()
+    _write_state(me, state)
+    return {"ok": True, "stored": True, "boardId": doc["id"]}
+
+
+@router.get("/api/studio/boards")
+def get_boards(me: Identity = Depends(current_identity)):
+    """Список досок: название, размер и когда последний раз менялась."""
+    _guard(me)
+    if not board_ready():
+        return {"boards": [], "activeId": "", "stored": False}
+    state = _read_state(me)
+    boards = sorted((_doc_meta(doc) for doc in state["docs"]), key=lambda b: b["updatedAt"], reverse=True)
+    return {"boards": boards, "activeId": state["activeId"], "primaryId": state["primaryId"], "stored": True}
+
+
+@router.post("/api/studio/boards", status_code=201)
+def create_board(body: BoardCreateBody, me: Identity = Depends(current_identity)):
+    """Новая доска; можно сразу передать раскладку — так делает «Дублировать»."""
+    _guard(me)
+    if not board_ready():
+        raise HTTPException(status_code=503, detail="Доски ещё не готовы: администратору нужно обновить схему базы")
+    state = _read_state(me)
+    if len(state["docs"]) >= MAX_BOARDS:
+        raise HTTPException(status_code=400, detail=f"Больше {MAX_BOARDS} досок не помещается — удалите старые")
+    board = clean_board(body.board) if body.board is not None else _empty_board()
+    doc = _new_doc(_unique_title(state["docs"], _clean_title(body.title, "Новая доска")), board)
+    state["docs"].insert(0, doc)
+    state["activeId"] = doc["id"]
+    _write_state(me, state)
+    return {"id": doc["id"], "title": doc["title"], "board": doc["board"],
+            "createdAt": doc["createdAt"], "updatedAt": doc["updatedAt"]}
+
+
+@router.get("/api/studio/boards/{board_id}")
+def get_board_doc(board_id: str, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not board_ready():
+        raise HTTPException(status_code=503, detail="Доски ещё не готовы")
+    state = _read_state(me)
+    doc = _find_doc(state, board_id)
+    return {"id": doc["id"], "title": doc["title"], "board": doc["board"],
+            "createdAt": doc["createdAt"], "updatedAt": doc["updatedAt"]}
+
+
+@router.put("/api/studio/boards/{board_id}")
+def save_board_doc(board_id: str, body: BoardSaveBody, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not board_ready():
+        raise HTTPException(status_code=503, detail="Доски ещё не готовы")
+    state = _read_state(me)
+    doc = _find_doc(state, board_id)
+    doc["board"] = clean_board(body.board)
+    if body.title is not None:
+        doc["title"] = _clean_title(body.title, doc["title"])
+    doc["updatedAt"] = _now_iso()
+    state["activeId"] = board_id
+    _write_state(me, state)
+    return {"ok": True, "title": doc["title"], "updatedAt": doc["updatedAt"]}
+
+
+@router.patch("/api/studio/boards/{board_id}")
+def rename_board(board_id: str, body: BoardRenameBody, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not board_ready():
+        raise HTTPException(status_code=503, detail="Доски ещё не готовы")
+    state = _read_state(me)
+    doc = _find_doc(state, board_id)
+    doc["title"] = _clean_title(body.title, doc["title"])
+    _write_state(me, state)
+    return _doc_meta(doc)
+
+
+@router.delete("/api/studio/boards/{board_id}")
+def delete_board(board_id: str, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not board_ready():
+        raise HTTPException(status_code=503, detail="Доски ещё не готовы")
+    state = _read_state(me)
+    _find_doc(state, board_id)
+    if len(state["docs"]) <= 1:
+        raise HTTPException(status_code=400, detail="Нельзя удалить последнюю доску")
+    state["docs"] = [doc for doc in state["docs"] if doc["id"] != board_id]
+    if state["primaryId"] == board_id:
+        state["primaryId"] = state["docs"][0]["id"]
+    if state["activeId"] == board_id:
+        state["activeId"] = state["docs"][0]["id"]
+    _write_state(me, state)
+    return {"ok": True, "activeId": state["activeId"]}
+
+
+@router.get("/api/studio/runs")
+def get_runs(me: Identity = Depends(current_identity)):
+    """История запусков студии для ленты и живой сверки после пропущенного события."""
+    _guard(me)
+    thread = db.conn.fetch_one(
+        "SELECT thread_id FROM core_messages WHERE user_id = %s AND role = 'user' AND props ? 'studioRun' "
+        "ORDER BY created_at DESC LIMIT 1", (me.user_id,))
+    return {"runs": list_runs(me.user_id), "threadId": str(thread["thread_id"]) if thread else ""}
 
 
 @router.post("/api/studio/generate")
@@ -562,7 +1152,8 @@ async def generate(body: GenerateBody, me: Identity = Depends(current_identity))
         raise HTTPException(status_code=429, detail="Слишком часто — подождите минуту")
     try:
         return await run_in_threadpool(make, me.user_id, body.prompt, agent=body.agent, aspect=body.aspect, ref_ids=body.refs,
-                                       parent_id=body.parentId, use_style=body.useStyle)
+                                       image_ref_ids=body.imageRefs, parent_id=body.parentId, use_style=body.useStyle,
+                                       effort=body.effort, thread_id=body.threadId)
     except StudioError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
 
@@ -646,26 +1237,106 @@ def _upload_name(key: str) -> str:
     return name
 
 
+def _ref_images_ready() -> bool:
+    try:
+        from app.modules.workspace import store as ws_store
+
+        return ws_store.column_ready("studio_refs", "images")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ref_image_from_key(key: str) -> dict:
+    upload = _upload_name(key)
+    return {"url": f"/api/uploads/{upload}", "key": f"uploads/{upload}", "mime": "image/png", "size": 0}
+
+
+def _ref_image_from_image(image: dict) -> dict:
+    return {"url": image["url"], "key": image.get("upload_key") or "", "mime": image.get("mime") or "image/png",
+            "size": int(image.get("size") or 0)}
+
+
 @router.post("/api/studio/refs", status_code=201)
 def add_ref(body: RefBody, me: Identity = Depends(current_identity)):
     _guard(me)
     kind = body.kind if body.kind in KINDS else "other"
-    if body.imageId:
+    images: list[dict] = []
+    name = body.name.strip()
+    if body.keys:
+        for key in list(dict.fromkeys(body.keys))[:MAX_REF_IMAGES]:
+            images.append(_ref_image_from_key(key))
+        name = name or "Референс"
+    elif body.imageId:
         image = _own_image(body.imageId, me)
-        url, key, mime, size = image["url"], image["upload_key"], image["mime"], image["size"]
-        name = body.name.strip() or _snip(image["prompt"], 60) or "Референс"
+        images = [_ref_image_from_image(image)]
+        name = name or _snip(image["prompt"], 60) or "Референс"
     elif body.key:
-        upload = _upload_name(body.key)
-        url, key, mime, size = f"/api/uploads/{upload}", f"uploads/{upload}", "image/png", 0
-        name = body.name.strip() or "Референс"
+        images = [_ref_image_from_key(body.key)]
+        name = name or "Референс"
     else:
         raise HTTPException(status_code=400, detail="Нужна картинка: загрузите файл или возьмите из галереи")
+    ready = _ref_images_ready()
+    if len(images) > 1 and not ready:
+        raise HTTPException(status_code=503, detail="Несколько картинок в референсе появятся после обновления схемы")
     if db.conn.fetch_one("SELECT count(*)::int AS n FROM studio_refs WHERE user_id = %s", (me.user_id,))["n"] >= 200:
         raise HTTPException(status_code=409, detail="Референсов слишком много — удалите ненужные")
-    row = db.conn.fetch_one(
-        "INSERT INTO studio_refs (id, user_id, name, kind, note, url, upload_key, mime, size, tags) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
-        (uuid.uuid4().hex, me.user_id, name[:120], kind, body.note.strip(), url, key, mime, int(size or 0), _tags(body.tags)))
+    cover = images[0]
+    params = (uuid.uuid4().hex, me.user_id, name[:120], kind, body.note.strip(), cover["url"], cover["key"],
+              cover["mime"], int(cover["size"] or 0), _tags(body.tags))
+    if ready:
+        row = db.conn.fetch_one(
+            "INSERT INTO studio_refs (id, user_id, name, kind, note, url, upload_key, mime, size, tags, images) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *", (*params, Json(images)))
+    else:
+        row = db.conn.fetch_one(
+            "INSERT INTO studio_refs (id, user_id, name, kind, note, url, upload_key, mime, size, tags) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *", params)
     return {"ref": _ref_view(dict(row))}
+
+
+@router.post("/api/studio/refs/{ref_id}/images", status_code=201)
+def add_ref_image(ref_id: str, body: RefImageBody, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not _ref_images_ready():
+        raise HTTPException(status_code=503, detail="Несколько картинок в референсе появятся после обновления схемы")
+    row = db.conn.fetch_one("SELECT * FROM studio_refs WHERE id = %s AND user_id = %s", (ref_id, me.user_id))
+    if not row:
+        raise HTTPException(status_code=404, detail="Референс не найден")
+    if body.imageId:
+        image = _ref_image_from_image(_own_image(body.imageId, me))
+    elif body.key:
+        image = _ref_image_from_key(body.key)
+    else:
+        raise HTTPException(status_code=400, detail="Нужна картинка")
+    images = _ref_images_raw(dict(row))
+    if len(images) >= MAX_REF_IMAGES:
+        raise HTTPException(status_code=400, detail=f"В референсе не больше {MAX_REF_IMAGES} картинок")
+    images.append(image)
+    updated = db.conn.fetch_one("UPDATE studio_refs SET images = %s WHERE id = %s AND user_id = %s RETURNING *",
+                                (Json(images), ref_id, me.user_id))
+    return {"ref": _ref_view(dict(updated))}
+
+
+@router.delete("/api/studio/refs/{ref_id}/images/{index}")
+def delete_ref_image(ref_id: str, index: int, me: Identity = Depends(current_identity)):
+    _guard(me)
+    if not _ref_images_ready():
+        raise HTTPException(status_code=503, detail="Несколько картинок в референсе появятся после обновления схемы")
+    row = db.conn.fetch_one("SELECT * FROM studio_refs WHERE id = %s AND user_id = %s", (ref_id, me.user_id))
+    if not row:
+        raise HTTPException(status_code=404, detail="Референс не найден")
+    images = _ref_images_raw(dict(row))
+    if index < 0 or index >= len(images):
+        raise HTTPException(status_code=404, detail="Картинка не найдена")
+    if len(images) <= 1:
+        raise HTTPException(status_code=400, detail="У референса должна остаться хотя бы одна картинка")
+    images.pop(index)
+    cover = images[0]
+    updated = db.conn.fetch_one(
+        "UPDATE studio_refs SET images = %s, url = %s, upload_key = %s, mime = %s, size = %s "
+        "WHERE id = %s AND user_id = %s RETURNING *",
+        (Json(images), cover["url"], cover["key"], cover["mime"], int(cover["size"] or 0), ref_id, me.user_id))
+    return {"ref": _ref_view(dict(updated))}
 
 
 @router.patch("/api/studio/refs/{ref_id}")

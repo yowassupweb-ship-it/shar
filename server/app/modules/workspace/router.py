@@ -155,6 +155,30 @@ class PresenceListBody(BaseModel):
     ids: list[str] = Field(max_length=1000)
 
 
+@router.get("/api/workspace/notes/recent")
+def recent_notes(q: str = "", limit: int = 200, me: Identity = Depends(current_identity)):
+    """Заметки Шара для выбора на доске студии: сначала недавно открытые, с поиском."""
+    where = [store.visible_sql("i"), "i.kind = 'note'"]
+    params: list[Any] = [me.user_id, *store.visible_params(me.user_id)]
+    if q.strip():
+        where.append("(i.title ILIKE %s OR i.content ILIKE %s)")
+        needle = f"%{q.strip()[:80]}%"
+        params += [needle, needle]
+    rows = db.conn.fetch_all(
+        f"""SELECT i.id::text AS id, i.title, i.updated_at::text AS updated_at,
+                   v.seen_at::text AS seen_at, left(coalesce(i.content, ''), 280) AS snippet
+            FROM workspace_items i
+            LEFT JOIN workspace_item_seen v ON v.item_id = i.id AND v.user_id = %s
+            WHERE {' AND '.join(where)}
+            ORDER BY COALESCE(v.seen_at, i.updated_at) DESC
+            LIMIT %s""",
+        (*params, max(1, min(limit, 300))),
+    ) or []
+    return {"notes": [{"id": r["id"], "title": (r["title"] or "").strip() or "Без заголовка",
+                       "snippet": " ".join((r.get("snippet") or "").split())[:220],
+                       "updatedAt": r.get("updated_at"), "seenAt": r.get("seen_at")} for r in rows]}
+
+
 @router.post("/api/workspace/presence")
 def presence_for_list(body: PresenceListBody, me: Identity = Depends(current_identity)):
     """Кто сейчас в материалах списка — для периодического обновления аватарок (присутствие истекает без события)."""
@@ -225,8 +249,9 @@ def copy_item(item_id: str, me: Identity = Depends(current_identity)):
 def get_item(item_id: str, me: Identity = Depends(current_identity)):
     try:
         row = store.get_visible(item_id, me.user_id)
-        if str(row["owner_id"]) != me.user_id:
-            store.mark_seen(item_id, me.user_id)
+        # «Последнее открытие» нужно и для своих заметок: по нему Студия показывает
+        # недавние заметки в выборе на доске. На бейдж «Новое» это не влияет.
+        store.mark_seen(item_id, me.user_id)
         item = store.present(row, me.user_id, with_content=True)
         joined = live.join(row)
         if joined is not None:

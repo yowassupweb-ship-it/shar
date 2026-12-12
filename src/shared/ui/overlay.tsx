@@ -373,8 +373,8 @@ function swipeDownHandlers(onClose: () => void) {
   return { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: onTouchEnd };
 }
 
-export function Sheet({ title, onClose, children, footer, busy }: {
-  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; busy?: boolean;
+export function Sheet({ title, onClose, children, footer, busy, wide }: {
+  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; busy?: boolean; wide?: boolean;
 }) {
   useRestoreFocus();
   useEscape(onClose);
@@ -382,7 +382,7 @@ export function Sheet({ title, onClose, children, footer, busy }: {
   if (!root) return null;
   return createPortal(
     <div className="nx-scrim" data-kind="sheet" {...scrimDismiss(onClose)}>
-      <section className="nx-sheet" role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined}>
+      <section className={`nx-sheet${wide ? ' nx-sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined}>
         <header className="nx-sheet-head" {...swipeDownHandlers(onClose)}>
           <h2>{title}</h2>
           <button type="button" className="nx-icon-btn" onClick={onClose} aria-label="Закрыть">
