@@ -1400,12 +1400,15 @@ button.cxm-status { cursor: pointer; }
 }
 
 @media (max-width: 759.98px) {
-  .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); }
+  .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); isolation: isolate; }
   /* На телефоне шапка и закреп — плотные: стеклянная подложка пропускала
      текст переписки, и закреп читался вместе с сообщениями под ним. */
   .cxh-pill,
   .cxh-pin,
   .cxh-row .cxh-round { background: var(--surface-panel); }
+  /* Анимация сдвига делала из закрепа отдельный слой, и iOS рисовал его под
+     лентой. Без неё закреп остаётся в слое шапки — над сообщениями. */
+  .cxh-pin { animation: none; position: relative; z-index: 2; }
   /* Пилюля с именем — по центру между «назад» и поиском, а не растянута влево. */
   .cxh-id { max-width: min(100%, 420px); flex: 0 1 auto; margin-inline: auto; }
   .cxh-row .cxh-spacer { display: none; }
