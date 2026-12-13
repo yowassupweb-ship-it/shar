@@ -1,0 +1,11 @@
+.nmc-sheet { display: grid; gap: 12px; }
+.nmc-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+.nmc-sheet .nx-note { margin: 0; }

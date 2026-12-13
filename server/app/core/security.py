@@ -46,6 +46,7 @@ PUBLIC_PREFIXES: tuple[str, ...] = (
     "/api/avatars/",
     "/api/stickers/file/",
     "/api/share/",         # материалы по ссылке: доступ даёт токен в адресе
+    "/api/public/calls/",  # встреча по ссылке: доступ даёт токен комнаты, вход без аккаунта
     "/api/core/node/",     # нода «Ядра»: свой токен shar_node_… (core_agents/node.py); установщик и агент — без секретов
 )
 

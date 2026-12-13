@@ -1793,6 +1793,10 @@ ipcMain.on('call:action', (_event, data) => {
   }
 });
 
+// Окно звонка просит меню «Звук». Список устройств умеет только главное окно:
+// у call.html origin file://, и доступа к микрофону там нет.
+ipcMain.on('call:audio-settings', () => { void openCallAudioMenu(); });
+
 // React app resolved the real caller name/avatar (may arrive after the window
 // already opened with a 'Неизвестный' placeholder, or after the call already went
 // active) — update in place without touching call state/UI.
@@ -1852,6 +1856,69 @@ ipcMain.on('call:island-action', (_event, action) => {
     }
   }
 });
+
+function callAudioApply(method, id) {
+  if (!mainWindowRef || mainWindowRef.isDestroyed()) return;
+  const arg = JSON.stringify(id);
+  mainWindowRef.webContents.executeJavaScript(`window.${method}?.(${arg})`)
+    .catch((err) => callDebugLog(`[calls] audio-menu: ${method} failed: ${err}`));
+  callDebugLog(`[calls] audio-menu: ${method} ${id || 'default'}`);
+}
+
+/**
+ * Нативное меню «Звук» в окне звонка. Устройства запрашиваем у главного окна:
+ * там уже есть разрешение на микрофон и живёт стор звонка. Выбор применяется
+ * на лету — микрофон меняется через replaceTrack, выход через setSinkId.
+ */
+async function openCallAudioMenu() {
+  const main = mainWindowRef;
+  const callWin = callWindowRef;
+  if (!main || main.isDestroyed() || !callWin || callWin.isDestroyed()) return;
+
+  let state = null;
+  let devices = [];
+  try {
+    state = await main.webContents.executeJavaScript(
+      'window.__sharCallAudioState ? window.__sharCallAudioState() : null',
+    );
+    devices = await main.webContents.executeJavaScript(
+      `navigator.mediaDevices.enumerateDevices().then((ds) => ds
+        .filter((d) => d.kind === 'audioinput' || d.kind === 'audiooutput')
+        .map((d) => ({ kind: d.kind, id: d.deviceId, label: d.label })))`,
+    );
+  } catch (err) {
+    callDebugLog(`[calls] audio-menu: devices failed: ${err}`);
+  }
+
+  const inputs = (devices || []).filter((d) => d.kind === 'audioinput' && d.id !== 'default' && d.id !== 'communications');
+  const outputs = (devices || []).filter((d) => d.kind === 'audiooutput' && d.id !== 'default' && d.id !== 'communications');
+  const mark = (id, current) => (id && current === id ? '✓ ' : '');
+  const template = [
+    { label: 'Микрофон', enabled: false },
+    { label: `${!state || !state.inputId ? '✓ ' : ''}Системный по умолчанию`, click: () => callAudioApply('__sharCallSetAudioInput', null) },
+  ];
+  inputs.forEach((d, i) => template.push({
+    label: `${mark(d.id, state && state.inputId)}${d.label || `Микрофон ${i + 1}`}`,
+    click: () => callAudioApply('__sharCallSetAudioInput', d.id),
+  }));
+  if (outputs.length) {
+    template.push(
+      { type: 'separator' },
+      { label: 'Звук', enabled: false },
+      { label: `${!state || !state.outputId ? '✓ ' : ''}Системный по умолчанию`, click: () => callAudioApply('__sharCallSetAudioOutput', null) },
+    );
+    outputs.forEach((d, i) => template.push({
+      label: `${mark(d.id, state && state.outputId)}${d.label || `Устройство ${i + 1}`}`,
+      click: () => callAudioApply('__sharCallSetAudioOutput', d.id),
+    }));
+  }
+  if (!inputs.length && !outputs.length) {
+    template.push({ type: 'separator' }, { label: 'Устройства не найдены', enabled: false });
+  }
+
+  Menu.buildFromTemplate(template).popup({ window: callWin });
+  callDebugLog(`[calls] audio-menu: inputs=${inputs.length} outputs=${outputs.length}`);
+}
 
 // ── Photo Preview ────────────────────────────────────────────────────────────
 let photoWindowRef = null;

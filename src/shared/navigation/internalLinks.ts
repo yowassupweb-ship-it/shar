@@ -13,8 +13,8 @@ import { navigate } from './navigate';
  */
 const SHAR_HOSTS = /(^|\.)shar-os\.ru$/i;
 const LOCAL_HOSTS = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
-/** Материалы по ссылке без входа: /n/<токен>, /d/…, /t/…, /p/… (routes.tsx). */
-const SHARED_PAGE = /^\/(n|d|t|p)\/[^/]+\/?$/;
+/** Материалы по ссылке без входа: /n/<токен>, /d/…, /t/…, /p/… и звонок /call/<токен> (routes.tsx). */
+const SHARED_PAGE = /^\/(n|d|t|p|call)\/[^/]+\/?$/;
 /** Виды материалов, которые умеют жить в отдельном окне (desktop/electron/sticky-notes.cjs). */
 const WINDOWED = new Set(['note', 'document', 'table']);
 

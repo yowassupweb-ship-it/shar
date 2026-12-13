@@ -31,6 +31,7 @@ const GuideScreen = lazy(() => import('@/features/guide/GuideScreen'));
 const OfficeScreen = lazy(() => import('@/features/workspace/OfficeScreen'));
 const SharedPage = lazy(() => import('@/features/workspace/SharedPage'));
 const StickyPage = lazy(() => import('@/features/workspace/StickyPage'));
+const MeetingPage = lazy(() => import('@/features/calls/MeetingPage'));
 
 export const routes: RouteObject[] = [
   // Материалы по ссылке открываются без входа — вне каркаса с проверкой сессии.
@@ -41,6 +42,8 @@ export const routes: RouteObject[] = [
   })),
   // Заметка в отдельном окне на рабочем столе: без каркаса приложения, только сама заметка.
   { path: '/sticky/:id', element: <Suspense fallback={null}><StickyPage /></Suspense>, errorElement: <RouteError /> },
+  // Встреча по ссылке: без каркаса и без входа, чтобы открывалась и гостям.
+  { path: '/call/:token', element: <Suspense fallback={null}><MeetingPage /></Suspense>, errorElement: <RouteError /> },
   {
     element: <AppRoot />,
     errorElement: <RouteError />,

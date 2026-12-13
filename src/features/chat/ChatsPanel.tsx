@@ -1,7 +1,7 @@
 import { listenIntent } from '@/shared/navigation/quickIntent';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
-  AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, RotateCw,
+  AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, MoreHorizontal, PhoneCall, Pin, PinOff, Plus, RotateCw,
 Trash2, Users,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
@@ -17,6 +17,7 @@ import { deleteChat, setArchived, setArchiveView, togglePin } from './actions';
 import { BirthdayBanner } from '@/features/birthdays';
 import { ListRow, type RowHandlers } from './ListRow';
 import NewChatSheet from './NewChatSheet';
+import NewMeetingSheet from './NewMeetingSheet';
 import RequestSheet from './RequestSheet';
 import {
   chatTitle, internals, isArchived, isFavorites, isNotifications, isPinned, lastActivity, loadChats, previewText,
@@ -106,7 +107,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const [toolsAnchor, setToolsAnchor] = useState<MenuAnchor | null>(null);
   const [createAnchor, setCreateAnchor] = useState<MenuAnchor | null>(null);
   const [rowMenu, setRowMenu] = useState<{ chatId: string; anchor: MenuAnchor } | null>(null);
-  const [sheet, setSheet] = useState<'chat' | 'group' | 'request' | null>(null);
+  const [sheet, setSheet] = useState<'chat' | 'group' | 'request' | 'meeting' | null>(null);
   // Быстрое действие из нижней полосы («Новый чат» / «Новая группа» по правому клику на «Чаты»).
   useEffect(() => listenIntent(['new-chat', 'new-group'], (intent) => setSheet(intent === 'new-group' ? 'group' : 'chat')), []);
   const [notif, setNotif] = useState<NotificationState>('unsupported');
@@ -401,6 +402,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           <MenuItem icon={<FileText size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('request'); }}>Новая заявка</MenuItem>
           <MenuItem icon={<MessageSquare size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('chat'); }}>Новый чат</MenuItem>
           <MenuItem icon={<Users size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('group'); }}>Новый групповой чат</MenuItem>
+          <MenuItem icon={<PhoneCall size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('meeting'); }}>Новый звонок</MenuItem>
         </Menu>
       )}
 
@@ -434,6 +436,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
       {sheet === 'request' && (
         <RequestSheet onClose={() => setSheet(null)} onCreated={(id) => { setSheet(null); onOpen(id); }} />
       )}
+      {sheet === 'meeting' && <NewMeetingSheet onClose={() => setSheet(null)} />}
     </aside>
   );
 }

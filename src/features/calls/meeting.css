@@ -1,0 +1,197 @@
+/* Публичная встреча по ссылке. Страница живёт вне каркаса приложения, поэтому
+   здесь свои запасные значения на случай, если тема ещё не применилась.
+   Никаких градиентов: только поверхности, границы и акцент Шара. */
+
+.mcall {
+  --mcall-bg: var(--bg, #f4f4f6);
+  --mcall-surface: var(--element-bg, #ffffff);
+  --mcall-surface-2: var(--surface-hover, #eeeeF1);
+  --mcall-text: var(--text-main, #111111);
+  --mcall-muted: var(--text-muted, #6b6b70);
+  --mcall-border: var(--border-color, rgba(15, 23, 42, .12));
+  --mcall-accent: var(--accent-color, #0a84ff);
+  --mcall-on-accent: var(--on-accent, #ffffff);
+  --mcall-danger: var(--danger-fill, #d70015);
+  --mcall-ok: var(--state-success, #1a9f52);
+  min-height: 100vh;
+  background: var(--mcall-bg);
+  color: var(--mcall-text);
+  font-family: var(--font-main, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+}
+
+@media (prefers-color-scheme: dark) {
+  .mcall {
+    --mcall-bg: #101012;
+    --mcall-surface: #1c1c1f;
+    --mcall-surface-2: #27272b;
+    --mcall-text: #f5f5f7;
+    --mcall-muted: #a1a1a8;
+    --mcall-border: rgba(255, 255, 255, .13);
+    --mcall-accent: #0a84ff;
+    --mcall-on-accent: #ffffff;
+  }
+}
+
+.mcall button,
+.mcall input { font: inherit; }
+
+/* ── Экран входа ─────────────────────────────────────────────────────────── */
+
+.mcall-landing { display: grid; place-items: center; padding: 24px 16px; }
+
+.mcall-card {
+  width: min(440px, 100%);
+  padding: 30px 26px 24px;
+  border: 1px solid var(--mcall-border);
+  border-radius: 24px;
+  background: var(--mcall-surface);
+  box-shadow: 0 18px 50px rgba(15, 23, 42, .10);
+}
+
+.mcall-brand { display: flex; align-items: center; gap: 9px; color: var(--mcall-muted); font-size: 13px; }
+.mcall-brand img { border-radius: 7px; }
+.mcall-brand b { color: var(--mcall-text); font-weight: 650; }
+
+.mcall-card h1 {
+  margin: 26px 0 8px;
+  font-size: clamp(24px, 4vw, 32px);
+  line-height: 1.12;
+  letter-spacing: -.03em;
+}
+
+.mcall-hint { margin: 0; color: var(--mcall-muted); font-size: 14px; line-height: 1.45; }
+.mcall-me { margin: 18px 0 0; font-size: 14px; color: var(--mcall-muted); }
+.mcall-me b { color: var(--mcall-text); }
+
+.mcall-field { display: grid; gap: 7px; margin-top: 20px; }
+.mcall-field span { color: var(--mcall-muted); font-size: 12px; font-weight: 600; }
+.mcall-field input {
+  width: 100%;
+  height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--mcall-border);
+  border-radius: 11px;
+  background: var(--mcall-surface);
+  color: var(--mcall-text);
+  outline: none;
+}
+.mcall-field input:focus { border-color: var(--mcall-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mcall-accent) 20%, transparent); }
+
+.mcall-landing-actions { display: grid; gap: 9px; margin-top: 20px; }
+.mcall-primary,
+.mcall-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 16px; border-radius: 11px; cursor: pointer;
+  text-decoration: none; font-size: 14px; font-weight: 600;
+}
+.mcall-primary { border: 0; background: var(--mcall-accent); color: var(--mcall-on-accent); }
+.mcall-primary:hover { filter: brightness(1.05); }
+.mcall-primary:disabled { opacity: .45; cursor: default; filter: none; }
+.mcall-ghost { border: 1px solid var(--mcall-border); background: transparent; color: var(--mcall-text); }
+.mcall-ghost:hover { background: var(--mcall-surface-2); }
+.mcall-error { margin: 14px 0 0; color: var(--mcall-danger); font-size: 13px; }
+.mcall-note { margin: 16px 0 0; color: var(--mcall-muted); font-size: 12px; line-height: 1.45; }
+
+/* ── Комната ────────────────────────────────────────────────────────────── */
+
+.mcall-room { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+
+.mcall-head {
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mcall-border);
+  background: var(--mcall-surface);
+}
+.mcall-title { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.mcall-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; letter-spacing: -.01em; }
+.mcall-title span { color: var(--mcall-muted); font-size: 12px; }
+.mcall-head-actions { display: flex; align-items: center; gap: 7px; }
+.mcall-head .mcall-ghost { min-height: 36px; padding: 0 11px; font-size: 13px; font-weight: 500; }
+.mcall-leave { color: var(--mcall-danger); }
+
+.mcall-banner {
+  padding: 9px 16px; font-size: 13px;
+  color: var(--mcall-danger);
+  background: color-mix(in srgb, var(--mcall-danger) 9%, var(--mcall-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--mcall-danger) 20%, transparent);
+}
+
+.mcall-stage {
+  flex: 1;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
+  align-content: center;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.mcall-stage[data-count="1"] { grid-template-columns: minmax(0, 680px); justify-content: center; }
+.mcall-stage[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: stretch; }
+.mcall-stage[data-count="1"] .mcall-tile { min-height: min(52vh, 460px); }
+
+.mcall-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 210px;
+  overflow: hidden;
+  border: 1px solid var(--mcall-border);
+  border-radius: 16px;
+  background: var(--mcall-surface);
+}
+.mcall-tile[data-self] { border-color: color-mix(in srgb, var(--mcall-accent) 34%, var(--mcall-border)); }
+.mcall-tile[data-screen] { background: #0b0b0d; border-color: rgba(255, 255, 255, .10); }
+.mcall-tile > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #0b0b0d; }
+.mcall-person { display: grid; justify-items: center; gap: 7px; padding: 18px; text-align: center; }
+.mcall-person b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.mcall-person span { color: var(--mcall-muted); font-size: 11px; }
+.mcall-tile-label {
+  position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
+  padding: 4px 8px; border-radius: 7px;
+  background: rgba(0, 0, 0, .62); color: #fff;
+  font-size: 11px; line-height: 1.2;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.mcall-controls {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--mcall-border);
+  background: var(--mcall-surface);
+}
+.mcall-control {
+  display: grid; place-items: center;
+  width: 46px; height: 46px; padding: 0;
+  border: 1px solid var(--mcall-border); border-radius: 50%;
+  background: var(--mcall-surface-2); color: var(--mcall-text);
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, transform .12s ease;
+}
+.mcall-control:hover { background: var(--mcall-surface); }
+.mcall-control:active { transform: scale(.94); }
+.mcall-control:focus-visible { outline: 2px solid var(--mcall-accent); outline-offset: 2px; }
+.mcall-control[data-on] { background: color-mix(in srgb, var(--mcall-accent) 14%, var(--mcall-surface)); color: var(--mcall-accent); border-color: color-mix(in srgb, var(--mcall-accent) 40%, var(--mcall-border)); }
+.mcall-control-end { width: 52px; height: 52px; border: 0; background: var(--mcall-danger); color: #fff; }
+.mcall-control-end:hover { background: color-mix(in srgb, var(--mcall-danger) 88%, #000); }
+
+.mcall-audio { position: fixed; left: -2px; bottom: -2px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+@media (max-width: 759.98px) {
+  .mcall-head { gap: 10px; padding: 10px 12px; }
+  .mcall-brand { display: none; }
+  .mcall-head .mcall-ghost span { display: none; }
+  .mcall-head .mcall-ghost { width: 36px; min-height: 36px; padding: 0; }
+  .mcall-stage { grid-template-columns: 1fr; align-content: start; padding: 8px; gap: 8px; }
+  .mcall-stage[data-count="1"] { grid-template-columns: 1fr; align-content: stretch; }
+  .mcall-stage[data-count="2"] { grid-template-columns: 1fr; }
+  .mcall-stage[data-count="1"] .mcall-tile { min-height: 46vh; }
+  .mcall-tile { min-height: 150px; }
+  .mcall-controls { gap: 9px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .mcall-control { width: 44px; height: 44px; }
+  .mcall-control-end { width: 50px; height: 50px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mcall-control { transition: none; }
+}
