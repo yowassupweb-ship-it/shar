@@ -1,0 +1,107 @@
+/* Студия · режим «Лента»: доска становится вертикальным списком карточек.
+   На холсте и в ленте сохраняется одно и то же состояние карточек. */
+.nst-canvas-wrap[data-list] { overflow: hidden; }
+/* Лента доходит до края окна. В конце прокрутки последняя карточка целиком над панелью. */
+.nst-canvas-wrap[data-list] .nst-world {
+  --nst-list-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  position: absolute; inset: 56px 0 0; width: 100%; height: auto;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; justify-items: center;
+  padding: 4px var(--space-3) var(--nst-list-bottom);
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  touch-action: pan-x pan-y; scroll-padding-block: 6px var(--nst-list-bottom); -webkit-overflow-scrolling: touch;
+  will-change: auto; transform: none !important;
+}
+.nst-canvas-wrap[data-list] :is(.nst-edges, .nst-canvas-grid) { display: none; }
+
+/* Карточка в обычном потоке: координаты, ширина и тень сброшены. */
+.nst-canvas-wrap[data-list] .nst-node {
+  position: relative; inset: auto !important;
+  display: flex; flex-flow: row wrap; align-items: stretch; min-width: 0; width: 100%; max-width: 500px;
+  border-radius: var(--radius-lg); box-shadow: none; touch-action: pan-y;
+}
+.nst-canvas-wrap[data-list] .nst-node[data-studio-node] > .nst-node-content {
+  /* В потоке нужна реальная высота. Оценка для холста сдвигала конец списка после прокрутки. */
+  content-visibility: visible;
+  flex: 1 1 100%; min-width: 0;
+}
+.nst-canvas-wrap[data-list] :is(.nst-node-head, .nst-node-picture, .nst-node-photo) { touch-action: pan-y; }
+.nst-canvas-wrap[data-list] .nst-node-head { height: auto; min-height: 48px; padding-block: 6px; cursor: default; }
+.nst-canvas-wrap[data-list] .nst-node-body { min-width: 0; overflow-wrap: anywhere; }
+
+/* Заметка прокручивается вместе с лентой. Действия занимают отдельные ячейки в заголовке. */
+.nst-canvas-wrap[data-list] .nst-note-card {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; padding: 4px 6px 10px 10px;
+}
+.nst-canvas-wrap[data-list] .nst-note-open { min-width: 0; align-items: center; }
+.nst-canvas-wrap[data-list] :is(.nst-note-edit-button, .nst-note-switch) { position: static; }
+.nst-canvas-wrap[data-list] .nst-note-card > :not(button) { grid-column: 1 / -1; }
+.nst-canvas-wrap[data-list] .nst-note-text { max-height: none; overflow: visible; }
+.nst-canvas-wrap[data-list] .nst-note-picker {
+  position: static; grid-row: 1; width: 100%; max-width: none; box-shadow: none; padding: 0;
+}
+
+/* Порты — кнопки соединения внизу карточки, с подписью и цветом своего входа. */
+.nst-canvas-wrap[data-list] .nst-node .nst-port {
+  position: relative; inset: auto !important; flex: 1 1 auto;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; margin: 0 10px 10px; padding: 0 12px; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 12%, var(--surface-panel));
+  font-size: var(--text-xs); font-weight: var(--weight-medium); cursor: pointer; touch-action: manipulation;
+}
+.nst-canvas-wrap[data-list] .nst-node .nst-port::before { inset: 0; border-radius: inherit; }
+.nst-canvas-wrap[data-list] .nst-node .nst-port-dot { flex: none; width: 12px; height: 12px; }
+.nst-canvas-wrap[data-list] .nst-node .nst-port-label { position: static; transform: none; padding: 0; background: none; opacity: 1; font-size: var(--text-xs); }
+
+/* Тач-размеры кнопок, исключение — мелкие иконки поверх миниатюр входа. */
+.nst-canvas-wrap[data-list] .nst-node :is(button, [role="button"]) { min-height: 40px; min-width: 40px; }
+.nst-canvas-wrap[data-list] .nst-node-input button,
+.nst-canvas-wrap[data-list] .nst-node-editnote .nx-icon-btn { min-height: 28px; min-width: 28px; }
+.nst-canvas-wrap[data-list] .nst-node .nx-select { min-height: 40px; }
+.nst-canvas-wrap[data-list] .nst-node-settings { gap: 6px; }
+.nst-canvas-wrap[data-list] .nst-node-aspectinput { width: 72px; height: 40px; }
+
+/* Поля ввода не мельче 16px, иначе мобильный браузер приближает страницу. */
+.nst-canvas-wrap[data-list] .nst-node :is(input, textarea) { font-size: 16px; line-height: 1.45; }
+.nst-canvas-wrap[data-list] .nst-node input:not(.nst-node-aspectinput) { min-height: 40px; }
+
+/* Инструменты результата переносятся, «Сравнить» не выталкивает строку. */
+.nst-canvas-wrap[data-list] .nst-result-toolbar { flex-wrap: wrap; gap: 4px; padding-bottom: 8px; }
+.nst-canvas-wrap[data-list] .nst-result-version { white-space: normal; overflow-wrap: anywhere; }
+.nst-canvas-wrap[data-list] .nst-result-tools { flex-wrap: wrap; margin-left: 0; min-width: 0; }
+.nst-canvas-wrap[data-list] .nst-result-edit { height: auto; padding-inline: 10px; font-size: var(--text-xs); }
+
+/* Комментарий к варианту и след работы тянутся по ширине карточки. */
+.nst-canvas-wrap[data-list] .nst-variant-comment { flex-wrap: wrap; gap: 6px; }
+.nst-canvas-wrap[data-list] .nst-variant-comment input { flex: 1 1 140px; }
+.nst-canvas-wrap[data-list] .nst-variant-comment .nst-node-run { flex: 1 1 auto; }
+.nst-canvas-wrap[data-list] .nst-trace-toggle { min-height: 40px; }
+.nst-canvas-wrap[data-list] .nst-trace-toggle > span { white-space: normal; }
+.nst-canvas-wrap[data-list] .nst-trace-text,
+.nst-canvas-wrap[data-list] .nst-node-error p,
+.nst-canvas-wrap[data-list] .nst-node-comment { overflow-wrap: anywhere; word-break: break-word; }
+
+/* Чат агента раскрывается внутри карточки, а не сбоку от доски. */
+.nst-canvas-wrap[data-list] .nst-sidechat { position: static; width: auto; max-height: none; margin-top: 4px; border-radius: var(--radius-md); background: var(--surface-hover); box-shadow: none; }
+.nst-canvas-wrap[data-list] .nst-sidechat-body { max-height: 55vh; }
+.nst-canvas-wrap[data-list] .nst-sidechat-msg p { overflow-wrap: anywhere; }
+.nst-canvas-wrap[data-list] .nst-sidechat-foot .nx-ghost { min-height: 40px; }
+
+/* Фокус заметен и не обрезается у края карточки. */
+.nst-canvas-wrap[data-list] :is(button, [role="button"], input, textarea:not(.nst-node-textarea), [tabindex]):focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+/* Телефоны: карточка во всю ширину, поля по краям. */
+@media (max-width: 759.98px) {
+  .nst-canvas-wrap[data-list] .nst-world { padding: 6px var(--space-2) var(--nst-list-bottom); gap: var(--space-2); }
+}
+@media (max-width: 399.98px) {
+  .nst-canvas-wrap[data-list] .nst-world { padding-inline: 8px; }
+  .nst-canvas-wrap[data-list] .nst-node-head { padding-inline: 8px; }
+  .nst-canvas-wrap[data-list] .nst-port { margin-inline: 8px; }
+}
+
+.nst-canvas-wrap[data-list] .nst-port-out { order: 2; }
+.nst-canvas-wrap[data-list] .nst-port-in .nst-port-label::before { content: "Вход · "; }
+.nst-canvas-wrap[data-list] .nst-port-out .nst-port-label::before { content: "Выход · "; }
+.nst-canvas-wrap[data-list] .nst-node-body { grid-template-columns: minmax(0, 1fr); }
+.nst-canvas-wrap[data-list] .nst-node-var { grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr); }

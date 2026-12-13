@@ -17,6 +17,7 @@ interface Options {
   canvas: RefObject<HTMLDivElement | null>;
   world: RefObject<HTMLDivElement | null>;
   grid: RefObject<HTMLDivElement | null>;
+  wires: RefObject<SVGGElement | null>;
   draftWire: RefObject<SVGPathElement | null>;
   onViewEnd: (view: BoardView) => void;
   onNodeMove: (id: string, point: Point) => void;
@@ -28,11 +29,11 @@ const offset = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
 const center = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function makeDragPreview(node: BoardNode, element: HTMLElement, world: HTMLElement, nodes: ReadonlyMap<string, BoardNode>, edges: BoardEdge[]) {
+function makeDragPreview(node: BoardNode, element: HTMLElement, layer: SVGGElement, nodes: ReadonlyMap<string, BoardNode>, edges: BoardEdge[]) {
   const paths = edges.flatMap((edge) => {
     if (edge.from !== node.id && edge.to !== node.id) return [];
     const points = edgePoints(edge, nodes.get(edge.from), nodes.get(edge.to));
-    const group = world.querySelector<SVGGElement>(`[data-edge-id="${CSS.escape(edge.id)}"]`);
+    const group = layer.querySelector<SVGGElement>(`[data-edge-id="${CSS.escape(edge.id)}"]`);
     if (!points || !group) return [];
     return [{ ...points, moving: edge.from === node.id ? 'start' as const : 'end' as const,
       curves: group.querySelectorAll<SVGPathElement>('[data-edge-curve]'), remove: group.querySelector<SVGGElement>('.nst-edge-del') }];
@@ -51,7 +52,7 @@ function makeDragPreview(node: BoardNode, element: HTMLElement, world: HTMLEleme
 }
 
 /** Во время жеста меняются только transform холста или положение узла и его связи. React получает итог. */
-export function useCanvasInteractions({ canvas, world, grid, draftWire, onViewEnd, onNodeMove, onLink }: Options) {
+export function useCanvasInteractions({ canvas, world, grid, wires, draftWire, onViewEnd, onNodeMove, onLink }: Options) {
   const viewRef = useRef<BoardView>({ x: 0, y: 0, zoom: 1 });
   const session = useRef<Gesture | null>(null);
   const touches = useRef(new Map<number, Point>());
@@ -62,8 +63,14 @@ export function useCanvasInteractions({ canvas, world, grid, draftWire, onViewEn
   const paintView = useCallback(() => {
     const { x, y, zoom } = viewRef.current;
     if (world.current) world.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
+    if (wires.current) {
+      wires.current.setAttribute('transform', `translate(${x} ${y}) scale(${zoom})`);
+      if (wires.current.style.getPropertyValue('--nst-inverse-zoom') !== String(1 / zoom)) {
+        wires.current.style.setProperty('--nst-inverse-zoom', String(1 / zoom));
+      }
+    }
     if (grid.current) grid.current.style.transform = `translate3d(${x % GRID}px, ${y % GRID}px, 0)`;
-  }, [world, grid]);
+  }, [world, grid, wires]);
 
   const schedulePaint = useCallback((paint: () => void) => {
     pendingPaint.current = paint;
@@ -140,13 +147,13 @@ export function useCanvasInteractions({ canvas, world, grid, draftWire, onViewEn
   const beginDrag = useCallback((event: ReactPointerEvent, node: BoardNode, nodes: ReadonlyMap<string, BoardNode>, edges: BoardEdge[]) => {
     if (session.current || event.button !== 0 || (event.target as Element).closest(INTERACTIVE)) return false;
     const element = event.currentTarget.closest<HTMLElement>('[data-studio-node]');
-    const stage = world.current;
+    const stage = wires.current;
     if (!element || !stage) return false;
     session.current = { type: 'drag', id: event.pointerId, start: point(event), node, zoom: viewRef.current.zoom,
       preview: makeDragPreview(node, element, stage, nodes, edges), moved: false };
     capture(event.pointerId);
     return true;
-  }, [capture, world]);
+  }, [capture, wires]);
 
   const beginWire = useCallback((event: ReactPointerEvent, node: BoardNode) => {
     if (session.current || event.button !== 0 || !isLinkSource(node) || !canvas.current) return;
@@ -219,7 +226,7 @@ export function useCanvasInteractions({ canvas, world, grid, draftWire, onViewEn
 
     const element = canvas.current;
     function wheel(event: WheelEvent) {
-      if ((event.target as Element).closest(OWN_SCROLL)) return;
+      if (element?.hasAttribute('data-list') || (event.target as Element).closest(OWN_SCROLL)) return;
       if (!event.cancelable || session.current) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? (element?.clientHeight || 400) : 1;

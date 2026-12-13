@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  AlertCircle, BookmarkPlus, ChevronLeft, ImagePlus, Images, LayoutGrid, Pencil, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2,
+  AlertCircle, BookmarkPlus, ChevronLeft, ImagePlus, Images, LayoutGrid, List, Network, Pencil, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2,
 } from 'lucide-react';
 import type { CoreMessage } from '@/features/core/api';
 import { paths } from '@/shared/navigation/routes';
@@ -18,6 +18,7 @@ import { StudioCanvas, type RunInput } from './Canvas';
 import { BoardsSheet } from './BoardsSheet';
 import { flushBoardSave, forgetBoard, prefetchBoardDoc, readBoardCache, writeBoard } from './boardStorage';
 import './studio.css';
+import './cardList.css';
 
 /**
  * Студия — доска генераций, а не форма. Промпт-узел соединяется с моделью,
@@ -56,6 +57,13 @@ const agentView = (message: CoreMessage): StudioRunAgent => {
 export default function StudioScreen() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('create');
+  const [listMode, setListMode] = useState(() => {
+    try { return localStorage.getItem('nst:list-mode') === '1'; } catch { return false; }
+  });
+  const switchView = () => {
+    try { localStorage.setItem('nst:list-mode', listMode ? '0' : '1'); } catch { /* Режим останется до закрытия. */ }
+    setListMode(!listMode);
+  };
   const [state, setState] = useState<StudioState | null>(null);
   const [runs, setRuns] = useState<StudioRunBlock[]>([]);
   const [error, setError] = useState('');
@@ -267,7 +275,7 @@ export default function StudioScreen() {
     }
   }, []);
 
-  const duplicateBoard = useCallback(async (id: string) => {
+  const duplicateBoard = useCallback(async (id: string, recover = false) => {
     try {
       const meta = boards.find((board) => board.id === id);
       const cached = readBoardCache(id);
@@ -278,7 +286,8 @@ export default function StudioScreen() {
       ++boardsRequest.current;
       setBoards((previous) => [docMeta(got), ...previous.filter((board) => board.id !== got.id)]);
       openBoard(got.id);
-      showToast('Копия доски создана', 'success');
+      if (recover && readBoardCache(id)?.board === doc.board) forgetBoard(id);
+      showToast(recover ? 'Черновик сохранён отдельно' : 'Копия доски создана', 'success');
       return true;
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : 'Не скопировалось', 'error');
@@ -332,6 +341,13 @@ export default function StudioScreen() {
         <header className="nx-page-head nst-head">
           <button type="button" className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" onClick={() => navigate(paths.more)}><ChevronLeft size={20} /></button>
           <h1>Студия</h1>
+          {tab === 'create' && activeBoardId && (
+            <button type="button" className="nst-switch-view" onClick={switchView}
+              title={listMode ? 'Перейти на холст' : 'Показать блоки в ленте'}>
+              {listMode ? <Network size={16} aria-hidden="true" /> : <List size={16} aria-hidden="true" />}
+              {listMode ? 'Холст' : 'Лента'}
+            </button>
+          )}
           <div className="nst-switch" role="tablist" aria-label="Разделы студии">
             {TABS.map((t, index) => (
               <button key={t.id} id={`nst-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="nst-tab-panel"
@@ -351,11 +367,11 @@ export default function StudioScreen() {
         ) : tab === 'create' ? (
           activeBoardId ? (
             <div className="nst-canvas-host">
-              <StudioCanvas key={activeBoardId} state={state} runs={runs} startRun={startRun} refineSeed={refineSeed} onRefineSeed={consumeRefine}
+              <StudioCanvas key={activeBoardId} listMode={listMode} state={state} runs={runs} startRun={startRun} refineSeed={refineSeed} onRefineSeed={consumeRefine}
                 onOpenImage={setOpen} onSaveMarks={saveMarks} onImageAdded={applyImage} onRefresh={refreshRuns}
                 onRate={rateImage} onFavorite={favoriteImage}
                 boardId={activeBoardId} boardTitle={activeBoardTitle} mergeHistory={activeBoardId === primaryId}
-                onOpenBoards={openBoards} />
+                onOpenBoards={openBoards} onRecover={(id) => duplicateBoard(id, true)} />
             </div>
           ) : (
             <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state">

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ChevronDown, Pencil, Plus, StickyNote } from 'lucide-react';
 import { workspaceApi, parseTabs, type RecentNote } from '@/features/workspace';
@@ -11,6 +11,7 @@ import type { NoteBoardNode } from './board';
 export default memo(function NoteNodeView({ node, selected, actions, focus }: CommonNodeProps & { node: NoteBoardNode; focus: boolean }) {
   const navigate = useNavigate();
   const box = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [notes, setNotes] = useState<RecentNote[] | null>(null);
@@ -23,6 +24,10 @@ export default memo(function NoteNodeView({ node, selected, actions, focus }: Co
   const [draftTitle, setDraftTitle] = useState('');
   const [draftText, setDraftText] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useLayoutEffect(() => {
+    if (open && !loading && picker.current) actions.reveal(node.id, picker.current);
+  }, [actions, node.id, open, loading]);
 
   useEffect(() => {
     if (focus && !node.noteId) setOpen(true);
@@ -189,7 +194,7 @@ export default memo(function NoteNodeView({ node, selected, actions, focus }: Co
         )}
 
         {open && mode === 'view' && (
-          <div className="nst-note-picker">
+          <div className="nst-note-picker" ref={picker}>
             <SearchField value={q} onChange={setQ} placeholder="Поиск заметки" label="Поиск по заметкам Шара" />
             <button type="button" className="nst-note-new" onPointerDown={(e) => e.stopPropagation()} onClick={() => startCreate()}>
               <Plus size={14} aria-hidden="true" /> Новая заметка

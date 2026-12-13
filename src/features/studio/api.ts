@@ -128,6 +128,11 @@ export interface StudioBoardDoc extends StudioBoardMeta {
   board: StudioBoard;
 }
 
+export class StudioError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
@@ -138,7 +143,7 @@ async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> 
   if (!res.ok) {
     let detail = '';
     try { detail = String((await res.json())?.detail || ''); } catch { /* не JSON */ }
-    throw new Error(detail || 'Не удалось — проверьте связь');
+    throw new StudioError(detail || 'Не удалось — проверьте связь', res.status);
   }
   return (await res.json()) as T;
 }
@@ -155,8 +160,8 @@ export const studioApi = {
   boardDoc: (id: string) => call<StudioBoardDoc>(`/api/studio/boards/${encodeURIComponent(id)}`),
   createBoard: (body: { title?: string; board?: StudioBoard } = {}) =>
     call<StudioBoardDoc>('/api/studio/boards', 'POST', body),
-  saveBoardDoc: (id: string, board: StudioBoard, title?: string) =>
-    call<{ ok: boolean; title: string; updatedAt: string }>(`/api/studio/boards/${encodeURIComponent(id)}`, 'PUT', { board, title }),
+  saveBoardDoc: (id: string, board: StudioBoard, expectedUpdatedAt: string) =>
+    call<{ ok: boolean; title: string; updatedAt: string }>(`/api/studio/boards/${encodeURIComponent(id)}`, 'PUT', { board, expectedUpdatedAt }),
   renameBoard: (id: string, title: string) =>
     call<StudioBoardMeta>(`/api/studio/boards/${encodeURIComponent(id)}`, 'PATCH', { title }),
   deleteBoard: (id: string) =>

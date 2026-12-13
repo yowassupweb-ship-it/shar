@@ -1,7 +1,7 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  ArrowUpRight, Bookmark, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Image as ImageIcon, ListChecks, ListTree, MoreHorizontal, PencilRuler, Plus, Ratio, RotateCcw, Star, Type, Wand2, X, ThumbsUp,
+  ArrowRight, ArrowUpRight, Bookmark, Columns2, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Image as ImageIcon, ListChecks, ListTree, MoreHorizontal, PencilRuler, Plus, Ratio, RotateCcw, Star, Type, Wand2, X, ThumbsUp,
 } from 'lucide-react';
 import { EffortIcon, effortOptions, effortTitle, modelLabel } from '@/features/core';
 import { plural } from '@/shared/ui/format';
@@ -12,6 +12,7 @@ import { lazyComponent } from '@/shared/ui/lazy';
 import { Select } from '@/shared/ui/Select';
 import { showToast } from '@/shared/ui/Toast';
 import { GenDots } from './GenDots';
+import { resolvePrompt } from './promptTemplates';
 import { IN_Y, OUT_Y } from './boardGeometry';
 import type { ModelBoardNode, PromptBoardNode, ImageBoardNode, TaskBoardNode, FolderBoardNode, BoardNode, BoardEdge } from './board';
 import type { StudioImage, StudioMark, StudioRunBlock } from './api';
@@ -21,6 +22,7 @@ const ASPECTS = Object.keys(ASPECT_LABEL);
 export const NoteNodeView = lazyComponent(() => import('./NoteNodeView'));
 export const FileNodeView = lazyComponent(() => import('./FileNodeView'));
 
+const CompareVersions = lazyComponent(() => import('./CompareVersions'));
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 const InlineMarks = lazyComponent(() => import('./InlineMarks').then(({ InlineMarks }) => ({ default: InlineMarks })));
 const RunTrace = lazyComponent(() => import('./RunTrace'));
@@ -28,13 +30,15 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU',
 const STATUS: Record<StudioRunBlock['status'], string> = { working: 'Рисую', done: 'Готово', failed: 'Ошибка' };
 
 export interface NodeActions {
+  focus: (id: string) => void;
+  templates: () => void;
   select: (id: string) => void;
   reveal: (id: string, target: HTMLElement) => void;
   dragStart: (event: React.PointerEvent, node: BoardNode) => void;
   connectStart: (event: React.PointerEvent, node: BoardNode) => void;
   connectPick: (node: BoardNode) => void;
   connectTo: (id: string, port: 'prompt' | 'image') => void;
-  menu: (event: React.MouseEvent, node: BoardNode) => void;
+  menu: (event: React.MouseEvent, node: BoardNode, addVariable?: () => void) => void;
   updatePrompt: (id: string, text: string) => void;
   updatePromptValue: (id: string, name: string, value: string) => void;
   setNote: (id: string, note: RecentNote) => void;
@@ -52,7 +56,7 @@ export interface NodeActions {
   favorite: (image: StudioImage) => void;
   openImage: (id: string) => void;
   saveMarks: (image: StudioImage, marks: StudioMark[]) => Promise<void>;
-  chat: (threadId: string) => void;
+  chat: (run: StudioRunBlock) => void;
   replaceImage: (node: ImageBoardNode) => void;
   pickImage: (node: ImageBoardNode) => void;
 }
@@ -67,7 +71,7 @@ function Status({ run }: { run?: StudioRunBlock }) {
   return <span className="nst-node-status" data-status={run.status}>{STATUS[run.status]}</span>;
 }
 
-export function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtra, children, footer, outPort, inPorts }: {
+export function NodeFrame({ node, title, icon, titleNode, selected, actions, headerExtra, children, footer, outPort, inPorts, addVariable }: {
   node: BoardNode;
   title: string;
   icon: ReactNode;
@@ -75,6 +79,7 @@ export function NodeFrame({ node, title, icon, titleNode, selected, actions, hea
   selected: boolean;
   actions: NodeActions;
   headerExtra?: ReactNode;
+  addVariable?: () => void;
   children: ReactNode;
   footer?: ReactNode;
   outPort?: { y: number; color: 'prompt' | 'image' | 'chain'; label: string };
@@ -91,7 +96,7 @@ export function NodeFrame({ node, title, icon, titleNode, selected, actions, hea
           <span className="nst-node-title">{titleNode ?? title}</span>
           {headerExtra}
           <button type="button" className="nst-node-menu" aria-label={`Действия: ${title}`}
-            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); actions.menu(e, node); }}>
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); actions.menu(e, node, addVariable); }}>
             <MoreHorizontal size={15} />
           </button>
         </header>
@@ -119,42 +124,46 @@ export function NodeFrame({ node, title, icon, titleNode, selected, actions, hea
 
 // ── Промпт ──────────────────────────────────────────────────────────────────
 
-export const PromptNodeView = memo(function PromptNodeView({ node, selected, actions, focus }: CommonNodeProps & { node: PromptBoardNode; focus: boolean }) {
+export const PromptNodeView = memo(function PromptNodeView({ node, selected, actions, focus, modelId }: CommonNodeProps & { node: PromptBoardNode; focus: boolean; modelId?: string }) {
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (focus) area.current?.focus({ preventScroll: true }); }, [focus]);
-  const vars = useMemo(() => {
-    const found = new Set<string>();
-    for (const match of node.text.matchAll(/\{\{\s*([^{}]{1,60})\s*\}\}/g)) found.add(match[1].trim());
-    return Array.from(found).slice(0, 12);
-  }, [node.text]);
+  const preview = useMemo(() => resolvePrompt(node.text, node.values), [node.text, node.values]);
+  const vars = preview.variables.slice(0, 20);
   const addVariable = () => {
     const el = area.current;
-    const token = '{{переменная}}';
+    let name = 'переменная';
+    for (let i = 2; vars.includes(name); i++) name = 'переменная ' + i;
+    const token = '{{' + name + '}}';
     if (!el) { actions.updatePrompt(node.id, `${node.text}${token}`); return; }
     const start = el.selectionStart ?? node.text.length;
     const end = el.selectionEnd ?? start;
+    if (node.text.length + token.length - (end - start) > 4000) { showToast('Не хватает места для переменной', 'info'); return; }
     actions.updatePrompt(node.id, `${node.text.slice(0, start)}${token}${node.text.slice(end)}`);
-    window.requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = start + token.length; });
+    window.requestAnimationFrame(() => { el.focus({ preventScroll: true }); el.setSelectionRange(start + 2, start + token.length - 2); });
   };
   return (
-    <NodeFrame node={node} title="Промпт" icon={<Type size={15} />} selected={selected} actions={actions}
+    <NodeFrame node={node} title={node.title || 'Промпт'} icon={<Type size={15} />} selected={selected} actions={actions}
       outPort={{ y: OUT_Y.prompt, color: 'prompt', label: 'Промпт' }}
-      footer={(<>
-        <button type="button" className="nst-node-link" onClick={addVariable}><Plus size={12} aria-hidden="true" /> Переменная</button>
-        <span className="nst-node-foot-space" />
-        <span className="nst-node-count">{node.text.length}</span>
-      </>)}>
+      addVariable={vars.length < 20 ? addVariable : undefined}
+      headerExtra={<>
+        {Math.max(preview.text.length, node.text.length) >= 3600 && (
+          <span className="nst-node-count" title="Символов в запросе">{Math.max(preview.text.length, node.text.length)} / 4000</span>
+        )}
+        {modelId && <button type="button" className="nst-node-menu nst-jump" aria-label="К модели" title="К модели"
+          onPointerDown={(event) => event.stopPropagation()} onClick={() => actions.focus(modelId)}><ArrowRight size={16} aria-hidden="true" /></button>}
+      </>}>
       <div className="nst-node-body">
         <textarea ref={area} className="nst-node-textarea" value={node.text} rows={7} maxLength={4000}
           placeholder="Опишите, что нужно создать"
           aria-label="Промпт" onPointerDown={(e) => e.stopPropagation()}
           onChange={(e) => actions.updatePrompt(node.id, e.target.value)} />
+        {node.text.trim() && preview.error && <span className="nst-variable-error" role="status">{preview.error}</span>}
         {vars.length > 0 && (
           <div className="nst-node-vars">
             {vars.map((name) => (
               <label key={name} className="nst-node-var">
                 <span title={name}>{name}</span>
-                <input value={node.values?.[name] ?? ''} maxLength={500} placeholder="значение"
+                <input aria-invalid={preview.missing.includes(name) || undefined} value={Object.hasOwn(node.values ?? {}, name) ? node.values?.[name] ?? '' : ''} maxLength={500} placeholder="значение"
                   onChange={(e) => actions.updatePromptValue(node.id, name, e.target.value)} />
               </label>
             ))}
@@ -246,14 +255,21 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
   const [commentText, setCommentText] = useState('');
   const [marking, setMarking] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const trace = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (chatOpen && trace.current) actions.reveal(node.id, trace.current);
+  }, [actions, chatOpen, node.id]);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const running = chainRuns.find((r) => r.status === 'working');
   const working = Boolean(running) && running?.id === run?.id;
   const failed = run?.status === 'failed';
   const effort = useMemo(() => effortOptions('codex'), []);
-  const canRun = Boolean(promptNode?.text.trim()) && agentOnline;
+  const issue = promptNode ? resolvePrompt(promptNode.text, promptNode.values).error : 'Сначала подключите промпт';
+  const canRun = !issue && agentOnline && inputs.every((input) => input.image);
   const connectedInputs = inputs.filter((input) => input.image);
   const versions = [...chainRuns].reverse();
+  const canCompare = chainRuns.filter((version) => version.image?.url).length > 1;
   const versionNumber = run ? chainRuns.findIndex((r) => r.id === run.id) + 1 : 0;
   const title = modelLabel(node.model) || 'Генерация';
   const checkerId = useId().replace(/:/g, '');
@@ -307,7 +323,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
           ) : (
             <button type="button" className="nst-node-run" disabled={!canRun || starting}
               onClick={() => (chainRuns.length ? setCommentOpen(true) : actions.run(node))}
-              title={!promptNode?.text.trim() ? 'Сначала подключите промпт' : !agentOnline ? 'Нода не на связи' : 'Добавить ещё одну версию в эту цепочку'}>
+              title={issue || (!agentOnline ? 'Агент не на связи' : !canRun ? 'Нет входного изображения' : 'Запустить генерацию')}>
               {starting ? <span className="nst-node-spin" aria-hidden="true" /> : <CoreContour size={13} />} {starting ? 'Запускаю' : chainRuns.length ? 'Ещё вариант' : 'Запустить'}
             </button>
           )}
@@ -322,6 +338,10 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
           </div>
         )}
 
+        {!marking && inputs.length !== connectedInputs.length && <div className="nst-variable-error">
+          {inputs.filter(({ image }) => !image).map(({ edge }) => <button key={edge.id} type="button" className="nst-node-link"
+            onClick={() => actions.removeEdge(edge.id)}>Отключить недоступное изображение <X size={14} /></button>)}
+        </div>}
         {!marking && connectedInputs.length > 0 && (
           <div className="nst-node-inputs">
             {connectedInputs.map(({ edge, image }) => (
@@ -349,6 +369,8 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
               <div className="nst-result-toolbar">
                 {chainRuns.length > 1 && <span className="nst-result-version">версия {versionNumber} из {chainRuns.length}</span>}
                 <div className="nst-result-tools">
+                  {canCompare && <button type="button" className="nst-result-edit" onClick={() => setCompareOpen(true)}
+                    title="Сравнить версии" aria-label="Сравнить версии"><Columns2 size={14} /> Сравнить</button>}
                   <button type="button" className="nst-result-edit" onClick={() => { setChatOpen(false); setViewerOpen(false); setMarking(true); }} title="Выделить правки на картинке">
                     <PencilRuler size={13} aria-hidden="true" /> Выделить правки
                   </button>
@@ -385,7 +407,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
               <b>Не получилось</b>
               <p className="nst-error-message">{run?.error || 'Агент не отдал картинку'}</p>
               <div className="nst-node-actions">
-                <button type="button" className="nx-ghost" onClick={() => actions.run(node)}><RotateCcw size={13} /> Повторить</button>
+                <button type="button" disabled={!canRun || starting || Boolean(running)} className="nx-ghost" onClick={() => actions.run(node)}><RotateCcw size={13} /> Повторить</button>
                 {run && <button type="button" className="nx-ghost" onClick={() => setChatOpen(true)}>Чат</button>}
               </div>
             </div>
@@ -394,7 +416,9 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
             <div className="nst-node-emptyart">
               <div className="nst-node-emptybadge">
                 <span className="nst-node-emptyicon"><CoreContour size={21} /></span>
-                <b>Здесь появится результат</b>
+                <b>{issue || 'Здесь появится результат'}</b>
+                {issue && promptNode && <button type="button" className="nst-node-link nst-jump" onClick={() => actions.focus(promptNode.id)}>К промпту <ArrowRight size={13} /></button>}
+                {!promptNode?.text.trim() && <button type="button" className="nst-node-link nst-jump" onClick={actions.templates}>Выбрать шаблон</button>}
                 <span>{node.aspect || 'Авто'} · {modelLabel(node.model) || 'модель'} · {node.effort || 'обычно'}</span>
               </div>
             </div>
@@ -432,7 +456,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
         </div>
 
         {chatOpen && run && (
-          <aside className="nst-sidechat" id={chatId} aria-label="Чат агента">
+          <aside ref={trace} className="nst-sidechat" id={chatId} aria-label="Чат агента">
             <header className="nst-sidechat-head">
               <CoreContour size={14} aria-hidden="true" />
               <b>Чат агента</b>
@@ -451,7 +475,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
             </div>
             <footer className="nst-sidechat-foot">
               <button type="button" className="nx-ghost" title="Откроется в боковой панели «Ядра»"
-                onClick={() => { setChatOpen(false); actions.chat(run.threadId); }}>Открыть в «Ядре»</button>
+                onClick={() => { setChatOpen(false); actions.chat(run); }}>Открыть в «Ядре»</button>
               <button type="button" className="nx-ghost" onClick={() => setChatOpen(false)}>Свернуть</button>
             </footer>
           </aside>
@@ -460,6 +484,10 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
         )}
       </div>
 
+      {compareOpen && canCompare && run && (
+        <CompareVersions runs={chainRuns} activeId={run.id} onClose={() => setCompareOpen(false)}
+          onPick={(id) => { actions.selectRun(node.id, id); setCompareOpen(false); }} />
+      )}
       {viewerOpen && run?.image && (
         <ImageViewer
           items={[{

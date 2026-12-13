@@ -30,6 +30,7 @@ import logging
 import re
 import uuid
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -39,7 +40,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core import schema
 from app.core.db import db
-from app.core.db.connection import Json
+from app.core.db.connection import PSYCOPG_VERSION, Json, RealDictCursor
 from app.core.ratelimit import limiter
 from app.core.security import Identity, current_identity
 
@@ -175,6 +176,7 @@ def clean_board(raw: Any) -> dict:
                                 "x": max(-50000, min(50000, round(x, 1))), "y": max(-50000, min(50000, round(y, 1)))}
         if kind == "prompt":
             node["text"] = str(item.get("text") or "")[:4000]
+            node["title"] = str(item.get("title") or "")[:120]
             values = item.get("values") if isinstance(item.get("values"), dict) else {}
             node["values"] = {str(k)[:60]: str(v)[:500] for k, v in list(values.items())[:20]}
         elif kind == "note":
@@ -206,9 +208,10 @@ def clean_board(raw: Any) -> dict:
             node["imageId"] = str(item.get("imageId") or "")[:64]
             node["label"] = str(item.get("label") or "")[:160]
         else:
+            node["prompt"] = str(item.get("prompt") or "")[:4000]
             node["runId"] = str(item.get("runId") or "")[:80]
             run_ids = item.get("runIds") if isinstance(item.get("runIds"), list) else []
-            node["runIds"] = [str(r)[:80] for r in run_ids][:60] or ([node["runId"]] if node["runId"] else [])
+            node["runIds"] = [str(r)[:80] for r in run_ids if r][-60:] or ([node["runId"]] if node["runId"] else [])
             active = str(item.get("activeRunId") or "")[:80]
             node["activeRunId"] = active if active in node["runIds"] else (node["runIds"][-1] if node["runIds"] else "")
             node["editParentId"] = str(item.get("editParentId") or "")[:64]
@@ -218,11 +221,11 @@ def clean_board(raw: Any) -> dict:
             node["useStyle"] = bool(item.get("useStyle"))
             node["title"] = str(item.get("title") or "")[:120]
             comments = item.get("runComments") if isinstance(item.get("runComments"), dict) else {}
-            node["runComments"] = {str(k)[:80]: str(v)[:300] for k, v in list(comments.items())[:60]}
+            node["runComments"] = {str(k)[:80]: str(v)[:300] for k, v in list(comments.items())[-60:]}
             node["refs"] = [str(r)[:64] for r in (item.get("refs") if isinstance(item.get("refs"), list) else [])][:6]
         nodes.append(node)
-        if len(nodes) >= MAX_BOARD_NODES:
-            break
+        if len(nodes) > MAX_BOARD_NODES:
+            raise HTTPException(status_code=413, detail=f"На доске помещается до {MAX_BOARD_NODES} блоков")
     edges = []
     seen_edges = set()
     for item in raw.get("edges") if isinstance(raw.get("edges"), list) else []:
@@ -238,8 +241,8 @@ def clean_board(raw: Any) -> dict:
         edge_kind = str(item.get("kind") or "")[:20]
         edges.append({"id": str(item.get("id") or key)[:80], "from": source, "to": target, "kind": edge_kind,
                       "toPort": "prompt" if edge_kind == "prompt" else "image"})
-        if len(edges) >= MAX_BOARD_EDGES:
-            break
+        if len(edges) > MAX_BOARD_EDGES:
+            raise HTTPException(status_code=413, detail=f"На доске помещается до {MAX_BOARD_EDGES} связей")
     view = raw.get("view") if isinstance(raw.get("view"), dict) else {}
     try:
         vx, vy, zoom = float(view.get("x") or 0), float(view.get("y") or 0), float(view.get("zoom") or 1)
@@ -283,9 +286,12 @@ def _unique_title(docs: list[dict], base: str) -> str:
     if base not in taken:
         return base
     n = 2
-    while f"{base} ({n})" in taken:
+    while True:
+        suffix = f" ({n})"
+        candidate = base[:120 - len(suffix)] + suffix
+        if candidate not in taken:
+            return candidate
         n += 1
-    return f"{base} ({n})"[:120]
 
 
 def _normalize_state(data: Any, updated_at: Any = None) -> dict:
@@ -306,8 +312,8 @@ def _normalize_state(data: Any, updated_at: Any = None) -> dict:
                 "id": board_id,
                 "title": _clean_title(raw.get("title"), "Доска"),
                 "board": board if isinstance(board, dict) else _empty_board(),
-                "createdAt": str(raw.get("createdAt") or stamp)[:40],
-                "updatedAt": str(raw.get("updatedAt") or stamp)[:40],
+                "createdAt": str(raw.get("createdAt", stamp))[:40],
+                "updatedAt": str(raw.get("updatedAt", stamp))[:40],
             })
         if not docs:
             docs = [_new_doc(DEFAULT_BOARD_TITLE, _empty_board(), stamp)]
@@ -325,23 +331,48 @@ def _normalize_state(data: Any, updated_at: Any = None) -> dict:
     return {"v": 2, "activeId": doc["id"], "primaryId": doc["id"], "docs": [doc]}
 
 
-def _write_state(me: Identity, state: dict) -> None:
-    if len(json.dumps(state, ensure_ascii=False).encode("utf-8")) > MAX_BOARDS_BYTES:
-        raise HTTPException(status_code=413, detail="Досок слишком много — удалите старые")
-    db.conn.execute_query(
-        "INSERT INTO studio_boards (user_id, data, updated_at) VALUES (%s, %s, now()) "
-        "ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
-        (me.user_id, Json(state)))
+def _state_from_row(user_id: str, row: dict | None) -> dict:
+    data = row.get("data") if row else None
+    state = _normalize_state(data, row.get("updated_at") if row else None)
+    if not isinstance(data, dict) or data.get("v") != 2 or not data.get("docs"):
+        # Чтение не создаёт строку и не мигрирует старую доску. Два окна до
+        # первой записи должны получить одинаковый id и одинаковую ревизию.
+        doc = state["docs"][0]
+        doc["id"] = state["primaryId"] = state["activeId"] = "b-" + uuid.uuid5(
+            uuid.NAMESPACE_URL, f"shar:studio:{user_id}").hex[:16]
+        if not row:
+            doc["createdAt"] = doc["updatedAt"] = ""
+    return state
 
 
 def _read_state(me: Identity) -> dict:
     row = db.conn.fetch_one("SELECT data, updated_at FROM studio_boards WHERE user_id = %s", (me.user_id,))
-    data = row.get("data") if row else None
-    state = _normalize_state(data, row.get("updated_at") if row else None)
-    # Первое чтение старой доски сразу переносит её в список досок.
-    if not isinstance(data, dict) or data.get("v") != 2:
-        _write_state(me, state)
-    return state
+    return _state_from_row(me.user_id, row)
+
+
+@contextmanager
+def _edit_state(me: Identity):
+    """Все доски лежат в одной строке. Берём блокировку до чтения, включая первую запись."""
+    conn = db.conn._get_thread_conn()
+    # psycopg2 >= 2.9 открывает транзакцию в with conn даже при autocommit.
+    with (conn.transaction() if PSYCOPG_VERSION == 3 else conn):
+        with (conn.cursor() if PSYCOPG_VERSION == 3 else conn.cursor(cursor_factory=RealDictCursor)) as cur:
+            cur.execute("SELECT data, updated_at FROM studio_boards WHERE user_id = %s FOR UPDATE", (me.user_id,))
+            row = cur.fetchone()
+            if row is None:
+                cur.execute("INSERT INTO studio_boards (user_id, data, updated_at) VALUES (%s, %s, now()) "
+                            "ON CONFLICT (user_id) DO NOTHING", (me.user_id, Json(_state_from_row(me.user_id, None))))
+                cur.execute("SELECT data, updated_at FROM studio_boards WHERE user_id = %s FOR UPDATE", (me.user_id,))
+                row = cur.fetchone()
+            state = _state_from_row(me.user_id, row)
+            yield state
+            for doc in state["docs"]:
+                if not doc["createdAt"]:
+                    doc["createdAt"] = doc["updatedAt"] or _now_iso()
+            if len(json.dumps(state, ensure_ascii=False).encode("utf-8")) > MAX_BOARDS_BYTES:
+                raise HTTPException(status_code=413, detail="Досок слишком много — удалите старые")
+            cur.execute("UPDATE studio_boards SET data = %s, updated_at = now() WHERE user_id = %s",
+                        (Json(state), me.user_id))
 
 
 def _find_doc(state: dict, board_id: str) -> dict:
@@ -996,6 +1027,7 @@ class BoardCreateBody(BaseModel):
 
 
 class BoardSaveBody(BaseModel):
+    expectedUpdatedAt: Optional[str] = Field(default=None, max_length=40)
     board: dict = Field(default_factory=dict)
     title: Optional[str] = Field(default=None, max_length=120)
 
@@ -1041,11 +1073,10 @@ def put_board(body: BoardBody, me: Identity = Depends(current_identity)):
     board = clean_board(body.board)
     if not board_ready():
         return {"ok": True, "stored": False}
-    state = _read_state(me)
-    doc = next((d for d in state["docs"] if d["id"] == state["activeId"]), state["docs"][0])
-    doc["board"] = board
-    doc["updatedAt"] = _now_iso()
-    _write_state(me, state)
+    with _edit_state(me) as state:
+        doc = next((d for d in state["docs"] if d["id"] == state["activeId"]), state["docs"][0])
+        doc["board"] = board
+        doc["updatedAt"] = _now_iso()
     return {"ok": True, "stored": True, "boardId": doc["id"]}
 
 
@@ -1066,14 +1097,13 @@ def create_board(body: BoardCreateBody, me: Identity = Depends(current_identity)
     _guard(me)
     if not board_ready():
         raise HTTPException(status_code=503, detail="Доски ещё не готовы: администратору нужно обновить схему базы")
-    state = _read_state(me)
-    if len(state["docs"]) >= MAX_BOARDS:
-        raise HTTPException(status_code=400, detail=f"Больше {MAX_BOARDS} досок не помещается — удалите старые")
     board = clean_board(body.board) if body.board is not None else _empty_board()
-    doc = _new_doc(_unique_title(state["docs"], _clean_title(body.title, "Новая доска")), board)
-    state["docs"].insert(0, doc)
-    state["activeId"] = doc["id"]
-    _write_state(me, state)
+    with _edit_state(me) as state:
+        if len(state["docs"]) >= MAX_BOARDS:
+            raise HTTPException(status_code=400, detail=f"Больше {MAX_BOARDS} досок не помещается — удалите старые")
+        doc = _new_doc(_unique_title(state["docs"], _clean_title(body.title, "Новая доска")), board)
+        state["docs"].insert(0, doc)
+        state["activeId"] = doc["id"]
     return {"id": doc["id"], "title": doc["title"], "board": doc["board"],
             "createdAt": doc["createdAt"], "updatedAt": doc["updatedAt"]}
 
@@ -1094,14 +1124,16 @@ def save_board_doc(board_id: str, body: BoardSaveBody, me: Identity = Depends(cu
     _guard(me)
     if not board_ready():
         raise HTTPException(status_code=503, detail="Доски ещё не готовы")
-    state = _read_state(me)
-    doc = _find_doc(state, board_id)
-    doc["board"] = clean_board(body.board)
-    if body.title is not None:
-        doc["title"] = _clean_title(body.title, doc["title"])
-    doc["updatedAt"] = _now_iso()
-    state["activeId"] = board_id
-    _write_state(me, state)
+    board = clean_board(body.board)
+    with _edit_state(me) as state:
+        doc = _find_doc(state, board_id)
+        if body.expectedUpdatedAt is not None and doc["updatedAt"] != body.expectedUpdatedAt:
+            raise HTTPException(status_code=409, detail="В другом окне уже сохранена новая версия доски")
+        doc["board"] = board
+        if body.title is not None:
+            doc["title"] = _clean_title(body.title, doc["title"])
+        doc["updatedAt"] = _now_iso()
+        state["activeId"] = board_id
     return {"ok": True, "title": doc["title"], "updatedAt": doc["updatedAt"]}
 
 
@@ -1110,10 +1142,9 @@ def rename_board(board_id: str, body: BoardRenameBody, me: Identity = Depends(cu
     _guard(me)
     if not board_ready():
         raise HTTPException(status_code=503, detail="Доски ещё не готовы")
-    state = _read_state(me)
-    doc = _find_doc(state, board_id)
-    doc["title"] = _clean_title(body.title, doc["title"])
-    _write_state(me, state)
+    with _edit_state(me) as state:
+        doc = _find_doc(state, board_id)
+        doc["title"] = _clean_title(body.title, doc["title"])
     return _doc_meta(doc)
 
 
@@ -1122,16 +1153,15 @@ def delete_board(board_id: str, me: Identity = Depends(current_identity)):
     _guard(me)
     if not board_ready():
         raise HTTPException(status_code=503, detail="Доски ещё не готовы")
-    state = _read_state(me)
-    _find_doc(state, board_id)
-    if len(state["docs"]) <= 1:
-        raise HTTPException(status_code=400, detail="Нельзя удалить последнюю доску")
-    state["docs"] = [doc for doc in state["docs"] if doc["id"] != board_id]
-    if state["primaryId"] == board_id:
-        state["primaryId"] = state["docs"][0]["id"]
-    if state["activeId"] == board_id:
-        state["activeId"] = state["docs"][0]["id"]
-    _write_state(me, state)
+    with _edit_state(me) as state:
+        _find_doc(state, board_id)
+        if len(state["docs"]) <= 1:
+            raise HTTPException(status_code=400, detail="Нельзя удалить последнюю доску")
+        state["docs"] = [doc for doc in state["docs"] if doc["id"] != board_id]
+        if state["primaryId"] == board_id:
+            state["primaryId"] = state["docs"][0]["id"]
+        if state["activeId"] == board_id:
+            state["activeId"] = state["docs"][0]["id"]
     return {"ok": True, "activeId": state["activeId"]}
 
 
@@ -1187,7 +1217,7 @@ def patch_image(image_id: str, body: ImagePatch, me: Identity = Depends(current_
         sets.append("tags = %s")
         params.append(_tags(body.tags))
     if body.marks is not None:
-        from app.core.db.connection import Json
+        from app.core.db.connection import PSYCOPG_VERSION, Json, RealDictCursor
 
         sets.append("marks = %s")
         params.append(Json(clean_marks(body.marks)))

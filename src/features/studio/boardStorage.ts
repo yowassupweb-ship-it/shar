@@ -1,15 +1,18 @@
-import { studioApi, type StudioBoardDoc } from './api';
+import { studioApi, StudioError, type StudioBoardDoc } from './api';
 import { normalizeBoard, type BoardView, type StudioBoard } from './board';
 
-export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'conflict';
 
 interface CachedBoard {
   board: StudioBoard;
   dirty: boolean;
+  revision?: string;
 }
 
 interface BoardEntry {
   cached: CachedBoard | null;
+  revision?: string;
+  error?: string;
   pending: StudioBoard | null;
   enqueued: StudioBoard | null;
   request: Promise<void> | null;
@@ -29,7 +32,7 @@ function readCached(id: string): CachedBoard | null {
     const raw = JSON.parse(localStorage.getItem(boardKey(id)) ?? 'null');
     if (!raw) return null;
     if (Array.isArray(raw.nodes)) return { board: normalizeBoard(raw), dirty: false };
-    if (raw.board && Array.isArray(raw.board.nodes)) return { board: normalizeBoard(raw.board), dirty: raw.dirty === true };
+    if (raw.board && Array.isArray(raw.board.nodes)) return { board: normalizeBoard(raw.board), dirty: raw.dirty === true, revision: typeof raw.revision === 'string' ? raw.revision : undefined };
   } catch { /* Хранилище недоступно или старый черновик повреждён. */ }
   return null;
 }
@@ -39,7 +42,7 @@ function entryFor(id: string): BoardEntry {
   if (!entry) {
     const cached = readCached(id);
     entry = {
-      cached, pending: cached?.dirty ? cached.board : null, enqueued: null, request: null, timer: 0,
+      cached, revision: cached?.revision, pending: cached?.dirty ? cached.board : null, enqueued: null, request: null, timer: 0,
       status: cached?.dirty ? 'pending' : 'idle', listeners: new Set(),
     };
     boards.set(id, entry);
@@ -54,19 +57,25 @@ function setStatus(entry: BoardEntry, status: SaveStatus) {
 }
 
 function storeBoard(id: string, entry: BoardEntry, board: StudioBoard, dirty: boolean) {
-  entry.cached = { board, dirty };
+  entry.cached = { board, dirty, revision: entry.revision };
   try { localStorage.setItem(boardKey(id), JSON.stringify(entry.cached)); return true; } catch { return false; }
 }
 
 export function readBoardCache(id: string): CachedBoard | null {
   const entry = entryFor(id);
-  return entry.pending ? { board: entry.pending, dirty: true } : entry.cached;
+  return entry.pending ? { board: entry.pending, dirty: true, revision: entry.revision } : entry.cached;
 }
 
-export function cacheServerBoard(id: string, board: StudioBoard) {
+export function cacheServerBoard(id: string, board: StudioBoard, revision?: string) {
   const entry = entryFor(id);
   // При чтении достаточно кеша в памяти. На диск пишется черновик перед отправкой или при уходе с доски.
-  if (!entry.pending) entry.cached = { board, dirty: false };
+  if (entry.pending) {
+    // Старый черновик без версии нельзя молча отправлять поверх чужой работы.
+    if (revision !== undefined && !entry.request && entry.revision !== revision) setStatus(entry, 'conflict');
+    return;
+  }
+  entry.revision = revision;
+  entry.cached = { board, dirty: false, revision };
 }
 
 export function readBoardView(id: string): BoardView | null {
@@ -110,10 +119,12 @@ export function watchBoardSave(id: string, listener: () => void) {
 }
 export const boardSaveStatus = (id: string): SaveStatus => entryFor(id).status;
 
+export const boardSaveError = (id: string) => entryFor(id).error;
+
 export function scheduleBoardSave(id: string, board: StudioBoard) {
   const entry = entryFor(id);
   entry.pending = board;
-  setStatus(entry, 'pending');
+  if (entry.status !== 'conflict') setStatus(entry, 'pending');
   window.clearTimeout(entry.timer);
   entry.timer = window.setTimeout(() => { void flushBoardSave(id); }, 650);
 }
@@ -131,19 +142,34 @@ export function flushBoardSave(id: string): Promise<void> {
     return Promise.resolve();
   }
 
+  if (entry.status === 'conflict' || entry.revision === undefined) {
+    setStatus(entry, 'conflict');
+    return Promise.resolve();
+  }
   entry.enqueued = board;
   preloads.delete(id);
   const request = writeBoard(async () => {
-    if (entry.pending !== board) return;
+    if (entry.pending !== board || entry.status === 'conflict' || entry.revision === undefined) return;
     setStatus(entry, 'saving');
     try {
-      await studioApi.saveBoardDoc(id, board);
-      if (entry.pending !== board) return;
+      const result = await studioApi.saveBoardDoc(id, board, entry.revision);
+      entry.revision = result.updatedAt;
+      if (entry.pending !== board) {
+        if (entry.pending) storeBoard(id, entry, entry.pending, true);
+        return;
+      }
       entry.pending = null;
       storeBoard(id, entry, board, false);
       setStatus(entry, 'saved');
-    } catch {
-      if (entry.pending === board) setStatus(entry, 'error');
+    } catch (error) {
+      if (!entry.pending) return;
+      entry.error = error instanceof Error ? error.message : '';
+      if (error instanceof StudioError && (error.status === 409 || error.status === 404)) {
+        storeBoard(id, entry, entry.pending, true);
+        setStatus(entry, 'conflict');
+      } else if (entry.pending === board) {
+        setStatus(entry, 'error');
+      }
     }
   }).finally(() => {
     if (entry.enqueued === board) {
@@ -161,6 +187,7 @@ export function forgetBoard(id: string) {
     window.clearTimeout(entry.timer);
     entry.pending = null;
     entry.cached = null;
+    entry.revision = undefined;
     setStatus(entry, 'idle');
   }
   preloads.delete(id);

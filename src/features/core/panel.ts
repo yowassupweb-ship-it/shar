@@ -21,18 +21,24 @@ function read(): Saved {
   }
 }
 
-export const useCorePanel = create<Saved>(read);
+/** Разовая команда. При повторном открытии Шара не уводим пользователя к старой версии. */
+export interface PanelTarget { messageId: string; fallbackId?: string }
+export const useCorePanel = create<Saved & { target: PanelTarget | null }>(() => ({ ...read(), target: null }));
 
 useCorePanel.subscribe((s) => {
   try { localStorage.setItem(KEY, JSON.stringify({ open: s.open, width: s.width, thread: s.thread })); } catch { /* приватный режим */ }
 });
 
-export const toggleCorePanel = () => useCorePanel.setState((s) => ({ open: !s.open }));
-export const closeCorePanel = () => useCorePanel.setState({ open: false });
-export const setCorePanelThread = (thread: string | null) => useCorePanel.setState({ thread });
+export const toggleCorePanel = () => useCorePanel.setState((s) => ({ open: !s.open, target: null }));
+export const closeCorePanel = () => useCorePanel.setState({ open: false, target: null });
+export const setCorePanelThread = (thread: string | null) => useCorePanel.setState({ thread, target: null });
 /** Открыть «Ядро» сразу на нужном чате — боковая панель, не переход на экран. */
-export const openCorePanel = (thread?: string | null) =>
-  useCorePanel.setState((s) => ({ open: true, thread: thread === undefined ? s.thread : thread }));
+export const openCorePanel = (thread?: string | null, target?: PanelTarget) =>
+  useCorePanel.setState((s) => ({ open: true, thread: thread === undefined ? s.thread : thread, target: target ? { ...target } : null }));
+
+export function finishPanelJump(target: PanelTarget) {
+  if (useCorePanel.getState().target === target) useCorePanel.setState({ target: null });
+}
 
 /** Ширина: не уже PANEL_MIN и не шире 60% окна — разделу слева должно остаться место. */
 export function setCorePanelWidth(width: number) {

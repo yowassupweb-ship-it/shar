@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  AlertCircle, ChevronDown, CheckSquare, File, Folder, Hand, History, Image as ImageIcon, ImagePlus, LayoutGrid, Maximize, MessageSquare,
+  AlertCircle, Blocks, Copy, ChevronDown, LayoutTemplate, CheckSquare, File, Folder, Hand, History, Image as ImageIcon, ImagePlus, LayoutGrid, Maximize, MessageSquare,
   LoaderCircle, Minus, MousePointer2, Plus, Redo2, Search, StickyNote, Undo2, Wand2, X,
 } from 'lucide-react';
 import { CoreContour } from '@/shared/ui/CoreIcon';
@@ -16,9 +16,14 @@ import { boardId, emptyBoard, normalizeBoard, type BoardEdge, type BoardNode, ty
 import { FileNodeView, FolderNodeView, ImageNodeView, ModelNodeView, NoteNodeView, PromptNodeView, TaskNodeView, type NodeActions } from './CanvasNodes';
 import { studioApi, type StudioImage, type StudioMark, type StudioRef, type StudioRunBlock, type StudioAgent, type StudioState } from './api';
 import { connectBoardEdge, edgePoints, fitBoard, focusBoardNode, isLinkSource, linkCurve, NODE_WIDTH as W, worldPoint, zoomBetween, type LinkSource, type LinkTarget, type Point } from './boardGeometry';
-import { boardSaveStatus, cacheServerBoard, flushBoardSave, readBoardCache, readBoardDoc, readBoardView, scheduleBoardSave, storeBoardView, watchBoardSave } from './boardStorage';
+import { boardSaveError, boardSaveStatus, cacheServerBoard, flushBoardSave, readBoardCache, readBoardDoc, readBoardView, scheduleBoardSave, storeBoardView, watchBoardSave } from './boardStorage';
 import { useCanvasInteractions } from './useCanvasInteractions';
 import { FindNodeSheet } from './FindNodeSheet';
+import { arrangeNodes } from './boardLayout';
+import { orderedCards, restoreLayout, wouldLoop } from './boardWorkflow';
+import { resolvePrompt, type StudioTemplate } from './promptTemplates';
+
+const TemplateSheet = lazyComponent(() => import('./TemplateSheet'));
 
 const FilePicker = lazyComponent(() => import('./EntityPickers').then(({ FilePicker }) => ({ default: FilePicker })));
 const TaskPicker = lazyComponent(() => import('./EntityPickers').then(({ TaskPicker }) => ({ default: TaskPicker })));
@@ -28,8 +33,6 @@ const EMPTY_MODELS: StudioAgent['models'] = [];
 const NO_EDGES: BoardEdge[] = [];
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const stored = (key: string) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
-const replaceVars = (text: string, values?: Record<string, string>) =>
-  text.replace(/\{\{\s*([^{}]{1,60}?)\s*\}\}/g, (_all, name: string) => values?.[name.trim()] ?? '');
 
 export interface RunInput {
   prompt: string;
@@ -43,6 +46,9 @@ export interface RunInput {
   /** Чат цепочки: следующий вариант продолжает ту же переписку с памятью. */
   threadId?: string;
 }
+
+const MAX_BOARD_NODES = 200;
+const MAX_BOARD_EDGES = 400;
 
 interface CanvasDefaults { model: string; effort: string }
 
@@ -113,8 +119,8 @@ function historyBoard(runs: StudioRunBlock[], defaults: CanvasDefaults): StudioB
 }
 
 /**
- * На доске всегда остаются все запуски: если раскладка потерялась, очистилась
- * или пришла с другого устройства — блоки и промпты возвращаются из истории.
+ * Если раскладка потерялась, очистилась или пришла с другого устройства,
+ * дополняем её блоками и промптами из истории в пределах ёмкости доски.
  * Запуски с одинаковым промптом считаются одной задачей и одной цепочкой.
  */
 function mergeRuns(board: StudioBoard, runs: StudioRunBlock[], defaults: CanvasDefaults): { board: StudioBoard; changed: boolean } {
@@ -139,6 +145,7 @@ function mergeRuns(board: StudioBoard, runs: StudioRunBlock[], defaults: CanvasD
 
   const baseX = nodes.length ? Math.max(...nodes.map((n) => n.x + W[n.kind])) + 140 : 80;
   let created = 0;
+  let updatedExisting = false;
   for (const group of runGroups(missing)) {
     const existingIndex = chainByPrompt.get(promptKey(group.prompt));
     if (existingIndex !== undefined) {
@@ -146,15 +153,19 @@ function mergeRuns(board: StudioBoard, runs: StudioRunBlock[], defaults: CanvasD
       if (existing.kind === 'model') {
         const ids = Array.from(new Set([...(existing.runIds ?? (existing.runId ? [existing.runId] : [])), ...group.runs.map((r) => r.id)]));
         nodes[existingIndex] = { ...existing, runIds: ids, activeRunId: group.runs[group.runs.length - 1].id };
+        updatedExisting = true;
       }
       continue;
     }
+    // На заполненной доске недостающие цепочки остаются доступны из истории.
+    if (nodes.length + 2 > MAX_BOARD_NODES || edges.length + 1 > MAX_BOARD_EDGES) continue;
     const chain = chainNodes(group.prompt, group.runs, defaults, baseX + (created % 3) * 560, 120 + Math.floor(created / 3) * 800);
     nodes.push(chain.prompt, chain.model);
     edges.push(...chain.edges);
     chainByPrompt.set(promptKey(group.prompt), nodes.length - 1);
     created += 1;
   }
+  if (!created && !updatedExisting) return { board, changed: false };
   return { board: { ...board, nodes, edges }, changed: true };
 }
 
@@ -168,7 +179,8 @@ function useNodeActions(handlers: NodeActions): NodeActions {
   return actions;
 }
 
-export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, onOpenImage, onSaveMarks, onImageAdded, onRate, onFavorite, onRefresh, boardId: boardKey, boardTitle, mergeHistory, onOpenBoards }: {
+export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRefineSeed, onOpenImage, onSaveMarks, onImageAdded, onRate, onFavorite, onRefresh, boardId: boardKey, boardTitle, mergeHistory, onOpenBoards, onRecover }: {
+  listMode: boolean;
   state: StudioState;
   runs: StudioRunBlock[];
   startRun: (input: RunInput) => Promise<StudioRunBlock>;
@@ -185,10 +197,12 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   /** Только главная доска подхватывает все запуски из истории; у остальных своя раскладка. */
   mergeHistory: boolean;
   onOpenBoards: () => void;
+  onRecover: (id: string) => Promise<boolean>;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const wires = useRef<SVGGElement>(null);
   const draftWire = useRef<SVGPathElement>(null);
   const gridPattern = useId();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -200,6 +214,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [usingCachedBoard, setUsingCachedBoard] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [shouldFit, setShouldFit] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -208,9 +223,10 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const [selected, setSelected] = useState<{ type: 'node' | 'edge'; id: string } | null>(null);
   const [panel, setPanel] = useState<'history' | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [addMenu, setAddMenu] = useState<HTMLElement | null>(null);
-  const [nodeMenu, setNodeMenu] = useState<{ nodeId: string; element: HTMLElement } | null>(null);
+  const [nodeMenu, setNodeMenu] = useState<{ nodeId: string; element: HTMLElement; addVariable?: () => void } | null>(null);
   const [galleryPick, setGalleryPick] = useState<null | { mode: 'new' | 'replace' | 'attach'; nodeId?: string }>(null);
   const [filePick, setFilePick] = useState<null | { folderOnly: boolean }>(null);
   const [taskPick, setTaskPick] = useState<null | { folderOnly: boolean }>(null);
@@ -229,6 +245,12 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const imagesById = useMemo(() => new Map(state.images.map((image) => [image.id, image])), [state.images]);
   const runsById = useMemo(() => new Map(runs.map((run) => [run.id, run])), [runs]);
   const nodesById = useMemo(() => new Map(board.nodes.map((node) => [node.id, node])), [board.nodes]);
+  const displayNodes = useMemo(() => listMode ? orderedCards(board.nodes, board.edges) : board.nodes, [board.nodes, board.edges, listMode]);
+  const targetsByPrompt = useMemo(() => {
+    const targets = new Map<string, string>();
+    for (const edge of board.edges) if (edge.kind === 'prompt' && !targets.has(edge.from)) targets.set(edge.from, edge.to);
+    return targets;
+  }, [board.edges]);
   const edgesByTarget = useMemo(() => {
     const index = new Map<string, BoardEdge[]>();
     for (const edge of board.edges) {
@@ -247,6 +269,10 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   const selectedNode = selected?.type === 'node' ? nodesById.get(selected.id) : undefined;
   const selectedRun = selectedNode?.kind === 'model' ? activeOf(selectedNode) : undefined;
   const chatThread = selectedRun?.threadId || runs[0]?.threadId || state.threadId;
+  function showRunInCore(run?: StudioRunBlock) {
+    if (!run) { if (chatThread) openCorePanel(chatThread); return; }
+    openCorePanel(run.threadId, { messageId: run.agentMessage?.id || run.agentMessageId || run.id, fallbackId: run.id });
+  }
 
   const replaceBoard = useCallback((next: StudioBoard) => {
     boardRef.current = next;
@@ -259,6 +285,10 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     const prev = boardRef.current;
     const next = fn(prev);
     if (next === prev) return;
+    if (next.nodes.length > MAX_BOARD_NODES || next.edges.length > MAX_BOARD_EDGES) {
+      showToast(`Лимит доски — ${MAX_BOARD_NODES} блоков и ${MAX_BOARD_EDGES} связей. Создайте ещё одну доску.`, 'info');
+      return;
+    }
     if (history && mounted.current) {
       setPast((items) => [...items.slice(-49), prev]);
       setFuture([]);
@@ -279,6 +309,15 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       showToast(source.kind === 'prompt' ? 'Выберите вход «Промпт»' : 'Выберите вход «Изображение»', 'info');
       return;
     }
+    const edges = boardRef.current.edges;
+    if (source.kind === 'model' && wouldLoop(edges, source.id, target.id)) {
+      showToast('Такое соединение замкнёт цепочку', 'info');
+      return;
+    }
+    if (target.port === 'image' && edges.filter((edge) => edge.to === target.id && edge.kind !== 'prompt').length >= 6) {
+      showToast('Можно подключить до шести изображений', 'info');
+      return;
+    }
     mutate((current) => {
       const edges = connectBoardEdge(current.edges, source, target, boardId('e'));
       return edges === current.edges ? current : { ...current, edges };
@@ -290,7 +329,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     storeBoardView(boardKey, view);
   }, [boardKey]);
   const { viewRef, setView, trackTouch, beginPan, beginDrag, beginWire, stopGesture } = useCanvasInteractions({
-    canvas: wrap, world: stage, grid, draftWire, onViewEnd: keepView, onNodeMove: moveNode, onLink: finishLink,
+    canvas: wrap, world: stage, wires, grid, draftWire, onViewEnd: keepView, onNodeMove: moveNode, onLink: finishLink,
   });
 
   const watchSave = useCallback((listener: () => void) => watchBoardSave(boardKey, listener), [boardKey]);
@@ -309,11 +348,13 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setLoadError('');
     void (async () => {
       let serverBoard: StudioBoard | null = null;
+      let revision = cached?.revision;
       let savedLayout = false;
       let offline = false;
       try {
         if (boardKey !== 'local') {
           const doc = await readBoardDoc(boardKey);
+          revision = doc.updatedAt;
           serverBoard = normalizeBoard(doc.board);
           savedLayout = Boolean(serverBoard.nodes.length || serverBoard.edges.length || doc.createdAt !== doc.updatedAt);
         }
@@ -329,7 +370,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       const merged = mergeHistory ? mergeRuns(next, runs, defaults) : { board: next, changed: false };
       const personalView = readBoardView(boardKey);
       boardRef.current = merged.board;
-      cacheServerBoard(boardKey, merged.board);
+      cacheServerBoard(boardKey, merged.board, revision);
       initialized.current = true;
       setBoard(merged.board);
       setView(personalView ?? next.view, false);
@@ -337,8 +378,8 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       setUsingCachedBoard(offline);
       setLoaded(true);
       setShouldFit(!personalView && (!saved || (wrap.current?.clientWidth ?? Infinity) < 600));
-      if (!offline && (merged.changed || (!saved && mergeHistory && runs.length))) scheduleBoardSave(boardKey, merged.board);
-      else if (!offline && cached?.dirty) void flushBoardSave(boardKey);
+      // Открытие истории само по себе не перезаписывает раскладку.
+      if (!offline && cached?.dirty) void flushBoardSave(boardKey);
     })();
     return () => { alive = false; };
   }, [boardKey, loadAttempt, setView]);
@@ -357,8 +398,14 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       storeBoardView(boardKey, viewRef.current);
       void flushBoardSave(boardKey);
     }
+    const onHidden = () => { if (document.hidden) flush(); };
+    const retry = () => { if (boardSaveStatus(boardKey) === 'error') flush(); };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('online', retry);
     window.addEventListener('pagehide', flush);
     return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('online', retry);
       window.removeEventListener('pagehide', flush);
       flush();
     };
@@ -396,32 +443,70 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   }, [loaded, refineSeed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Навигация по холсту ──────────────────────────────────────────────────
+  const measureHeights = useCallback(() => new Map(Array.from(
+    stage.current?.querySelectorAll<HTMLElement>('[data-studio-node]') ?? [],
+    (node) => [node.dataset.studioNode!, node.offsetHeight],
+  )), []);
+
   const fitView = useCallback(() => {
     const element = wrap.current;
     if (!element) return;
     const width = element.clientWidth;
-    const heights = new Map(Array.from(stage.current?.querySelectorAll<HTMLElement>('[data-studio-node]') ?? [],
-      (node) => [node.dataset.studioNode!, node.offsetHeight]));
+    const heights = measureHeights();
     const fitted = fitBoard(boardRef.current.nodes, { width, height: element.clientHeight }, heights, width < 600);
     if (fitted) setView(fitted);
-  }, [setView]);
+  }, [measureHeights, setView]);
+
+  function arrange() {
+    const current = boardRef.current;
+    const nodes = arrangeNodes(current.nodes, current.edges, measureHeights(), W);
+    if (nodes.some((n) => Math.abs(n.x) > 50000 || Math.abs(n.y) > 50000)) {
+      showToast('Цепочка слишком длинная для автоматической раскладки', 'info');
+      return;
+    }
+    if (nodes.some((n, i) => n.x !== current.nodes[i].x || n.y !== current.nodes[i].y)) {
+      mutate((prev) => ({ ...prev, nodes }));
+    }
+    window.requestAnimationFrame(fitView);
+  }
 
   const focusNode = useCallback((id: string) => {
     const element = wrap.current;
     const node = boardRef.current.nodes.find((item) => item.id === id);
     if (!element || !node) return;
+    if (listMode) {
+      setSelected({ type: 'node', id });
+      window.requestAnimationFrame(() => {
+        const card = stage.current?.querySelector<HTMLElement>(`[data-studio-node="${CSS.escape(id)}"]`);
+        if (card && stage.current) stage.current.scrollTop = Math.max(0, card.offsetTop - 12);
+      });
+      return;
+    }
     const content = stage.current?.querySelector<HTMLElement>(`[data-studio-node="${CSS.escape(id)}"]`);
     setView(focusBoardNode(node, { width: element.clientWidth, height: element.clientHeight }, content?.offsetHeight, viewRef.current.zoom));
     setSelected({ type: 'node', id });
-  }, [setView, viewRef]);
+  }, [listMode, setView, viewRef]);
+
+  const previousMode = useRef(listMode);
+  useLayoutEffect(() => {
+    if (previousMode.current === listMode) return;
+    previousMode.current = listMode;
+    stopGesture();
+    if (stage.current) stage.current.scrollTop = 0;
+    setTool('select');
+    setLinkSource(null);
+    if (selectedNode) focusNode(selectedNode.id);
+    else if (!listMode) fitView();
+  }, [listMode, stopGesture, selectedNode, focusNode, fitView]);
 
   useLayoutEffect(() => {
     if (!loaded || !shouldFit || !wrap.current?.clientWidth) return;
     setShouldFit(false);
     const first = boardRef.current.nodes[0];
+    if (listMode) return;
     if (wrap.current.clientWidth < 600 && first) focusNode(first.id);
     else fitView();
-  }, [loaded, shouldFit, focusNode, fitView]);
+  }, [loaded, shouldFit, focusNode, fitView, listMode]);
 
   function zoomAt(factor: number) {
     const element = wrap.current;
@@ -431,7 +516,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   }
 
   function canvasDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!loaded || (event.target as Element).closest('[data-canvas-ui]')) return;
+    if (listMode || !loaded || !event.currentTarget.contains(event.target as Node) || (event.target as Element).closest('[data-canvas-ui]')) return;
     if (trackTouch(event)) { event.stopPropagation(); return; }
     const canGrab = !(event.target as Element).closest('button,input,textarea,select,a,[contenteditable="true"],[data-no-drag]');
     if (!canGrab || (event.button !== 1 && (event.button !== 0 || (tool !== 'hand' && !spaceRef.current)))) return;
@@ -442,7 +527,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   }
 
   function canvasDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!loaded || event.button !== 0 || (event.target as Element).closest('[data-canvas-ui],[data-studio-node],.nst-edge')) return;
+    if (listMode || !loaded || !event.currentTarget.contains(event.target as Node) || event.button !== 0 || (event.target as Element).closest('[data-canvas-ui],[data-studio-node],.nst-edge')) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
     setSelected(null);
@@ -462,7 +547,13 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       if (key === 'y' || event.shiftKey) redo(); else undo();
       return;
     }
+    if (shortcut && event.code === 'KeyD' && selectedNode) {
+      event.preventDefault();
+      duplicateNode(selectedNode);
+      return;
+    }
     if (shortcut || event.altKey) return;
+    if (listMode && !['delete', 'backspace', 'escape'].includes(key)) return;
     if (event.code === 'Space' && !target.closest('button,a')) {
       event.preventDefault();
       spaceRef.current = true;
@@ -506,7 +597,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setPast(past.slice(0, -1));
     const current = boardRef.current;
     setFuture((f) => [current, ...f].slice(0, 50));
-    replaceBoard(prev);
+    replaceBoard(restoreLayout(prev, current));
   }
   function redo() {
     if (!future.length) return;
@@ -514,7 +605,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setFuture(future.slice(1));
     const current = boardRef.current;
     setPast((p) => [...p.slice(-49), current]);
-    replaceBoard(next);
+    replaceBoard(restoreLayout(next, current));
   }
 
   const viewCenter = useCallback(() => {
@@ -572,17 +663,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setSelected({ type: 'node', id: node.id });
   };
 
-  const addModelNode = (at = viewCenter()) => {
-    const prompt: PromptBoardNode = { id: boardId('p'), kind: 'prompt', x: at.x - 430, y: at.y - 40, text: '' };
-    const model: ModelBoardNode = { id: boardId('m'), kind: 'model', x: at.x, y: at.y, model: defaults.model, effort: defaults.effort, aspect: '', useStyle: true };
-    mutate((b) => ({
-      ...b,
-      nodes: [...b.nodes, prompt, model],
-      edges: [...b.edges, { id: boardId('e'), from: prompt.id, to: model.id, kind: 'prompt', toPort: 'prompt' }],
-    }));
-    focusNode(prompt.id);
-    setFocusId(prompt.id);
-  };
+  const addModelNode = () => insertChain();
 
   const addImageNode = (image: StudioImage, at = viewCenter(), attachTo?: string) => {
     const node: ImageBoardNode = { id: boardId('i'), kind: 'image', x: at.x, y: at.y, imageId: image.id, label: image.name || undefined };
@@ -613,26 +694,58 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     setSelected(null);
   }
 
+  function insertChain(template?: StudioTemplate, source?: ModelBoardNode) {
+    if (boardRef.current.nodes.length > 198) { showToast('На этой доске нет места для пары блоков', 'info'); return; }
+    const current = boardRef.current;
+    const incoming = source ? current.edges.filter((edge) => edge.to === source.id) : [];
+    const linked = current.nodes.find((node) => node.id === incoming.find((e) => e.kind === 'prompt')?.from);
+    const original = linked?.kind === 'prompt' ? linked : undefined;
+    const heights = measureHeights();
+    const at = viewCenter();
+    const x = Math.round(at.x - 260);
+    let y = Math.round(at.y);
+    // Новая пара не перекрывает уже размещённые результаты.
+    for (const n of [...current.nodes].sort((a, b) => a.y - b.y)) {
+      if (n.x > x + 950 || n.x + W[n.kind] < x - 60) continue;
+      const bottom = n.y + (heights.get(n.id) || 380);
+      if (bottom + 56 > y && n.y < y + 580) y = bottom + 56;
+    }
+    const prompt: PromptBoardNode = {
+      id: boardId('p'), kind: 'prompt', x, y, title: template?.title ?? original?.title,
+      text: template?.text ?? original?.text ?? source?.prompt ?? '', values: { ...(template?.values ?? original?.values) },
+    };
+    const model: ModelBoardNode = {
+      id: boardId('m'), kind: 'model', x: x + 430, y,
+      model: source?.model || defaults.model, effort: source?.effort ?? defaults.effort,
+      aspect: template?.aspect ?? source?.aspect ?? '', useStyle: true, refs: source?.refs?.slice(),
+    };
+    const edges: BoardEdge[] = [
+      { id: boardId('e'), kind: 'prompt', from: prompt.id, to: model.id, toPort: 'prompt' },
+      ...incoming.filter((edge) => edge.kind !== 'prompt').map((edge) => ({ ...edge, id: boardId('e'), to: model.id })),
+    ];
+    mutate((b) => ({ ...b, nodes: [...b.nodes, prompt, model], edges: [...b.edges, ...edges] }));
+    window.requestAnimationFrame(() => {
+      const area = wrap.current;
+      if (!area || !mounted.current) return;
+      if (listMode || area.clientWidth < 700) focusNode(prompt.id);
+      else {
+        const view = fitBoard([prompt, model], { width: area.clientWidth, height: area.clientHeight }, measureHeights(), false);
+        if (view) setView(view);
+        setSelected({ type: 'node', id: prompt.id });
+      }
+    });
+  }
+
+  function insertTemplate(template: StudioTemplate) {
+    setTemplatesOpen(false);
+    insertChain(template);
+  }
+
   function duplicateNode(node: BoardNode) {
-    if (node.kind === 'prompt') addPromptNode({ x: node.x + 40, y: node.y + 40 }, node.text);
-    else if (node.kind === 'note') addNoteNode({ x: node.x + 40, y: node.y + 40 }, node.noteId ? { noteId: node.noteId, title: node.title || '', snippet: node.snippet, updatedAt: node.updatedAt } : undefined);
-    else if (node.kind === 'file' || node.kind === 'task' || node.kind === 'folder') {
-      const copy = { ...node, id: boardId(node.kind === 'file' ? 'f' : node.kind === 'task' ? 't' : 'd'), x: node.x + 40, y: node.y + 40 };
-      mutate((b) => ({ ...b, nodes: [...b.nodes, copy] }));
-      setSelected({ type: 'node', id: copy.id });
-    }
-    else if (node.kind === 'image') {
-      const copy: ImageBoardNode = { ...node, id: boardId('i'), x: node.x + 40, y: node.y + 40 };
-      mutate((b) => ({ ...b, nodes: [...b.nodes, copy] }));
-      setSelected({ type: 'node', id: copy.id });
-    } else {
-      const copy: ModelBoardNode = {
-        ...node, id: boardId('m'), x: node.x + 80, y: node.y + 100,
-        runIds: undefined, activeRunId: undefined, runId: undefined, editParentId: undefined, prompt: undefined,
-      };
-      mutate((b) => ({ ...b, nodes: [...b.nodes, copy] }));
-      setSelected({ type: 'node', id: copy.id });
-    }
+    if (node.kind === 'model') { insertChain(undefined, node); return; }
+    const copy = { ...node, id: boardId(node.kind[0]), x: node.x + W[node.kind] + 56 };
+    mutate((b) => ({ ...b, nodes: [...b.nodes, copy] }));
+    focusNode(copy.id);
   }
 
   // ── запуск и окружение модели ────────────────────────────────────────────
@@ -640,7 +753,8 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     const b = boardRef.current;
     const edges = b.edges.filter((e) => e.to === node.id);
     const promptNode = b.nodes.find((n) => n.kind === 'prompt' && edges.some((e) => e.kind === 'prompt' && e.from === n.id)) as PromptBoardNode | undefined;
-    const prompt = promptNode ? replaceVars(promptNode.text, promptNode.values).trim() : '';
+    const resolved = resolvePrompt(promptNode?.text || '', promptNode?.values);
+    const prompt = resolved.text.trim();
     const inputs = edges
       .filter((e) => e.kind === 'image' || e.kind === 'chain')
       .map((edge) => {
@@ -657,20 +771,26 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         return null;
       })
       .filter((x): x is { edge: BoardEdge; image: StudioImage; parent: boolean } => Boolean(x));
-    return { prompt, promptNode, inputs };
+    return { prompt, promptNode, inputs, error: resolved.error, missingInput: edges.filter((e) => e.kind !== 'prompt').length > inputs.length };
   }
 
   async function execute(node: ModelBoardNode, comment = '') {
-    const { prompt, inputs } = inputsFor(node);
+    const { prompt, inputs, error, missingInput } = inputsFor(node);
+    if (error) { showToast(error, 'info'); return; }
+    if (missingInput) { showToast('Сначала дождитесь входного изображения или отключите его', 'info'); return; }
     if (!prompt) { showToast('Подключите промпт: потяните связь от узла «Промпт»', 'info'); return; }
     if (!agentOnline) { showToast('Нода не на связи — проверьте «Настройки → Ядро»', 'error'); return; }
-    if (starting.has(node.id)) return;
-    setStarting((s) => new Set(s).add(node.id));
+    if (starting.has(node.id) || chainOf(node).some((run) => run.status === 'working')) return;
     const editImage = node.editParentId ? imagesById.get(node.editParentId) : undefined;
-    const parent = editImage ?? inputs.find((i) => i.parent)?.image ?? null;
-    const imageRefs = inputs.filter((i) => !i.parent).map((i) => i.image.id).filter((id) => id !== parent?.id).slice(0, 6);
+    const original = node.editParentId && chainOf(node).find((run) => run.image?.id === node.editParentId)?.image;
+    const parent = editImage || original || inputs.find((i) => i.parent)?.image || null;
+    if (node.editParentId && parent?.id !== node.editParentId) { showToast('Исходник для правки недоступен', 'error'); return; }
+    const imageRefs = Array.from(new Set(inputs.map((i) => i.image.id).filter((id) => id !== parent?.id)));
+    if (imageRefs.length > 6) { showToast('Подключите до шести дополнительных изображений', 'info'); return; }
     const note = comment.trim();
     const finalPrompt = note ? `${prompt}\n\nЧто изменить в этом варианте: ${note}` : prompt;
+    if (finalPrompt.length > 4000) { showToast('Сократите запрос с комментарием до 4000 символов', 'info'); return; }
+    setStarting((s) => new Set(s).add(node.id));
     const chain = chainOf(node);
     const chainThread = chain.length ? chain[chain.length - 1].threadId : undefined;
     try {
@@ -682,13 +802,13 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         ...b,
         nodes: b.nodes.map((n) => (n.id === node.id && n.kind === 'model' ? {
           ...n,
-          runIds: [...(n.runIds ?? (n.runId ? [n.runId] : [])), run.id],
+          runIds: Array.from(new Set([...(n.runIds ?? (n.runId ? [n.runId] : [])), run.id])).slice(-60),
           activeRunId: run.id,
           editParentId: undefined,
           prompt: finalPrompt,
           runComments: { ...(n.runComments || {}), [run.id]: note },
         } : n)),
-      }));
+      }), false);
       if (mounted.current) focusNode(node.id);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Не получилось запустить', 'error');
@@ -887,9 +1007,11 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
 
   // ── действия узлов ───────────────────────────────────────────────────────
   const actions = useNodeActions({
+    focus: focusNode,
+    templates: () => setTemplatesOpen(true),
     select: (id) => setSelected((before) => before?.type === 'node' && before.id === id ? before : { type: 'node', id }),
     dragStart: (e, node) => {
-      if (!beginDrag(e, node, nodesById, board.edges)) return;
+      if (listMode || !beginDrag(e, node, nodesById, board.edges)) return;
       e.preventDefault();
       e.stopPropagation();
       wrap.current?.focus({ preventScroll: true });
@@ -897,7 +1019,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     },
     connectStart: (e, node) => {
       e.stopPropagation();
-      beginWire(e, node);
+      if (!listMode) beginWire(e, node);
     },
     connectPick: (node) => {
       if (isLinkSource(node)) setLinkSource((previous) => previous?.id === node.id ? null : { id: node.id, kind: node.kind });
@@ -905,9 +1027,14 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     connectTo: (id, port) => { if (linkSource) finishLink(linkSource, { id, port }); },
     reveal: (id, target) => {
       if (!wrap.current?.contains(target)) return;
+      if (listMode) {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
       const viewport = wrap.current.getBoundingClientRect();
       const bounds = target.getBoundingClientRect();
-      const dx = Math.max(12, Math.min(viewport.width - 12 - Math.min(bounds.width, viewport.width - 24), bounds.left - viewport.left)) - (bounds.left - viewport.left);
+      const margin = target.classList.contains('nst-sidechat') ? 22 : 12;
+      const dx = Math.max(margin, Math.min(viewport.width - margin - Math.min(bounds.width, viewport.width - margin * 2), bounds.left - viewport.left)) - (bounds.left - viewport.left);
       const dy = Math.max(58, Math.min(viewport.height - 65 - Math.min(bounds.height, viewport.height - 123), bounds.top - viewport.top)) - (bounds.top - viewport.top);
       if (dx || dy) {
         const view = viewRef.current;
@@ -915,7 +1042,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       }
       setSelected((before) => before?.type === 'node' && before.id === id ? before : { type: 'node', id });
     },
-    menu: (e, node) => setNodeMenu({ nodeId: node.id, element: e.currentTarget as HTMLElement }),
+    menu: (e, node, addVariable) => setNodeMenu({ nodeId: node.id, element: e.currentTarget as HTMLElement, addVariable }),
     updatePrompt: (id, text) => mutate((b) => ({ ...b, nodes: b.nodes.map((n) => (n.id === id && n.kind === 'prompt' ? { ...n, text } : n)) }), false),
     setNote: (id, note) => mutate((b) => ({ ...b, nodes: b.nodes.map((n) => (n.id === id && n.kind === 'note' ? { ...n, noteId: note.id, title: note.title, snippet: note.snippet, updatedAt: note.updatedAt ?? undefined } : n)) }), false),
     updatePromptValue: (id, name, value) => mutate((b) => ({
@@ -935,7 +1062,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
     favorite: (image) => onFavorite(image),
     openImage: onOpenImage,
     saveMarks: (image, marks) => onSaveMarks(image, marks),
-    chat: (threadId) => openCorePanel(threadId),
+    chat: showRunInCore,
     replaceImage: (node) => askFile('replace', node.id),
     pickImage: (node) => pickGallery('replace', node.id),
   });
@@ -943,7 +1070,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
   // ── история и проверка ───────────────────────────────────────────────────
 
   return (
-    <div className="nst-canvas-wrap" ref={wrap} data-tool={tool} data-space={space || undefined}
+    <div className="nst-canvas-wrap" ref={wrap} data-list={listMode || undefined} data-overview={!listMode && zoom < 0.62 || undefined} data-tool={tool} data-space={space || undefined}
       data-link-port={linkSource ? (linkSource.kind === 'prompt' ? 'prompt' : 'image') : undefined}
       onPointerDownCapture={canvasDownCapture} onPointerDown={canvasDown} onKeyDown={canvasKey}
       onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} tabIndex={0} aria-label="Холст доски">
@@ -962,8 +1089,9 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         </div>
       )}
 
-      <div className="nst-world" ref={stage}>
-        <svg className="nst-edges" width="1" height="1" aria-hidden="true">
+      {/* Связи рисуются в экранных пикселях. Масштаб HTML-слоя растеризует тонкие линии. */}
+      <svg className="nst-edges" width="100%" height="100%" aria-hidden="true">
+        <g ref={wires}>
           {board.edges.map((edge) => {
             const points = edgePoints(edge, nodesById.get(edge.from), nodesById.get(edge.to));
             if (!points) return null;
@@ -981,19 +1109,23 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
                 <path className="nst-edge-line" data-edge-curve="" d={d} />
                 {isSelected && (
                   <g className="nst-edge-del" transform={`translate(${x} ${y})`} onPointerDown={(e) => { e.stopPropagation(); removeEdge(edge.id); }}>
-                    <circle r="10" />
-                    <path d="M -3.5 -3.5 L 3.5 3.5 M -3.5 3.5 L 3.5 -3.5" />
+                    <g style={{ transform: 'scale(var(--nst-inverse-zoom, 1))' }}>
+                      <circle r="10" />
+                      <path d="M -3.5 -3.5 L 3.5 3.5 M -3.5 3.5 L 3.5 -3.5" />
+                    </g>
                   </g>
                 )}
               </g>
             );
           })}
           <path ref={draftWire} className="nst-edge-temp" style={{ display: 'none' }} />
-        </svg>
+        </g>
+      </svg>
 
-        {board.nodes.map((node) => {
+      <div className="nst-world" ref={stage}>
+        {displayNodes.map((node) => {
           if (node.kind === 'prompt') {
-            return <PromptNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} focus={focusId === node.id} />;
+            return <PromptNodeView key={node.id} node={node} modelId={targetsByPrompt.get(node.id)} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} focus={focusId === node.id} />;
           }
           if (node.kind === 'note') {
             return <NoteNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} focus={focusId === node.id} />;
@@ -1039,7 +1171,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
         {loaded && (
           <div className="nst-canvas-top-actions">
             {saveStatus === 'error' ? (
-              <button type="button" className="nst-tool-btn nst-save-error" onClick={() => void flushBoardSave(boardKey)} aria-label="Повторить сохранение доски" title="Повторить сохранение доски">
+              <button type="button" className="nst-tool-btn nst-save-error" onClick={() => void flushBoardSave(boardKey)} aria-label="Повторить сохранение доски" title={boardSaveError(boardKey) || "Повторить сохранение доски"}>
                 <AlertCircle size={15} aria-hidden="true" /><span>Повторить сохранение</span>
               </button>
             ) : (saveStatus === 'pending' || saveStatus === 'saving') && (
@@ -1047,7 +1179,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
             )}
             <button type="button" className="nst-tool-btn" aria-label="Найти блок" title="Найти блок (Ctrl+F)" onClick={() => setFindOpen(true)}><Search size={16} aria-hidden="true" /></button>
             <button type="button" className="nst-tool-btn" onClick={() => setPanel('history')} aria-label="История" title="История"><History size={15} aria-hidden="true" /><span>История</span></button>
-            {chatThread && <button type="button" className="nst-tool-btn" onClick={() => openCorePanel(chatThread)} aria-label="Чат агента" title="Чат агента"><MessageSquare size={15} aria-hidden="true" /><span>Чат</span></button>}
+            {chatThread && <button type="button" className="nst-tool-btn" onClick={() => showRunInCore(selectedRun)} aria-label="Чат агента" title="Чат агента"><MessageSquare size={15} aria-hidden="true" /><span>Чат</span></button>}
           </div>
         )}
       </div>
@@ -1071,20 +1203,23 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
       )}
 
       {loaded && <div className="nst-toolbar" role="group" aria-label="Инструменты доски" data-canvas-ui="">
-        <button type="button" className="nst-tool nst-tool-mode" aria-pressed={tool === 'select'} aria-label="Выбор" title="Выбор (V)" onClick={() => setTool('select')}><MousePointer2 size={16} /></button>
+        {!listMode && <><button type="button" className="nst-tool nst-tool-mode" aria-pressed={tool === 'select'} aria-label="Выбор" title="Выбор (V)" onClick={() => setTool('select')}><MousePointer2 size={16} /></button>
         <button type="button" className="nst-tool nst-tool-mode" aria-pressed={tool === 'hand'} aria-label="Рука" title="Рука (H, или пробел)" onClick={() => setTool('hand')}><Hand size={16} /></button>
-        <span className="nst-tool-sep" />
+        <span className="nst-tool-sep" /></>}
         <button type="button" className="nst-tool" aria-label="Добавить узел" title="Добавить узел" data-primary="" onClick={(e) => setAddMenu(e.currentTarget)}><Plus size={17} /><span>Добавить</span></button>
+        <button type="button" className="nst-tool nst-tool-template" aria-label="Шаблоны" title="Шаблоны" onClick={() => setTemplatesOpen(true)}><LayoutTemplate size={16} /><span>Шаблоны</span></button>
         <button type="button" className="nst-tool nst-tool-note" aria-label="Заметка" title="Добавить заметку" onClick={() => addNoteNode()}><StickyNote size={16} /></button>
         <button type="button" className="nst-tool" aria-label="Отменить" title="Отменить (Ctrl+Z)" disabled={!past.length} onClick={undo}><Undo2 size={16} /></button>
         <button type="button" className="nst-tool" aria-label="Повторить" title="Повторить (Ctrl+Shift+Z)" disabled={!future.length} onClick={redo}><Redo2 size={16} /></button>
-        <span className="nst-tool-sep" />
-        <button type="button" className="nst-tool" aria-label="Уменьшить" title="Уменьшить" onClick={() => zoomAt(1 / 1.2)}><Minus size={16} /></button>
+        {!listMode && <><span className="nst-tool-sep" />
+        <button type="button" className="nst-tool" aria-label="Упорядочить" title="Упорядочить блоки" disabled={board.nodes.length < 2} onClick={arrange}><Blocks size={16} /></button>
+        <button type="button" className="nst-tool nst-zoom-step" aria-label="Уменьшить" title="Уменьшить" onClick={() => zoomAt(1 / 1.2)}><Minus size={16} /></button>
         <button type="button" className="nst-zoom" aria-label="Сбросить масштаб" title="Сбросить масштаб (1)" onClick={() => zoomAt(1 / viewRef.current.zoom)}>{Math.round(zoom * 100)}%</button>
-        <button type="button" className="nst-tool" aria-label="Увеличить" title="Увеличить" onClick={() => zoomAt(1.2)}><Plus size={16} /></button>
-        <button type="button" className="nst-tool" aria-label="Показать всё" title="Показать всё (0)" onClick={fitView}><Maximize size={16} /></button>
+        <button type="button" className="nst-tool nst-zoom-step" aria-label="Увеличить" title="Увеличить" onClick={() => zoomAt(1.2)}><Plus size={16} /></button>
+        <button type="button" className="nst-tool" aria-label="Показать всё" title="Показать всё (0)" onClick={fitView}><Maximize size={16} /></button></>}
       </div>}
 
+      {templatesOpen && <TemplateSheet onClose={() => setTemplatesOpen(false)} onPick={insertTemplate} />}
       {findOpen && <FindNodeSheet nodes={board.nodes} onClose={() => setFindOpen(false)} onOpen={(id) => {
         setFindOpen(false);
         focusNode(id);
@@ -1117,10 +1252,11 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
           (node.kind === 'prompt' && board.edges.some((e) => e.from === node.id && board.nodes.find((n) => n.id === e.to)?.kind === 'model'));
         return (
           <Menu anchor={{ element: nodeMenu.element, align: 'end', side: 'below' }} onClose={() => setNodeMenu(null)} label="Действия с узлом" compact>
-            <MenuItem icon={<Plus size={15} />} onSelect={() => { setNodeMenu(null); duplicateNode(node); }}>Дублировать</MenuItem>
+            {nodeMenu.addVariable && <MenuItem icon={<Plus size={15} />} onSelect={() => { setNodeMenu(null); nodeMenu.addVariable?.(); }}>Добавить переменную</MenuItem>}
+            <MenuItem icon={<Copy size={15} />} onSelect={() => { setNodeMenu(null); duplicateNode(node); }}>{node.kind === 'model' ? 'Копировать цепочку' : 'Дублировать'}</MenuItem>
             {node.kind === 'model' && run?.image && <MenuItem icon={<Wand2 size={15} />} onSelect={() => { setNodeMenu(null); refineNode(node); }}>Доработать</MenuItem>}
             {node.kind === 'model' && run?.image && <MenuItem icon={<ImageIcon size={15} />} onSelect={() => { setNodeMenu(null); onOpenImage(run.image!.id); }}>Сведения о картинке</MenuItem>}
-            {node.kind === 'model' && run && <MenuItem icon={<MessageSquare size={15} />} onSelect={() => { setNodeMenu(null); openCorePanel(run.threadId); }}>Чат агента</MenuItem>}
+            {node.kind === 'model' && run && <MenuItem icon={<MessageSquare size={15} />} onSelect={() => { setNodeMenu(null); showRunInCore(run); }}>Чат агента</MenuItem>}
             {!locked && <MenuItem icon={<X size={15} />} tone="danger" onSelect={() => { setNodeMenu(null); removeNode(node.id); }}>Убрать с доски</MenuItem>}
           </Menu>
         );
@@ -1128,7 +1264,7 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
 
       {panel === 'history' && (
         <HistoryPanel runs={runs} onClose={() => setPanel(null)} onOpen={openHistoryRun}
-          onChat={() => chatThread && openCorePanel(chatThread)} />
+          onChat={() => showRunInCore(selectedRun)} />
       )}
 
       {galleryPick && (
@@ -1169,8 +1305,16 @@ export function StudioCanvas({ state, runs, startRun, refineSeed, onRefineSeed, 
 
       <input ref={fileInput} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; void uploadFile(file); }} />
 
-      {loaded && usingCachedBoard && saveStatus !== 'saved' && <div className="nst-canvas-note" role="status">Открыта локальная копия доски</div>}
-      {loaded && !usingCachedBoard && !agentOnline && <div className="nst-canvas-note" role="status">{agent ? 'Агент не на связи. Проверьте «Настройки → Ядро».' : 'Для генерации подключите GPT в «Настройки → Ядро».'}</div>}
+      {loaded && saveStatus === 'conflict' ? (
+        <div className="nst-recover" data-canvas-ui="" role="alert">
+          <span>На сервере другая версия. Сохраните свои изменения отдельно.</span>
+          <button type="button" className="nx-primary" disabled={recovering} onClick={async () => {
+            setRecovering(true);
+            try { await onRecover(boardKey); } finally { if (mounted.current) setRecovering(false); }
+          }}>{recovering ? 'Сохраняю…' : 'Сохранить копию'}</button>
+        </div>
+      ) : loaded && usingCachedBoard && saveStatus !== 'saved' && <div className="nst-canvas-note" role="status">Открыта локальная копия доски</div>}
+      {loaded && saveStatus !== 'conflict' && !usingCachedBoard && !agentOnline && <div className="nst-canvas-note" role="status">{agent ? 'Агент не на связи. Проверьте «Настройки → Ядро».' : 'Для генерации подключите GPT в «Настройки → Ядро».'}</div>}
     </div>
   );
 }

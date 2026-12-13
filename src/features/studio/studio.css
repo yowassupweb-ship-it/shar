@@ -242,8 +242,8 @@
 
 /* ── Метки правок ─────────────────────────────────────────────────────────── */
 
-.nx-sheet-wide { width: min(900px, 100%); max-height: min(760px, 90dvh); }
-@media (max-width: 759.98px) { .nx-sheet-wide { max-height: 100%; } }
+.nx-sheet.nx-sheet-wide { width: min(900px, 100%); max-height: min(760px, 90dvh); }
+@media (max-width: 759.98px) { .nx-sheet.nx-sheet-wide { max-height: 100%; } }
 
 .nst-marks { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-3); align-items: start; }
 .nst-marks-stage { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
@@ -331,7 +331,8 @@
 .nst-canvas-wrap[data-gesture] .nst-canvas-grid, .nst-canvas-wrap[data-gesture] .nst-node-head { cursor: grabbing; }
 .nst-canvas-wrap[data-tool="hand"] .nst-node, .nst-canvas-wrap[data-space] .nst-node { cursor: grab; }
 .nst-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
-.nst-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.nst-edges { position: absolute; inset: 0; overflow: hidden; pointer-events: none; shape-rendering: geometricPrecision; }
+.nst-edge-line, .nst-edge-temp, .nst-edge-hit { vector-effect: non-scaling-stroke; stroke-linecap: round; }
 .nst-edge-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; touch-action: none; }
 .nst-edge-line { fill: none; stroke-width: 2; pointer-events: none; }
 .nst-edge[data-kind="prompt"] .nst-edge-line { stroke: var(--note-purple); }
@@ -350,7 +351,7 @@
   content-visibility: auto;
   contain-intrinsic-height: auto var(--nst-node-height, 120px);
 }
-.nst-node-prompt { width: 320px; --nst-node-height: 245px; }
+.nst-node-prompt { width: 320px; --nst-node-height: 206px; }
 .nst-node-image { width: 300px; --nst-node-height: 285px; }
 .nst-node-model { width: 460px; --nst-node-height: 350px; }
 .nst-node-note { width: 260px; --nst-node-height: 165px; }
@@ -385,7 +386,8 @@
 
 /* Промпт-узел */
 .nst-node-textarea { width: 100%; min-height: 150px; max-height: 300px; resize: vertical; padding: 10px; border: 0; border-radius: 10px; background: var(--surface-hover); color: var(--text-main); font: inherit; font-size: var(--text-sm); line-height: 1.45; }
-.nst-node-textarea:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.nst-node-prompt .nst-node-textarea:focus { outline: none; box-shadow: none; }
+.nst-node-prompt:not([data-selected]):has(.nst-node-textarea:focus) { outline: 1px solid var(--accent-color); }
 
 /* Заметка */
 .nst-node-note .nst-node-icon { color: var(--note-yellow); }
@@ -501,7 +503,7 @@
 .nst-trace-toggle-arrow { flex: none; margin-left: auto; color: var(--text-muted); transition: transform var(--duration-fast) var(--ease-out); }
 .nst-trace-toggle[data-open] .nst-trace-toggle-arrow { transform: rotate(180deg); }
 .nst-node:has(.nst-sidechat) { z-index: 6; }
-.nst-sidechat { position: absolute; left: calc(100% + 14px); top: 0; z-index: 6; display: flex; flex-direction: column; width: 340px; max-height: 640px; overflow: hidden; border-radius: 14px; background: var(--surface-panel); box-shadow: 0 18px 44px rgb(0 0 0 / .28); animation: nst-sidechat-in .22s var(--ease-out); }
+.nst-sidechat { position: absolute; left: calc(100% + 14px); top: 0; z-index: 6; display: flex; flex-direction: column; width: 340px; max-height: min(640px, max(240px, 60dvh)); overflow: hidden; border-radius: 14px; background: var(--surface-panel); box-shadow: 0 18px 44px rgb(0 0 0 / .28); animation: nst-sidechat-in .22s var(--ease-out); }
 .nst-sidechat-head { display: flex; align-items: center; gap: 7px; padding: 11px 10px 8px 12px; }
 .nst-sidechat-head > svg { flex: none; color: var(--accent-color); }
 .nst-sidechat-head b { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
@@ -718,3 +720,30 @@
 .nst-board-create { margin-inline-start: auto; }
 .nst-boards-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--state-danger); font-size: var(--text-sm); }
 @media (pointer: coarse) { .nst-board-more { min-width: 42px; min-height: 42px; } }
+
+.nst-recover { position: absolute; z-index: 10; top: 62px; left: 50%; width: max-content; max-width: calc(100% - 24px); transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; background: var(--surface-panel); box-shadow: var(--float); border-radius: var(--radius-md); color: var(--text-main); font-size: var(--text-sm); }
+.nst-recover span { flex: 1 1 220px; max-width: 360px; }
+
+.nst-tool-template { display: inline-flex; gap: 5px; align-items: center; justify-content: center; width: auto; padding: 0 8px; font: inherit; font-size: var(--text-xs); }
+.nst-switch-view { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; border: 0; padding: 0 12px; border-radius: var(--radius-pill); color: var(--text-2); background: var(--surface-hover); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.nst-switch-view:hover, .nst-node-link.nst-jump { color: var(--accent-color); }
+.nst-variable-error { font-size: var(--text-xs); color: var(--state-danger); }
+.nst-node-var input[aria-invalid] { box-shadow: inset 0 0 0 1px var(--state-danger); }
+.nst-node-link:disabled { opacity: .5; cursor: default; }
+.nst-result-toolbar, .nst-result-tools { flex-wrap: wrap; }
+.nst-result-tools { max-width: 100%; }
+.nst-result-tools .nst-result-edit { white-space: nowrap; }
+@media (max-width: 759.98px) {
+  .nst-switch-view { margin-left: auto; min-height: 42px; }
+  .nst-tool-mode, .nst-tool-template span, .nst-tool-note { display: none; }
+  .nst-toolbar .nst-tool-sep:first-of-type { display: none; }
+  .nst-toolbar { max-width: calc(100% - 12px); }
+  .nst-canvas-wrap[data-list] .nst-toolbar .nst-tool[data-primary] > span { display: inline; }
+  .nst-canvas-wrap[data-list] .nst-toolbar .nst-tool[data-primary] { width: auto; padding: 0 10px; }
+}
+@media (max-width: 440px) {
+  .nst-toolbar .nst-zoom-step { display: none; }
+  .nst-toolbar .nst-tool { width: clamp(36px, 12.5vw, 42px); }
+}
+.nst-canvas-wrap[data-overview] .nst-port .nst-port-label { visibility: hidden; }
+.nst-node-menu.nst-jump { color: var(--accent-color); }

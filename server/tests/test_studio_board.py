@@ -105,3 +105,77 @@ def test_studio_thread_title_is_built_from_prompt():
     long = _studio_thread_title("а" * 200)
     assert long.startswith("Студия: ")
     assert len(long) <= len("Студия: ") + 60
+
+
+def test_first_read_is_stable_without_database_writes():
+    from app.modules.studio.router import _state_from_row
+
+    first = _state_from_row("alice", None)
+    assert first == _state_from_row("alice", None)
+    assert first["activeId"] != _state_from_row("bob", None)["activeId"]
+    assert first["docs"][0]["updatedAt"] == ""
+    legacy = {"data": {"nodes": []}, "updated_at": "old"}
+    assert _state_from_row("alice", legacy) == _state_from_row("alice", legacy)
+
+
+def test_save_conflict_does_not_replace_other_edits(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+    from app.modules.studio import router as studio
+
+    state = studio._state_from_row("alice", None)
+    other = studio._new_doc("Вторая", studio._empty_board())
+    state["docs"].append(other)
+
+    @contextmanager
+    def edit(_):
+        yield state
+
+    monkeypatch.setattr(studio, "_guard", lambda _: None)
+    monkeypatch.setattr(studio, "board_ready", lambda: True)
+    monkeypatch.setattr(studio, "_edit_state", edit)
+    user = SimpleNamespace(user_id="alice")
+
+    def save(doc_id, text, revision):
+        body = studio.BoardSaveBody(board={"nodes": [{"kind": "prompt", "id": "p", "text": text}]},
+                                    expectedUpdatedAt=revision)
+        return studio.save_board_doc(doc_id, body, user)
+
+    first = state["primaryId"]
+    stamp = save(first, "Первая запись", "")["updatedAt"]
+    save(other["id"], "Другая запись", other["updatedAt"])
+    with pytest.raises(HTTPException) as exc:
+        save(first, "Просроченная запись", "")
+    assert exc.value.status_code == 409
+    assert state["docs"][0]["board"]["nodes"][0]["text"] == "Первая запись"
+    assert state["activeId"] == other["id"]
+    save(first, "Продолжение", stamp)
+    assert other["board"]["nodes"][0]["text"] == "Другая запись"
+
+
+def test_reject_oversized_board_instead_of_truncating():
+    import pytest
+    from fastapi import HTTPException
+    from app.modules.studio.router import MAX_BOARD_NODES, clean_board
+
+    with pytest.raises(HTTPException) as exc:
+        clean_board({"nodes": [{"kind": "prompt", "id": str(i)} for i in range(MAX_BOARD_NODES + 1)]})
+    assert exc.value.status_code == 413
+
+
+def test_template_and_latest_version_survive_roundtrip():
+    from app.modules.studio.router import clean_board, _unique_title
+
+    runs = [str(i) for i in range(63)]
+    prompt, model = clean_board({"nodes": [
+        {"id": "p", "kind": "prompt", "title": "Афиша", "text": "{{город}}", "values": {"город": "Омск"}},
+        {"id": "m", "kind": "model", "prompt": "Омск", "runIds": runs, "runComments": dict(zip(runs, runs))},
+    ]})["nodes"]
+    assert prompt["title"] == "Афиша"
+    assert model["prompt"] == "Омск"
+    assert model["activeRunId"] == "62"
+    assert model["runComments"]["62"] == "62"
+    assert _unique_title([{"title": "а" * 120}], "а" * 120).endswith(" (2)")

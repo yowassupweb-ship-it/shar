@@ -153,7 +153,7 @@ export function normalizeBoard(raw: unknown): StudioBoard {
     else if (kind === 'model') {
       const legacy = text(n.runId, 80);
       const runIds = Array.isArray(n.runIds)
-        ? n.runIds.map((id) => text(id, 80)).filter(Boolean).slice(0, 60)
+        ? n.runIds.map((id) => text(id, 80)).filter(Boolean).slice(-60)
         : (legacy ? [legacy] : []);
       const active = text(n.activeRunId, 80);
       nodes.push({
@@ -164,7 +164,7 @@ export function normalizeBoard(raw: unknown): StudioBoard {
         prompt: text(n.prompt, 4000) || undefined,
         refs: Array.isArray(n.refs) ? n.refs.map((id) => text(id, 64)).filter(Boolean).slice(0, 6) : [],
         runComments: n.runComments && typeof n.runComments === 'object'
-          ? Object.fromEntries(Object.entries(n.runComments as Record<string, unknown>).slice(0, 60).map(([key, value]) => [text(key, 80), text(value, 300)]))
+          ? Object.fromEntries(Object.entries(n.runComments as Record<string, unknown>).slice(-60).map(([key, value]) => [text(key, 80), text(value, 300)]))
           : {},
       });
     }
