@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/shared/ui/overlay';
+import { Select } from '@/shared/ui/Select';
 import type { StudioRunBlock } from './api';
 import './compareVersions.css';
 
@@ -92,20 +93,19 @@ function Picker({ side, value, otherId, runs, activeId, onChange, onPick }: Pick
           {isActive ? 'Текущая' : 'Сделать текущей'}
         </button>
       </div>
-      <select
+      <Select
         className="nst-compare-select"
+        label={`Версия: ${SIDE_LABEL[side].toLowerCase()}`}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange}
         disabled={!selectable}
-        aria-label={`Версия: ${SIDE_LABEL[side].toLowerCase()}`}
-      >
-        {!value && <option value="" disabled>Выбрать версию</option>}
-        {runs.map((run, i) => (
-          <option key={run.id} value={run.id} disabled={!run.image?.url || run.id === otherId}>
-            {optionLabel(run, i)}
-          </option>
-        ))}
-      </select>
+        placeholder="Выбрать версию"
+        groups={[{ options: runs.map((run, i) => ({
+          value: run.id,
+          label: optionLabel(run, i),
+          disabled: !run.image?.url || run.id === otherId,
+        })) }]}
+      />
       {pick && (
         <div className="nst-compare-meta" data-status={pick.status}>
           {fmtTime(pick.createdAt) && <span>{fmtTime(pick.createdAt)}</span>}

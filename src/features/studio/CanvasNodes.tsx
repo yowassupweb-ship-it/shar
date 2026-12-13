@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import {
   ArrowRight, ArrowUpRight, Bookmark, Columns2, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Image as ImageIcon, ListChecks, ListTree, MoreHorizontal, PencilRuler, Plus, Ratio, RotateCcw, Star, Type, Wand2, X, ThumbsUp,
 } from 'lucide-react';
-import { EffortIcon, effortOptions, effortTitle, modelLabel } from '@/features/core';
+import { BrandMark, EffortIcon, effortOptions, effortTitle, modelLabel } from '@/features/core';
 import { plural } from '@/shared/ui/format';
 import type { RecentNote } from '@/features/workspace';
 import { links, paths } from '@/shared/navigation/routes';
@@ -18,6 +18,17 @@ import type { ModelBoardNode, PromptBoardNode, ImageBoardNode, TaskBoardNode, Fo
 import type { StudioImage, StudioMark, StudioRunBlock } from './api';
 
 const ASPECT_LABEL: Record<string, string> = { '': 'Авто', '1:1': '1:1', '4:5': '4:5', '3:4': '3:4', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
+
+/** Семейство выбранной модели — для фирменного знака в шапке блока. */
+function modelBrand(model: string): '' | 'gemini' | 'claude' | 'codex' | 'kimi' | 'deepseek' {
+  const id = model.toLowerCase();
+  if (id.includes('claude')) return 'claude';
+  if (id.includes('gemini')) return 'gemini';
+  if (id.includes('kimi') || id.includes('moonshot')) return 'kimi';
+  if (id.includes('deepseek')) return 'deepseek';
+  if (/(^|[:/\s])(gpt|codex|o[134])([-.:/\s]|$)/.test(id)) return 'codex';
+  return '';
+}
 const ASPECTS = Object.keys(ASPECT_LABEL);
 export const NoteNodeView = lazyComponent(() => import('./NoteNodeView'));
 export const FileNodeView = lazyComponent(() => import('./FileNodeView'));
@@ -272,6 +283,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
   const canCompare = chainRuns.filter((version) => version.image?.url).length > 1;
   const versionNumber = run ? chainRuns.findIndex((r) => r.id === run.id) + 1 : 0;
   const title = modelLabel(node.model) || 'Генерация';
+  const brand = modelBrand(node.model);
   const checkerId = useId().replace(/:/g, '');
   const chatId = `${checkerId}-chat`;
   const agent = run?.agentMessage;
@@ -282,7 +294,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
     seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : '',
   ].filter(Boolean).join(' · ');
   return (
-    <NodeFrame node={node} title={title} icon={<CoreContour size={15} />} selected={selected} actions={actions}
+    <NodeFrame node={node} title={title} icon={brand ? <BrandMark id={brand} size={15} /> : <CoreContour size={15} />} selected={selected} actions={actions}
       titleNode={models.length > 1 ? (
         <span className="nst-node-modelwrap" onPointerDown={(e) => e.stopPropagation()}>
           <Select className="nst-node-modelsel" label="Модель" value={node.model} onChange={(value) => actions.updateModel(node.id, { model: value })}

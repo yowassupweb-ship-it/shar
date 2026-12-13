@@ -222,6 +222,10 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
   const [future, setFuture] = useState<StudioBoard[]>([]);
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const [selected, setSelected] = useState<{ type: 'node' | 'edge'; id: string } | null>(null);
+  /** Выделение рамкой: несколько узлов сразу; selected хранит главный (для меню и чата). */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const marqueeRef = useRef<{ start: { x: number; y: number }; current: { x: number; y: number }; additive: boolean } | null>(null);
   const [panel, setPanel] = useState<'history' | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -238,6 +242,8 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
 
   const fileMode = useRef<null | { mode: 'new' | 'replace' | 'attach'; nodeId?: string }>(null);
   const spaceRef = useRef(false);
+  /** Скопированные узлы для Ctrl+C/Ctrl+V — живут, пока открыта доска. */
+  const clipboard = useRef<BoardNode[]>([]);
   const models = state.agents[0]?.models ?? EMPTY_MODELS;
   const agentOnline = Boolean(state.agents[0]?.nodeOnline);
   const agent = state.agents[0] ?? null;
@@ -267,6 +273,18 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     return runsById.get(node.activeRunId || ids[ids.length - 1] || '');
   }, [runsById]);
   const selectedNode = selected?.type === 'node' ? nodesById.get(selected.id) : undefined;
+  const isNodeSelected = (id: string) => selectedIds.includes(id) || (selected?.type === 'node' && selected.id === id);
+  function selectNodes(ids: string[], additive = false) {
+    const unique = Array.from(new Set(ids));
+    const next = additive ? Array.from(new Set([...selectedIds, ...unique])) : unique;
+    setSelectedIds(next);
+    setSelected(next.length ? { type: 'node', id: next[next.length - 1] } : null);
+  }
+  // Одиночный выбор из старых мест сам наполняет набор; рамка выставляет набор целиком.
+  useEffect(() => {
+    if (selected?.type === 'node') setSelectedIds((prev) => prev.includes(selected.id) ? prev : [selected.id]);
+    else setSelectedIds((prev) => prev.length ? [] : prev);
+  }, [selected]);
   const selectedRun = selectedNode?.kind === 'model' ? activeOf(selectedNode) : undefined;
   const chatThread = selectedRun?.threadId || runs[0]?.threadId || state.threadId;
   function showRunInCore(run?: StudioRunBlock) {
@@ -530,9 +548,66 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     if (listMode || !loaded || !event.currentTarget.contains(event.target as Node) || event.button !== 0 || (event.target as Element).closest('[data-canvas-ui],[data-studio-node],.nst-edge')) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
-    setSelected(null);
     setLinkSource(null);
+    if (tool === 'select' && !spaceRef.current && event.pointerType !== 'touch') {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const start = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+      marqueeRef.current = { start, current: start, additive };
+      if (!additive) { setSelected(null); setSelectedIds([]); }
+      setMarquee({ left: start.x, top: start.y, width: 0, height: 0 });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    setSelected(null);
+    setSelectedIds([]);
     beginPan(event);
+  }
+
+  function canvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const m = marqueeRef.current;
+    if (!m) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    m.current = current;
+    setMarquee({
+      left: Math.min(m.start.x, current.x),
+      top: Math.min(m.start.y, current.y),
+      width: Math.abs(current.x - m.start.x),
+      height: Math.abs(current.y - m.start.y),
+    });
+  }
+
+  function canvasPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const m = marqueeRef.current;
+    if (!m) return;
+    marqueeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    setMarquee(null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const left = rect.left + Math.min(m.start.x, m.current.x);
+    const top = rect.top + Math.min(m.start.y, m.current.y);
+    const right = rect.left + Math.max(m.start.x, m.current.x);
+    const bottom = rect.top + Math.max(m.start.y, m.current.y);
+    if (right - left < 3 && bottom - top < 3) {
+      if (!m.additive) { setSelected(null); setSelectedIds([]); }
+      return;
+    }
+    const ids = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-studio-node]'))
+      .filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.right > left && box.left < right && box.bottom > top && box.top < bottom;
+      })
+      .map((element) => element.dataset.studioNode || '')
+      .filter(Boolean);
+    selectNodes(ids, m.additive);
+  }
+
+  function canvasPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!marqueeRef.current) return;
+    marqueeRef.current = null;
+    setMarquee(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
   function canvasKey(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -566,10 +641,15 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     } else if (key === '1') {
       event.preventDefault();
       zoomAt(1 / viewRef.current.zoom);
-    } else if ((key === 'delete' || key === 'backspace') && selected) {
+    } else if ((key === 'delete' || key === 'backspace') && (selected || selectedIds.length)) {
       event.preventDefault();
-      if (selected.type === 'edge') removeEdge(selected.id);
-      else removeNode(selected.id);
+      if (selected?.type === 'edge') removeEdge(selected.id);
+      else {
+        const ids = selectedIds.length ? selectedIds : selected?.type === 'node' ? [selected.id] : [];
+        ids.forEach((id) => removeNode(id));
+        setSelected(null);
+        setSelectedIds([]);
+      }
     } else if (key === 'escape') {
       stopGesture();
       setLinkSource(null);
@@ -747,6 +827,59 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     mutate((b) => ({ ...b, nodes: [...b.nodes, copy] }));
     focusNode(copy.id);
   }
+
+  /** Ctrl+C: в буфер идут все выделенные узлы (или главный, если набор ещё не собран). */
+  function copySelection() {
+    const nodes = selectedIds
+      .map((id) => boardRef.current.nodes.find((node) => node.id === id))
+      .filter((node): node is BoardNode => Boolean(node));
+    const source = nodes.length ? nodes : selectedNode ? [selectedNode] : [];
+    if (!source.length) return;
+    clipboard.current = JSON.parse(JSON.stringify(source)) as BoardNode[];
+    // Промпт кладём и в системный буфер: его можно вставить в письмо или другой чат.
+    const prompt = source.find((node) => node.kind === 'prompt');
+    if (prompt) {
+      const text = resolvePrompt(prompt.text, prompt.values).text;
+      if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+    }
+  }
+
+  /** Ctrl+V: копии всех узлов со сдвигом; буфер сдвигается, чтобы серия вставок шла лесенкой. */
+  function pasteSelection() {
+    if (!clipboard.current.length) return;
+    const copies = clipboard.current.map((source) => {
+      const copy = JSON.parse(JSON.stringify(source)) as BoardNode;
+      copy.id = boardId(source.kind[0]);
+      copy.x += 32;
+      copy.y += 32;
+      return copy;
+    });
+    if (boardRef.current.nodes.length + copies.length > MAX_BOARD_NODES) { showToast('На доске нет места для копий', 'info'); return; }
+    clipboard.current = copies;
+    const ids = copies.map((copy) => copy.id);
+    mutate((b) => ({ ...b, nodes: [...b.nodes, ...copies] }));
+    setSelectedIds(ids);
+    setSelected(ids.length ? { type: 'node', id: ids[ids.length - 1] } : null);
+  }
+
+  // Сочетания копирования/вставки слушаем на window: после выбора узла фокус не всегда остаётся на холсте.
+  const copyRef = useRef<() => void>(() => {});
+  const pasteRef = useRef<() => void>(() => {});
+  copyRef.current = copySelection;
+  pasteRef.current = pasteSelection;
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (!loaded || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return;
+      // В открытом листе/диалоге не перехватываем: там может быть своё копирование.
+      if (document.querySelector('[role="dialog"]')) return;
+      if (event.code === 'KeyC') { event.preventDefault(); copyRef.current(); }
+      else if (event.code === 'KeyV') { event.preventDefault(); pasteRef.current(); }
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [loaded]);
 
   // ── запуск и окружение модели ────────────────────────────────────────────
   function inputsFor(node: ModelBoardNode) {
@@ -1015,7 +1148,17 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
       e.preventDefault();
       e.stopPropagation();
       wrap.current?.focus({ preventScroll: true });
-      setSelected({ type: 'node', id: node.id });
+      const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      if (additive) {
+        const next = selectedIds.includes(node.id) ? selectedIds.filter((id) => id !== node.id) : [...selectedIds, node.id];
+        setSelectedIds(next);
+        setSelected(next.length ? { type: 'node', id: next[next.length - 1] } : null);
+      } else if (!selectedIds.includes(node.id)) {
+        setSelectedIds([node.id]);
+        setSelected({ type: 'node', id: node.id });
+      } else {
+        setSelected({ type: 'node', id: node.id });
+      }
     },
     connectStart: (e, node) => {
       e.stopPropagation();
@@ -1072,7 +1215,9 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
   return (
     <div className="nst-canvas-wrap" ref={wrap} data-list={listMode || undefined} data-overview={!listMode && zoom < 0.62 || undefined} data-tool={tool} data-space={space || undefined}
       data-link-port={linkSource ? (linkSource.kind === 'prompt' ? 'prompt' : 'image') : undefined}
-      onPointerDownCapture={canvasDownCapture} onPointerDown={canvasDown} onKeyDown={canvasKey}
+      onPointerDownCapture={canvasDownCapture} onPointerDown={canvasDown}
+      onPointerMove={canvasPointerMove} onPointerUp={canvasPointerUp} onPointerCancel={canvasPointerCancel}
+      onKeyDown={canvasKey}
       onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} tabIndex={0} aria-label="Холст доски">
       <div ref={grid} className="nst-canvas-grid" aria-hidden="true">
         <svg>
@@ -1125,22 +1270,22 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
       <div className="nst-world" ref={stage}>
         {displayNodes.map((node) => {
           if (node.kind === 'prompt') {
-            return <PromptNodeView key={node.id} node={node} modelId={targetsByPrompt.get(node.id)} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} focus={focusId === node.id} />;
+            return <PromptNodeView key={node.id} node={node} modelId={targetsByPrompt.get(node.id)} selected={isNodeSelected(node.id)} actions={actions} focus={focusId === node.id} />;
           }
           if (node.kind === 'note') {
-            return <NoteNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} focus={focusId === node.id} />;
+            return <NoteNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions} focus={focusId === node.id} />;
           }
           if (node.kind === 'file') {
-            return <FileNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} />;
+            return <FileNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions} />;
           }
           if (node.kind === 'task') {
-            return <TaskNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} />;
+            return <TaskNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions} />;
           }
           if (node.kind === 'folder') {
-            return <FolderNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} />;
+            return <FolderNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions} />;
           }
           if (node.kind === 'image') {
-            return <ImageNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions} image={imagesById.get(node.imageId)} />;
+            return <ImageNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions} image={imagesById.get(node.imageId)} />;
           }
           const run = activeOf(node);
           const chain = chainOf(node);
@@ -1155,12 +1300,14 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
             return { edge, image: sourceRun?.image ?? undefined };
           });
           return (
-            <ModelNodeView key={node.id} node={node} selected={selected?.type === 'node' && selected.id === node.id} actions={actions}
+            <ModelNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions}
               run={run} chainRuns={chain} promptNode={promptNode} inputs={inputs} refCount={node.refs?.length ?? 0}
               starting={starting.has(node.id)} agentOnline={agentOnline} models={models} />
           );
         })}
       </div>
+
+      {marquee && <div className="nst-marquee" data-canvas-ui="" style={{ left: marquee.left, top: marquee.top, width: marquee.width, height: marquee.height }} />}
 
       <div className="nst-canvas-top" data-canvas-ui="">
         <button type="button" className="nst-canvas-title" onClick={onOpenBoards} title="Список досок">
@@ -1179,7 +1326,6 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
             )}
             <button type="button" className="nst-tool-btn" aria-label="Найти блок" title="Найти блок (Ctrl+F)" onClick={() => setFindOpen(true)}><Search size={16} aria-hidden="true" /></button>
             <button type="button" className="nst-tool-btn" onClick={() => setPanel('history')} aria-label="История" title="История"><History size={15} aria-hidden="true" /><span>История</span></button>
-            {chatThread && <button type="button" className="nst-tool-btn" onClick={() => showRunInCore(selectedRun)} aria-label="Чат агента" title="Чат агента"><MessageSquare size={15} aria-hidden="true" /><span>Чат</span></button>}
           </div>
         )}
       </div>

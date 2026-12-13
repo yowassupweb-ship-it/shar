@@ -318,7 +318,10 @@
 .nst-canvas-host { position: relative; flex: 1; min-height: 0; margin: 0 calc(var(--space-4) * -1); }
 .nst-canvas-wrap { position: relative; width: 100%; height: 100%; min-height: 0; overflow: clip; background: var(--bg-sunken); }
 .nst-canvas-wrap:focus { outline: none; }
-.nst-canvas-wrap:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-color); }
+/* Холст получает фокус для клавиш, но рамка вокруг всей доски мешает: убираем и кольцо .nx :focus-visible. */
+.nst-canvas-wrap:focus-visible { box-shadow: none; }
+/* Рамка выделения области стрелкой — поверх блоков, но под верхней панелью. */
+.nst-marquee { position: absolute; z-index: 7; border: 1px solid var(--accent-color); border-radius: 4px; background: color-mix(in srgb, var(--accent-color) 12%, transparent); pointer-events: none; }
 .nst-canvas-loading { position: absolute; inset: 64px 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); color: var(--text-2); font-size: var(--text-sm); pointer-events: none; }
 .nst-canvas-loading > button { pointer-events: auto; }
 .nst-dropzone { position: absolute; inset: 14px; z-index: 30; display: grid; place-content: center; justify-items: center; gap: 5px; border: 2px dashed color-mix(in srgb, var(--accent-color) 55%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--accent-color) 8%, transparent); color: var(--text-main); text-align: center; pointer-events: none; }
@@ -357,7 +360,8 @@
 .nst-node-note { width: 260px; --nst-node-height: 165px; }
 .nst-node-file, .nst-node-task { width: 280px; }
 .nst-node-folder { width: 240px; }
-.nst-node[data-selected], .nst-node:focus-within { z-index: 4; }
+.nst-node:hover { z-index: 5; }
+.nst-node[data-selected], .nst-node:focus-within { z-index: 6; }
 .nst-node[data-selected] { box-shadow: 0 0 0 1px var(--accent-color), 0 12px 28px rgb(0 0 0 / .2); }
 .nst-node-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px; cursor: grab; user-select: none; touch-action: none; }
 .nst-node-head:active { cursor: grabbing; }
