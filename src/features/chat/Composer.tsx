@@ -80,13 +80,16 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
 
   // Поднимаем поле до фокуса — до того, как iOS проверит видимость и сдвинет
   // страницу к клавиатуре. Иначе уезжает вся раскладка вместе с шапкой.
-  // Высота клавиатуры — прошлая (--nx-kb-last): текущую iOS ещё не сообщила.
+  // Фокус ставим сами: поле уже сдвинулось под пальцем, и обычный тап
+  // мог не попасть в него — клавиатура не открывалась, а поле оставалось висеть.
   const preLift = (e: PointerEvent<HTMLElement>) => {
     const root = e.currentTarget.closest<HTMLElement>('.cxn-composer');
     if (!root) return;
     root.setAttribute('data-kb-pre', 'true');
+    e.preventDefault();
+    ref.current?.focus();
     window.clearTimeout(preTimer.current);
-    preTimer.current = window.setTimeout(() => root.removeAttribute('data-kb-pre'), 800);
+    preTimer.current = window.setTimeout(() => root.removeAttribute('data-kb-pre'), 1200);
   };
   const dropPreLift = (e: FocusEvent<HTMLElement>) => {
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
