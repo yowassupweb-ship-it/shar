@@ -2029,6 +2029,11 @@ button.cxm-status { cursor: pointer; }
   animation: cxm-focus-in 180ms var(--ease-out) both;
 }
 .cxm-focus[data-closing] .cxm-focus-scrim { animation: cxm-focus-out 200ms var(--ease-out) both; }
+/* Без backdrop-filter (старый Safari, Electron без GPU) размытия нет — затемняем сильнее,
+   чтобы резкое сообщение поверх читалось как единственное. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .cxm-focus-scrim { background: rgba(0, 0, 0, .52); }
+}
 /* Колонка «сообщение + меню» листается целиком, если вместе они не влезают в экран (длинное сообщение). */
 .cxm-focus[data-interactive] { pointer-events: auto; }
 .cxm-focus-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }

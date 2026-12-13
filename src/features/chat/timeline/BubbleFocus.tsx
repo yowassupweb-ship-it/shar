@@ -20,12 +20,26 @@ export type FocusShot = {
   mine: boolean;
   /** На сколько поднять сообщение, чтобы оно и меню под ним поместились на экране (≤ 0). */
   shift: number;
+  /** Строка в ленте: пока копия открыта, её содержимое прячем — иначе под размытием видна вторая подложка. */
+  row: HTMLElement;
+  /** Значения CARRIED_VARS с пузыря: копия стоит вне .cxn/.cxm-list и без них теряет вид пузыря. */
+  vars: Record<string, string>;
 };
 
 const GAP = 10;
 const MARGIN = 10;
 /** Высота меню с реакциями до того, как оно нарисовано, — с запасом. */
 const MENU_ESTIMATE = 420;
+
+/** Токены, которые копия сообщения берёт у ленты. Подложка, хвост и скругление объявлены на .cxn
+ *  (--bubble-in/out, --bubble-radius, --cxn-bubble-max), кегль — на .cxm-list (--msg-font).
+ *  Портал стоит вне этих контейнеров, var() не находит значения: подложка пропадает,
+ *  хвост красится в чёрный (fill: var(--bubble-bg)), шрифт откатывается к --text-md.
+ *  Переносим вычисленные значения с нажатого пузыря на контейнер копии. */
+const CARRIED_VARS = [
+  '--bubble-in', '--bubble-out', '--on-bubble-in', '--on-bubble-out',
+  '--on-bubble-out-muted', '--bubble-radius', '--cxn-bubble-max', '--msg-font',
+] as const;
 
 export function focusShot(row: HTMLElement, bubbleEl: HTMLElement): FocusShot {
   const r = row.getBoundingClientRect();
@@ -37,8 +51,16 @@ export function focusShot(row: HTMLElement, bubbleEl: HTMLElement): FocusShot {
   }
   const clone = row.cloneNode(true) as HTMLElement;
   clone.removeAttribute('id');
+  const computed = getComputedStyle(bubbleEl);
+  const vars: Record<string, string> = {};
+  for (const name of CARRIED_VARS) {
+    const value = computed.getPropertyValue(name).trim();
+    if (value) vars[name] = value;
+  }
   return {
     clone,
+    vars,
+    row,
     rect: { top: r.top, left: r.left, width: r.width, height: r.height },
     bubble: { top: b.top, left: b.left, right: b.right, bottom: b.bottom },
     mine: row.dataset.mine === 'true',
@@ -59,7 +81,21 @@ export function BubbleFocus({ shot, closing, onClose, children }: {
   const host = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { host.current?.replaceChildren(shot.clone); }, [shot]);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    // Токены пузыря — на контейнер копии: её собственные объявления .cxn-bubble разрешатся от них.
+    for (const [name, value] of Object.entries(shot.vars)) el.style.setProperty(name, value);
+    el.replaceChildren(shot.clone);
+  }, [shot]);
+  // Пока копия открыта, на исходном месте не остаётся ни текста, ни подложки: иначе под размытием
+  // виден второй пузырь. visibility не меняет раскладку, поэтому лента не дёргается.
+  useLayoutEffect(() => {
+    const { row } = shot;
+    const prev = row.style.visibility;
+    row.style.visibility = 'hidden';
+    return () => { row.style.visibility = prev; };
+  }, [shot]);
   // Где встаёт колонка «сообщение + меню»: на месте сообщения в ленте, но так, чтобы меню поместилось под ним
   // (приподнимаем); не помещаются вместе даже от верхнего края — колонка с верха экрана и листается пальцем.
   const [top, setTop] = useState(shot.rect.top);
