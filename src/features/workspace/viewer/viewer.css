@@ -27,7 +27,12 @@
 .npv-find { display: flex; align-items: center; gap: var(--space-1); flex: none; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border-color); }
 .npv-find input { flex: 1; min-width: 0; height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-pill); background: var(--element-bg); color: var(--text-main); font: inherit; font-size: var(--text-sm); }
 .npv-find span { font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; }
-.npv-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg-sunken, var(--bg-color)); outline: none; overscroll-behavior: contain; }
+.npv-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg-sunken, var(--bg-color)); outline: none; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+
+/* Пинч-зум документов (pinchZoom.ts): масштаб — CSS zoom у содержимого ленты.
+   touch-action без pinch-zoom: иначе iOS масштабирует страницу целиком. */
+.npv-body[data-pinch] .npv-scroll { touch-action: pan-x pan-y; }
+.npv-body[data-pinch] .npv-scroll > * { zoom: var(--npv-zoom, 1); }
 .npv-pages { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; box-sizing: border-box; }
 .npv-page { position: relative; flex: none; background: #fff; box-shadow: 0 0 0 1px var(--border-color), 0 2px 10px rgba(0, 0, 0, .18); }
 .npv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }

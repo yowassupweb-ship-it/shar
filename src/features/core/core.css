@@ -389,7 +389,11 @@
 /* Узко (панель справа, телефон): плотнее, имена агентов — только у выбранного. */
 @media (max-width: 759.98px) {
   /* На полном экране нижняя навигация Шара плавает над разделом: оставляем место для всего композера. */
-  .nx-app-main .ncore-chat { padding-bottom: var(--nx-nav-space, 0px); }
+  .nx-app-main .ncore-chat,
+  .nx-app > .ncore-chat { padding-bottom: var(--nx-nav-space, 0px); }
+  /* Шапка — под строкой состояния iPhone: иначе название чата и модель уезжают под часы. */
+  .ncore-chat-head,
+  .ncore-list-head { padding-top: env(safe-area-inset-top, 0px); }
   .ncore-log-inner { padding: var(--space-3) var(--space-3) var(--space-2); }
   .ncore-composer { padding-left: var(--space-3); padding-right: var(--space-3); }
   .ncore-row[data-mine] .ncore-col { max-width: 88%; }

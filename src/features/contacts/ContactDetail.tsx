@@ -7,11 +7,12 @@ import { links } from '@/shared/navigation/routes';
 import { showToast } from '@/shared/ui/Toast';
 import { Avatar } from '@/shared/ui/Avatar';
 import { lastSeenText } from '@/shared/ui/format';
-import { SectionIcon } from '@/shared/ui/SectionIcon';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { contactName, readMe, type Contact, type Department } from './data';
 import { Spinner } from '@/shared/ui/Spinner';
 import { MailLink } from '@/features/mail';
+import { useCallStore } from '@/features/calls/store';
 
 /**
  * Карточка сотрудника — правая область мастер-детали.
@@ -46,11 +47,11 @@ function safeDate(iso?: string, fmt = dateFmt): string | null {
 }
 
 /** Адрес личного чата с сотрудником (создаёт чат, если его ещё нет). */
-async function chatUrlWith(contact: Contact): Promise<string | null> {
+async function chatIdWith(contact: Contact): Promise<string | null> {
   const me = readMe();
   const myId = String(me?.id ?? '');
   if (!myId) return null;
-  if (contact.id === myId) return links.chat(`favorites_${myId}`);
+  if (contact.id === myId) return `favorites_${myId}`;
   const res = await fetch('/api/chats', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -59,7 +60,12 @@ async function chatUrlWith(contact: Contact): Promise<string | null> {
   if (!res.ok) throw new Error(String(res.status));
   const chat = (await res.json()) as { id?: string };
   if (!chat?.id) throw new Error('no chat id');
-  return links.chat(chat.id);
+  return chat.id;
+}
+
+async function chatUrlWith(contact: Contact): Promise<string | null> {
+  const id = await chatIdWith(contact);
+  return id ? links.chat(id) : null;
 }
 
 export default function ContactDetail({ contact, departments, onBack }: {
@@ -73,6 +79,9 @@ export default function ContactDetail({ contact, departments, onBack }: {
   const [taskAnchor, setTaskAnchor] = useState<MenuAnchor | null>(null);
   const [lists, setLists] = useState<TodoList[] | null>(null);
   const [todos, setTodos] = useState<Todo[] | null>(null);
+  const [calling, setCalling] = useState(false);
+  const inCall = useCallStore((s) => s.phase !== 'idle');
+  const startCall = useCallStore((s) => s.startCall);
 
   const deptIds = contact.departmentIds?.length ? contact.departmentIds : contact.department ? [contact.department] : [];
   const depts = deptIds.map((id) => departments.find((d) => d.id === id) || { id, name: id } as Department);
@@ -105,6 +114,19 @@ export default function ContactDetail({ contact, departments, onBack }: {
     } catch {
       setOpening(false);
       showToast('Не открыл чат — нет связи с сервером. Попробуйте ещё раз.', 'error');
+    }
+  };
+
+  const call = async () => {
+    setCalling(true);
+    try {
+      const chatId = await chatIdWith(contact);
+      if (!chatId) throw new Error('no chat');
+      await startCall(chatId, contact.id, 'voice');
+    } catch {
+      showToast('Не позвонил — нет связи с сервером. Попробуйте ещё раз.', 'error');
+    } finally {
+      setCalling(false);
     }
   };
 
@@ -162,7 +184,7 @@ export default function ContactDetail({ contact, departments, onBack }: {
 
           <div className="ctd-actions">
             <button type="button" className="nx-primary ctd-write" onClick={() => void write()} disabled={opening} aria-busy={opening || undefined}>
-              {opening ? <Spinner size={16} /> : <SectionIcon name="chats" size={20} />}
+              {opening ? <Spinner size={16} /> : <SectionGlyph id="chats" size={20} />}
               {opening ? 'Открываю чат' : contact.id === myId ? 'Избранное' : 'Написать'}
             </button>
             {contact.id !== myId && (
@@ -174,19 +196,32 @@ export default function ContactDetail({ contact, departments, onBack }: {
                 aria-expanded={Boolean(taskAnchor)}
                 onClick={(e) => (taskAnchor ? setTaskAnchor(null) : openTaskMenu(e.currentTarget))}
               >
-                <SectionIcon name="todo" size={20} />
+                <SectionGlyph id="tasks" size={20} />
                 <span className="ctd-task-long">Поставить задачу</span>
                 <span className="ctd-task-short" aria-hidden="true">Задача</span>
               </button>
             )}
+            {contact.id !== myId && (
+              <button
+                type="button"
+                className="nx-icon-btn ctd-round"
+                disabled={inCall || calling}
+                title={inCall ? 'Вы уже в звонке' : 'Позвонить в Шаре'}
+                aria-label={inCall ? 'Вы уже в звонке' : 'Позвонить в Шаре'}
+                aria-busy={calling || undefined}
+                onClick={() => void call()}
+              >
+                {calling ? <Spinner size={16} /> : <Phone size={18} aria-hidden="true" />}
+              </button>
+            )}
             {contact.phone && (
-              <a className="nx-icon-btn ctd-round" href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`} aria-label={`Позвонить: ${contact.phone}`}>
+              <a className="nx-icon-btn ctd-round" href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`} aria-label={`Позвонить по телефону: ${contact.phone}`}>
                 <Phone size={18} aria-hidden="true" />
               </a>
             )}
             {contact.email && (
               <MailLink email={contact.email} className="nx-icon-btn ctd-round" aria-label={`Написать письмо: ${contact.email}`}>
-                <SectionIcon name="mail" size={22} />
+                <SectionGlyph id="mail" size={22} />
               </MailLink>
             )}
           </div>

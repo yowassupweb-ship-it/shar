@@ -791,7 +791,7 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
   /* Под заголовком окна десктопа: он рисуется поверх страницы и закрывал
      верхнюю панель просмотра (счётчик, кнопки, закрыть). */
   inset: calc(var(--electron-titlebar-height, 0px) + var(--pwa-banner-h, 0px)) 0 0 0;
-  z-index: 260;
+  z-index: 1090;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: rgb(0 0 0 / calc(var(--viewer-bg) * .94));
@@ -813,7 +813,9 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 }
 .nxv-meta { display: grid; flex: 1; min-width: 0; }
 .nxv-meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
-.nxv-meta span { font-size: var(--text-xs); opacity: .7; font-variant-numeric: tabular-nums; }
+/* Подпись — всегда одной строкой: на телефоне она переносилась на три-четыре строки
+   и закрывала половину снимка, а крестик уезжал под неё. */
+.nxv-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); opacity: .7; font-variant-numeric: tabular-nums; }
 .nxv-actions { display: flex; gap: 2px; flex: none; }
 .nxv-btn {
   display: grid;
@@ -1061,4 +1063,4 @@ html[data-platform="electron"][data-theme="black"]:has(.nx) #shar-titlebar {
 .nx-menu-item > span:has(> .nx-menu-kbd) { display: flex; flex: 1; align-items: center; min-width: 0; }
 .nx-menu-kbd { margin-left: auto; padding-left: 18px; color: var(--text-muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
 
-/* ���� DeepSeek (��� �� ���������) � ������: ���� ������ �� ������, ������ �������� ���. */.brand-glyph { display: inline-block; flex: none; background: currentColor; -webkit-mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; }
+/* Знак DeepSeek (кит из брендбука) — маской: цвет берётся из текста, синего квадрата нет. */.brand-glyph { display: inline-block; flex: none; background: currentColor; -webkit-mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; }

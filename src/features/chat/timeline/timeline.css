@@ -163,6 +163,16 @@
   background: var(--media-bg) center / cover no-repeat;
   filter: blur(20px) saturate(1.1) brightness(.85);
 }
+/* Телефон: при открытии клавиатуры окно пересчитывается, и слой с blur
+   на кадр пропадал — фон под фото мигал. Свой композитный слой переживает
+   пересчёт и не перерисовывается с нуля. */
+@media (pointer: coarse) {
+  .cxm-media-top[data-single="true"]::before {
+    transform: translateZ(0);
+    will-change: filter;
+    backface-visibility: hidden;
+  }
+}
 .cxm-media-top[data-single="true"] .cxm-photo { position: relative; background: transparent; }
 .cxm-photo {
   display: block;
@@ -1391,9 +1401,13 @@ button.cxm-status { cursor: pointer; }
 
 @media (max-width: 759.98px) {
   .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); }
-  .cxh-id { max-width: none; flex: 1; }
+  /* Пилюля с именем — по центру между «назад» и поиском, а не растянута влево. */
+  .cxh-id { max-width: min(100%, 420px); flex: 0 1 auto; margin-inline: auto; }
   .cxh-row .cxh-spacer { display: none; }
   .cxh-request { display: none; }
+  /* Закреп — отдельной строкой под шапкой, во всю ширину; подложка плотная,
+     иначе текст переписки просвечивает сквозь полосу. */
+  .cxh-row > .cxh-pin { order: 5; flex: 1 0 100%; margin-inline: 0; background: var(--surface-panel); }
 }
 
 /* ── Профиль в боковой панели ─────────────────────────────────────────── */
@@ -2039,6 +2053,13 @@ button.cxm-status { cursor: pointer; }
 .cxm-focus-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .cxm-focus-column { box-sizing: border-box; padding-bottom: calc(12px + var(--nx-safe-bottom, 0px)); transition: padding-top 220ms cubic-bezier(.34, 1.2, .64, 1); }
 .cxm-focus-shot { position: relative; }
+/* Длинное сообщение не помещается вместе с меню — подрезаем его, а не меню:
+   под низом — мягкое растворение, будто сообщение уходит под меню. */
+.cxm-focus-shot[data-clamped="true"] {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 86%, transparent);
+  mask-image: linear-gradient(to bottom, #000 86%, transparent);
+}
 .cxm-focus-menu-row { display: flex; margin-top: 10px; }
 .cxm-focus-menu-row[data-mine] { justify-content: flex-end; }
 /* Меню — то же оформление, что всплывающее (.nx-menu), но стоит в колонке, а не поверх. */

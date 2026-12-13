@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Download, PenLine, X } from 'lucide-react';
 import { canOpenInEditor, KIND_LABEL, viewKindOf, type FileRef } from './kinds';
 import { CsvViewer, DocxViewer, HtmlViewer, MarkdownViewer, PlainTextViewer, XlsxViewer } from './TextViewers';
 import { openInEditor } from './openInEditor';
+import { usePinchZoom } from './pinchZoom';
 import { Spinner } from '@/shared/ui/Spinner';
 import './viewer.css';
 import { downloadOnClick } from '@/shared/platform/download';
@@ -25,7 +26,11 @@ function fmtSize(bytes?: number): string {
 export default function DocPanel({ file, onClose }: { file: FileRef; onClose: () => void }) {
   const kind = viewKindOf(file.name);
   const [opening, setOpening] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const editable = canOpenInEditor(file.name);
+
+  // У PDF свой масштаб и свой пинч (PdfViewer); остальные документы масштабируем здесь.
+  usePinchZoom(bodyRef, kind !== 'pdf');
 
   // Esc закрывает просмотр (в полях ввода — например в поиске по PDF — Esc остаётся за полем).
   useEffect(() => {
@@ -73,7 +78,7 @@ export default function DocPanel({ file, onClose }: { file: FileRef; onClose: ()
           <span>Откроется копия — исходный файл не изменится.</span>
         </div>
       )}
-      <div className="cxp-body npv-body">{body}</div>
+      <div ref={bodyRef} className="cxp-body npv-body">{body}</div>
     </aside>
   );
 }

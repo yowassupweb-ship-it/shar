@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
 import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
@@ -76,6 +76,23 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
   const ref = useRef<RichInputHandle>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const preTimer = useRef(0);
+
+  // Поднимаем поле до фокуса — до того, как iOS проверит видимость и сдвинет
+  // страницу к клавиатуре. Иначе уезжает вся раскладка вместе с шапкой.
+  // Высота клавиатуры — прошлая (--nx-kb-last): текущую iOS ещё не сообщила.
+  const preLift = (e: PointerEvent<HTMLElement>) => {
+    const root = e.currentTarget.closest<HTMLElement>('.cxn-composer');
+    if (!root) return;
+    root.setAttribute('data-kb-pre', 'true');
+    window.clearTimeout(preTimer.current);
+    preTimer.current = window.setTimeout(() => root.removeAttribute('data-kb-pre'), 800);
+  };
+  const dropPreLift = (e: FocusEvent<HTMLElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    e.currentTarget.closest<HTMLElement>('.cxn-composer')?.removeAttribute('data-kb-pre');
+  };
+  useEffect(() => () => window.clearTimeout(preTimer.current), []);
 
   useEffect(() => {
     if (editing) return undefined;
@@ -351,7 +368,7 @@ ${d.text}` : d.text));
               <ComposerAttach size={20} aria-hidden="true" />
             </button>
           )}
-          <div className="cxn-field" data-has-text={canSend ? 'true' : undefined}>
+          <div className="cxn-field" data-has-text={canSend ? 'true' : undefined} onPointerDown={preLift} onBlur={dropPreLift}>
             <label className="nx-sr" htmlFor="cxn-input">{editing ? 'Изменить сообщение' : 'Сообщение'}</label>
             <RichInput
               id="cxn-input"

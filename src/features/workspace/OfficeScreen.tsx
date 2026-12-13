@@ -788,6 +788,17 @@ export default function OfficeScreen() {
     );
   };
 
+  const importButton = (
+    <button type="button" className="nx-ghost nws-import nws-head-btn" disabled={importing} title={`${importRule.label}: ${importRule.hint}`} aria-label={importRule.label} onClick={() => fileInput.current?.click()}>
+      <Upload size={15} aria-hidden="true" /><span className="nws-head-label">Импорт</span>
+    </button>
+  );
+  const createButton = (
+    <button type="button" className="nx-primary nws-head-btn" title="Создать" aria-label="Создать" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy) && !importing} onClick={(e) => setCreate({ element: e.currentTarget, align: 'end' })}>
+      <Plus size={15} aria-hidden="true" /><span className="nws-head-label">Создать</span>
+    </button>
+  );
+
   return (
     <div className="nws" ref={layoutRef} data-open={openId ? 'true' : undefined} data-list={folded ? 'folded' : undefined}>
       <aside
@@ -815,13 +826,8 @@ export default function OfficeScreen() {
               <kbd className="nws-kbd" aria-hidden="true">Ctrl+Shift+D</kbd>
             </button>
           )}
-          {/* Подписи кнопок прячутся контейнерным запросом (workspace.css), когда списку тесно: остаются кружки со значком. */}
-          <button type="button" className="nx-ghost nws-import nws-head-btn" disabled={importing} title={`${importRule.label}: ${importRule.hint}`} aria-label={importRule.label} onClick={() => fileInput.current?.click()}>
-            <Upload size={15} aria-hidden="true" /><span className="nws-head-label">Импорт</span>
-          </button>
-          <button type="button" className="nx-primary nws-head-btn" title="Создать" aria-label="Создать" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy) && !importing} onClick={(e) => setCreate({ element: e.currentTarget, align: 'end' })}>
-            <Plus size={15} aria-hidden="true" /><span className="nws-head-label">Создать</span>
-          </button>
+          {/* На телефоне «Импорт» и «Создать» уезжают в строку поиска — слева от поля. */}
+          {!narrow && <>{importButton}{createButton}</>}
           <input ref={fileInput} type="file" accept={importRule.accept} hidden onChange={(e) => void importPicked(e.target.files?.[0])} />
         </header>
 
@@ -835,6 +841,7 @@ export default function OfficeScreen() {
         </div>
 
         <div className="nws-search-row">
+          {narrow && <>{importButton}{createButton}</>}
           <SearchField value={query} onChange={setQuery} placeholder="Найти по названию и тексту" />
           <button type="button" className="nx-ghost nws-density" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
             <ListTree size={16} aria-hidden="true" />

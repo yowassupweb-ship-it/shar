@@ -567,6 +567,9 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     onVote: (id, opt) => { void votePoll(chatId, id, opt); },
     onVoiceListened: (id) => markVoiceListened(chatId, id),
     onOpenImage: (url) => {
+      // Долгое нажатие уже могло открыть меню действий — просмотр фото открывается
+      // поверх всего, меню под ним оставаться не должно.
+      setMenu(null);
       // Листаем все фото загруженной ленты, начиная с нажатого.
       const t = useChatStore.getState().threads[chatId];
       const items: ViewerItem[] = [];

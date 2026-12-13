@@ -81,6 +81,8 @@ export function BubbleFocus({ shot, closing, onClose, children }: {
   const host = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const shotEl = useRef<HTMLDivElement>(null);
+  const menuRow = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -97,14 +99,20 @@ export function BubbleFocus({ shot, closing, onClose, children }: {
     return () => { row.style.visibility = prev; };
   }, [shot]);
   // Где встаёт колонка «сообщение + меню»: на месте сообщения в ленте, но так, чтобы меню поместилось под ним
-  // (приподнимаем); не помещаются вместе даже от верхнего края — колонка с верха экрана и листается пальцем.
+  // (приподнимаем); не помещаются вместе даже от верхнего края — сообщение подрезаем, а меню показываем целиком.
   const [top, setTop] = useState(shot.rect.top);
+  const [shotLimit, setShotLimit] = useState<number | null>(null);
   useLayoutEffect(() => {
     const col = column.current;
     if (!col || closing) return;
     const box = visibleBox();
-    // Высота самого содержимого (без отступа сверху, который мы и подбираем).
-    const h = col.offsetHeight - (parseFloat(getComputedStyle(col).paddingTop) || 0);
+    // Высота меню и сообщения — до подрезки: scrollHeight не зависит от max-height.
+    const menuH = menuRow.current ? menuRow.current.offsetHeight + GAP : 0;
+    const natural = shotEl.current?.scrollHeight ?? 0;
+    const available = Math.max(120, box.bottom - box.top - 2 * MARGIN - menuH);
+    const limit = natural > available ? available : null;
+    setShotLimit(limit);
+    const h = Math.min(natural, available) + menuH;
     const fits = box.top + MARGIN + h + MARGIN <= box.bottom;
     setTop(fits ? Math.max(box.top + MARGIN, Math.min(shot.rect.top, box.bottom - MARGIN - h)) : box.top + MARGIN);
   }, [shot, closing, children]);
@@ -120,11 +128,17 @@ export function BubbleFocus({ shot, closing, onClose, children }: {
         onClick={(e) => { if (interactive && !(e.target as HTMLElement).closest('.cxm-focus-menu, .cxm-focus-lift')) onClose?.(); }}
       >
         <div ref={column} className="cxm-focus-column" style={{ paddingTop: closing ? shot.rect.top : top }}>
-          <div className="cxm-focus-shot" style={{ marginLeft: shot.rect.left, width: shot.rect.width }} aria-hidden="true">
+          <div
+            ref={shotEl}
+            className="cxm-focus-shot"
+            data-clamped={shotLimit ? 'true' : undefined}
+            style={{ marginLeft: shot.rect.left, width: shot.rect.width, maxHeight: shotLimit ?? undefined }}
+            aria-hidden="true"
+          >
             <div ref={host} className="cxm-focus-lift" style={{ transformOrigin: shot.mine ? 'right center' : 'left center' }} />
           </div>
           {interactive && (
-            <div className="cxm-focus-menu-row" data-mine={shot.mine || undefined}
+            <div ref={menuRow} className="cxm-focus-menu-row" data-mine={shot.mine || undefined}
               style={shot.mine ? { paddingRight: Math.max(MARGIN, window.innerWidth - shot.bubble.right) } : { paddingLeft: Math.max(MARGIN, shot.bubble.left) }}>
               {children}
             </div>

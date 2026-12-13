@@ -656,13 +656,13 @@
 .nst-canvas-note { position: absolute; left: 50%; bottom: 72px; z-index: 8; padding: 6px 12px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--note-orange) 16%, var(--surface-panel)); color: var(--text-2); font-size: var(--text-xs); transform: translateX(-50%); }
 
 @media (max-width: 759.98px) {
-  .nst-page-inner { padding: var(--space-2) var(--space-2) 0; }
+  .nst-page-inner { padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-2) 0; }
   .nst-canvas-host { margin-inline: calc(var(--space-2) * -1); }
   .nst-head { flex-wrap: wrap; }
   .nst-switch { order: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; margin: 2px 0 0; }
   .nst-switch button { padding: 0 4px; }
   .nst-sections { padding-bottom: var(--space-4); }
-  .nst-canvas-top { top: 8px; left: 8px; right: 8px; }
+  .nst-canvas-top { top: calc(8px + env(safe-area-inset-top)); left: 8px; right: 8px; }
   .nst-tool-btn { padding: 0 7px; }
   .nst-panel { top: 48px; right: 8px; left: 8px; bottom: 62px; width: auto; }
   .nst-toolbar { bottom: 10px; }

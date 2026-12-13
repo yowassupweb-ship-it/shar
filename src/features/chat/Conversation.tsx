@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ChatHeader, { type SearchState } from './ChatHeader';
 import Composer from './Composer';
 import EmojiPanel from './EmojiPanel';
@@ -8,7 +8,7 @@ import Timeline from './timeline/Timeline';
 import Splitter from '@/shared/ui/Splitter';
 import { takeJump } from './jump';
 import { useCompactLayout } from '@/shared/layout/policy';
-import { DocPanel } from '@/features/workspace';
+import { DocModal } from '@/features/workspace';
 import { useEdgeBack } from './useEdgeBack';
 import { subscribeAttention } from '@/shared/platform/push/userAttention';
 import { chatTitle, isNotifications, markActiveRead, openPerson, setPanel, useChatStore, type Msg } from './store';
@@ -116,7 +116,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
   }, [chatId, jump]);
 
   return (
-    <section ref={sectionRef} className="cxn-main cxv" aria-label={title} data-panel={panel || undefined}>
+    <section ref={sectionRef} className="cxn-main cxv" aria-label={title} data-panel={panel && panel !== 'doc' ? panel : undefined}>
       <div className="cxv-column">
         <div ref={bodyRef} className="cxv-body">
           <div ref={headerRef} className="cxv-head">
@@ -135,25 +135,21 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
           </div>
         </div>
       </div>
-      {panel && !narrow && (
-        // Просмотр документа тянется шире профиля и эмодзи — до 3/4 окна, ширина запоминается отдельно.
+      {panel && panel !== 'doc' && !narrow && (
+        // Профиль и эмодзи живут сбоку; документ открывается модальным окном (DocModal).
         <Splitter
           containerRef={sectionRef}
           cssVar="--cxv-panel"
-          storageKey={panel === 'doc' ? 'nx:chat-doc-width' : 'nx:chat-panel-width'}
-          min={panel === 'doc' ? 360 : 300}
-          max={panel === 'doc' ? 1400 : 560}
-          initial={panel === 'doc' ? 560 : 340}
-          maxRatio={panel === 'doc' ? 0.75 : 0.5}
+          storageKey="nx:chat-panel-width"
+          min={300}
+          max={560}
+          initial={340}
+          maxRatio={0.5}
           edge="left"
           label="Ширина боковой панели"
         />
       )}
-      {panel === 'doc' && docView && (
-        <Suspense fallback={<aside className="cxp"><div className="cxp-body" /></aside>}>
-          <DocPanel file={docView} onClose={() => setPanel(null)} />
-        </Suspense>
-      )}
+      {docView && <DocModal file={docView} onClose={() => setPanel(null)} />}
       {panel === 'emoji' && <EmojiPanel chatId={chatId} />}
       {panel === 'profile' && person && <PersonProfile userId={person} onBack={() => openPerson(null)} />}
       {panel === 'profile' && !person && (

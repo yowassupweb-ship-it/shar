@@ -1,0 +1,38 @@
+/*
+ * Просмотр документа — модальное окно. На компьютере — по центру с полями,
+ * на телефоне — во весь экран (как нативное приложение), с отступом под
+ * строку состояния.
+ */
+
+.dmod {
+  position: fixed;
+  inset: calc(var(--electron-titlebar-height, 0px) + var(--pwa-banner-h, 0px)) 0 0 0;
+  z-index: 500;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--scrim);
+  animation: nx-fade var(--duration-base) var(--ease-out);
+}
+.dmod-card {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 100%);
+  height: min(100%, 980px);
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  box-shadow: var(--float);
+  animation: nx-rise var(--duration-base) var(--ease-out);
+}
+/* Панель просмотра внутри окна — на всю его площадь, без своей ширины сбоку. */
+.dmod-card .npv-panel { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; border-left: 0; }
+.dmod-card .npv-body { flex: 1; min-height: 0; }
+.dmod-loading { display: grid; place-items: center; width: 100%; height: 100%; color: var(--text-muted); }
+
+@media (max-width: 759.98px) {
+  .dmod { padding: 0; }
+  .dmod-card { width: 100%; height: 100%; border-radius: 0; }
+  .dmod-card .npv-head { padding-top: max(var(--space-2), env(safe-area-inset-top, 0px)); }
+}

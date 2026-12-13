@@ -10,7 +10,7 @@ import { useViewportSync } from '@/shared/platform/viewport';
 import { useNavSide } from '@/shared/settings/navSide';
 import { isTabVisible } from '@/shared/navigation/visibility';
 import { paths } from '@/shared/navigation/routes';
-import { LAYOUT_QUERY, useLayoutMode } from '@/shared/layout/policy';
+import { useLayoutMode } from '@/shared/layout/policy';
 import { navigate } from '@/shared/navigation/navigate';
 import ToastContainer from '@/shared/ui/Toast';
 import { toggleChatFrame } from '@/features/chat';
@@ -156,8 +156,10 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
     const list = listRef.current;
     if (!list || typeof ResizeObserver === 'undefined') return undefined;
     const check = () => {
-      // Капсула листает разделы, а вертикальной полосе широкие подписи не нужны вовсе.
-      if (navSide || window.matchMedia(LAYOUT_QUERY.compact).matches) { setCompact(false); return; }
+      // Вертикальной полосе широкие подписи не нужны вовсе. На телефоне подписи
+      // у всех разделов не влезают в капсулу — она уезжает и крайний пункт
+      // обрезается; там тоже переходим на «значок + подпись открытого».
+      if (navSide) { setCompact(false); return; }
       setCompact((was) => {
         if (!was && list.scrollWidth > list.clientWidth + 1) { fullWidth.current = list.scrollWidth; return true; }
         if (was && list.clientWidth >= fullWidth.current) return false;

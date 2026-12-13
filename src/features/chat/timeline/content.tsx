@@ -90,7 +90,52 @@ export function classify(m: Message): Parts {
 
 // ── Текст: ссылки, эмодзи Apple, подсветка поиска ──────────────────────────
 
-const URL_RE = /(https?:\/\/[^\s<>"']+[^\s<>"'.,:;!?)\]])/g;
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"']+|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:ru|com|org|net|io|ai|dev|app|co|me|info|biz|pro|su|by|kz|ua|de|fr|it|es|nl|pl|tr|uk|us|ca|au|br|in|jp|cn|рф)(?:\/[^\s<>"']*)?/giu;
+/** Перед ссылкой не должно быть части слова, почты или пути: `mail@vs-travel.ru`, `сайтvs-travel.ru`. */
+const URL_BAD_BEFORE = /[\p{L}\p{N}_@/\\-]/u;
+
+function trimUrl(url: string): string {
+  return url.replace(/[.,:;!?)\]»]+$/, '');
+}
+
+/** Ссылки в тексте — с протоколом и без. `vs-travel.ru` в чате должна стать ссылкой. */
+function scanLinks(text: string): Array<{ index: number; url: string }> {
+  const out: Array<{ index: number; url: string }> = [];
+  URL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = URL_RE.exec(text))) {
+    const index = m.index;
+    const before = index > 0 ? text[index - 1] : '';
+    const url = trimUrl(m[0]);
+    if (!url || (before && URL_BAD_BEFORE.test(before))) continue;
+    if (/^https?:\/\/$/i.test(url)) continue;
+    out.push({ index, url });
+  }
+  return out;
+}
+
+function hrefOf(url: string): string {
+  return /^(?:https?:\/\/|mailto:)/i.test(url) ? url : `https://${url}`;
+}
+
+/** Текст с эмодзи, подсветкой поиска и ссылками — в том числе без `https://`. */
+function linkify(text: string, query: string, key: string): ReactNode {
+  const links = scanLinks(text);
+  if (!links.length) return highlight(text, query, key);
+  const out: ReactNode[] = [];
+  let at = 0;
+  links.forEach((link, i) => {
+    if (link.index > at) out.push(<Fragment key={`${key}-t${i}`}>{highlight(text.slice(at, link.index), query, `${key}-t${i}`)}</Fragment>);
+    out.push(
+      <a key={`${key}-a${i}`} href={hrefOf(link.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e, hrefOf(link.url))}>
+        {link.url}
+      </a>,
+    );
+    at = link.index + link.url.length;
+  });
+  if (at < text.length) out.push(<Fragment key={`${key}-t${links.length}`}>{highlight(text.slice(at), query, `${key}-t${links.length}`)}</Fragment>);
+  return out;
+}
 
 function highlight(text: string, query: string, key: string): ReactNode {
   const q = query.trim();
@@ -113,8 +158,8 @@ function highlight(text: string, query: string, key: string): ReactNode {
 const MD_HINT = /(\*\*|__|~~|`|^\s{0,3}#{1,6}\s|^\s{0,3}>|^\s{0,3}[-*+]\s|^\s{0,3}\d+[.)]\s|\[[^\]]+\]\([^)]+\)|^\s*\|.*\|\s*$|(^|\s)[*_][^\s*_][^*_\n]*[*_](?=\s|$|[.,!?]))/m;
 
 function mapText(children: ReactNode, query: string, key: string): ReactNode {
-  if (typeof children === 'string') return highlight(children, query, key);
-  if (Array.isArray(children)) return children.map((c, i) => (typeof c === 'string' ? <Fragment key={i}>{highlight(c, query, `${key}-${i}`)}</Fragment> : c));
+  if (typeof children === 'string') return linkify(children, query, key);
+  if (Array.isArray(children)) return children.map((c, i) => (typeof c === 'string' ? <Fragment key={i}>{linkify(c, query, `${key}-${i}`)}</Fragment> : c));
   return children;
 }
 
@@ -158,18 +203,12 @@ export const RichText = memo(function RichText({ text, query = '', id }: { text:
       </div>
     );
   }
-  const parts = text.split(URL_RE);
-  return (
-    <>
-      {parts.map((p, i) => (i % 2 === 1
-        ? <a key={i} href={p} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e, p)}>{p}</a>
-        : <Fragment key={i}>{highlight(p, query, `${id}-${i}`)}</Fragment>))}
-    </>
-  );
+  return <>{linkify(text, query, id)}</>;
 });
 
 export function firstUrl(text?: string): string | null {
-  return (text || '').match(/https?:\/\/[^\s<>"']+/)?.[0] ?? null;
+  const url = scanLinks(text || '')[0]?.url;
+  return url ? hrefOf(url) : null;
 }
 
 // ── Фото: одно или альбом, по настоящим пропорциям ──────────────────────────

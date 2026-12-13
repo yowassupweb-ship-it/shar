@@ -251,10 +251,17 @@ function upsertOne(t: Thread, m: Message): Thread {
   return { ...t, ids, byId };
 }
 
+/** Превью-адрес → оригинал: у миниатюр свой путь (/api/thumbs/640/<id>), а в буфер
+ *  кладём исходный файл — он точно отдаётся как картинка и не зависит от редиректов превью. */
+function originalImageUrl(url: string): string {
+  const m = url.match(/\/api\/thumbs\/\d+\/([^/?#]+)/);
+  return m ? `/api/uploads/${m[1]}` : url;
+}
+
 /** Картинка в буфер. Браузер принимает только PNG — перекодируем через canvas. */
 export async function copyImage(url: string, silent = false): Promise<boolean> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(originalImageUrl(url));
     // Сервер ответил ошибкой (файла нет) — не пытаемся «перекодировать» страницу ошибки.
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     let blob = await res.blob();

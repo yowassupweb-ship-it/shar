@@ -57,7 +57,16 @@ function CodeBlock({ children }: { children: ReactNode }) {
 
 /** Голый внутренний адрес Шара в тексте агента (/tasks?task=…) — ссылкой «открыть»: агенты иногда пишут его без Markdown. */
 const BARE_PATH = /(^|[\s«"])(\/(?:office|tasks|calendar|files|contacts|settings)(?:\?[^\s)»"]*[^\s).,;:»"])?)(?=$|[\s).,;:»"])/gm;
-const linkify = (text: string) => text.replace(BARE_PATH, (_m, lead: string, path: string) => `${lead}[открыть](${path})`);
+/** Голый внешний адрес без протокола: `vs-travel.ru` агент пишет как обычный текст. */
+const BARE_DOMAIN = /(^|[\s(«"])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:ru|com|org|net|io|ai|dev|app|co|me|info|biz|pro|su|by|kz|ua|de|fr|it|es|nl|pl|tr|uk|us|ca|au|br|in|jp|cn|рф)(?:\/[^\s)»"]*)?)/giu;
+const linkify = (text: string) => text
+  .replace(BARE_PATH, (_m, lead: string, path: string) => `${lead}[открыть](${path})`)
+  .replace(BARE_DOMAIN, (all, lead: string, url: string, offset: number) => {
+    // Уже ссылка Markdown или протокол перед адресом — не трогаем.
+    const before = text.slice(Math.max(0, offset - 2), offset + lead.length);
+    if (/(?:https?:\/\/|\]\(|mailto:)$/i.test(before)) return all;
+    return `${lead}[${url}](https://${url})`;
+  });
 const MD_PLUGINS = [remarkGfm, remarkBreaks];
 const MD_COMPONENTS: Components = {
   a: ({ href, children }) => (href?.startsWith('/')

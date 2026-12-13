@@ -40,6 +40,10 @@ export function EmailHtmlView({ html, cacheKey, bare }: {
   const cached = cacheKey ? _htmlHeightCache.get(cacheKey) : undefined;
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(cached ?? 80);
+  // Пока высота письма не измерена, не показываем его верхушку: сначала
+  // скелет на месте письма, потом сразу весь текст. Иначе открытие выглядит
+  // рывком — «кусок начала», затем дорисовка.
+  const [ready, setReady] = useState(cached !== undefined);
   const roRef = useRef<ResizeObserver | null>(null);
 
   const measure = useCallback(() => {
@@ -62,6 +66,7 @@ export function EmailHtmlView({ html, cacheKey, bare }: {
     const h = Math.ceil(box.offsetHeight * scale);
     if (h > 0) {
       setHeight(h);
+      setReady(true);
       if (cacheKey) _htmlHeightCache.set(cacheKey, h);
     }
   }, [cacheKey]);
@@ -91,16 +96,23 @@ export function EmailHtmlView({ html, cacheKey, bare }: {
   [html, bare]);
 
   return (
-    <iframe
-      ref={iframeRef}
-      className="nx-mail-paper"
-      title="Текст письма"
-      srcDoc={srcDoc}
-      sandbox="allow-same-origin allow-popups"
-      referrerPolicy="no-referrer"
-      scrolling="no"
-      style={{ width: '100%', height, minHeight: 40, border: 'none', display: 'block', background: '#ffffff', overflow: 'hidden' }}
-      onLoad={handleLoad}
-    />
+    <div className="nx-mail-embed" style={{ height: ready ? undefined : 420 }}>
+      <iframe
+        ref={iframeRef}
+        className="nx-mail-paper"
+        title="Текст письма"
+        srcDoc={srcDoc}
+        sandbox="allow-same-origin allow-popups"
+        referrerPolicy="no-referrer"
+        scrolling="no"
+        style={{
+          width: '100%', height: ready ? height : '100%', minHeight: 40, border: 'none', display: 'block',
+          visibility: ready ? undefined : 'hidden', position: ready ? undefined : 'absolute', inset: ready ? undefined : 0,
+          background: '#ffffff', overflow: 'hidden',
+        }}
+        onLoad={handleLoad}
+      />
+      {!ready && <div className="nx-skel nx-mail-skel" aria-label="Открываю письмо" />}
+    </div>
   );
 }

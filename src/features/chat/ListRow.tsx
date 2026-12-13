@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Archive, BarChart2, BellOff, File as FileIcon, FolderOpen, Image as ImageIcon, Mic, PhoneOff, Pin, Trash2, Video,
@@ -29,6 +29,13 @@ export interface RowHandlers {
 
 const SWIPE_WIDTH = 168; // три действия по 56px
 const LONG_PRESS_MS = 480;
+
+/**
+ * Оттянутым может быть только один ряд списка: потянули другой — прежний
+ * схлопывается. Иначе на телефоне остаются открытыми сразу несколько строк,
+ * и список превращается в стену из кнопок.
+ */
+let openSwipeRow: { id: string; close: () => void } | null = null;
 
 const PREVIEW_ICON: Partial<Record<PreviewKind, ReactNode>> = {
   voice: <Mic size={14} />,
@@ -125,6 +132,19 @@ export const ListRow = memo(function ListRow({ chat, active, h }: { chat: ChatRo
   // ── Свайп влево: закрепить / архив / удалить ─────────────────────────────
   const [offset, setOffset] = useState(0);
   const touch = useRef({ x: 0, y: 0, start: 0, deciding: false, horizontal: false, longPress: 0 as number | 0, pressed: false });
+
+  // Один оттянутый ряд на весь список: соседний открылся — этот закрываем.
+  useEffect(() => {
+    if (offset === 0) {
+      if (openSwipeRow?.id === chat.id) openSwipeRow = null;
+      return;
+    }
+    if (openSwipeRow && openSwipeRow.id !== chat.id) openSwipeRow.close();
+    openSwipeRow = { id: chat.id, close: () => setOffset(0) };
+  }, [offset, chat.id]);
+
+  // Ряд ушёл из списка (архив, удаление, смена фильтра) — не держим ссылку на него.
+  useEffect(() => () => { if (openSwipeRow?.id === chat.id) openSwipeRow = null; }, [chat.id]);
 
   const clearLongPress = () => {
     if (touch.current.longPress) { window.clearTimeout(touch.current.longPress); touch.current.longPress = 0; }

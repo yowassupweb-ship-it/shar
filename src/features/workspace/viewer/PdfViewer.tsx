@@ -251,6 +251,51 @@ export default function PdfViewer({ url, name }: { url: string; name: string }) 
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoomBy, doc]);
 
+  // Пинч двумя пальцами: масштаб вокруг середины между пальцами.
+  const scaleRef = useRef(1);
+  scaleRef.current = scale;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return undefined;
+    let pinch: { d: number; scale: number; mx: number; my: number; cx: number; cy: number } | null = null;
+    const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const r = el.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      const s = scaleRef.current;
+      pinch = {
+        d: Math.max(1, dist(e.touches[0], e.touches[1])),
+        scale: s, mx, my,
+        cx: (el.scrollLeft + mx) / s,
+        cy: (el.scrollTop + my) / s,
+      };
+    };
+    const onMove = (e: TouchEvent) => {
+      const p = pinch;
+      if (!p || e.touches.length !== 2) return;
+      e.preventDefault();
+      const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p.scale * (dist(e.touches[0], e.touches[1]) / p.d)));
+      setZoom(next);
+      requestAnimationFrame(() => {
+        el.scrollLeft = p.cx * next - p.mx;
+        el.scrollTop = p.cy * next - p.my;
+      });
+    };
+    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [doc]);
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.target as HTMLElement).tagName === 'INPUT') return;
     const mod = event.ctrlKey || event.metaKey;

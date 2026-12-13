@@ -17,6 +17,7 @@ import LinkChooserHost from '@/shared/navigation/LinkChooser';
 import AppShell from './shell/AppShell';
 import { ShellContext, type ShellOptions } from '@/shared/shell/ShellContext';
 import { sectionFor } from './shell/sections';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { useSession, verifySession } from '@/shared/session/session';
 import LoginScreen from './LoginScreen';
 import ElectronTitlebar from './electron/ElectronTitlebar';
@@ -75,6 +76,7 @@ function Workspace({ me }: { me: User }) {
   const section = sectionFor(pathname);
   const chatFrame = useSyncExternalStore(subscribeChatFrame, chatFrameOpen, () => false);
   const [opts, setOpts] = useState<ShellOptions>({});
+  const compact = useCompactLayout();
   const unreadChats = useChatStore((s) => unreadChatsTotal(s.chats));
   // Невзятые заявки и диалоги «Соцсетей» без ответа — тоже непрочитанное: на логотипе вместе с чатами,
   // каждое — на иконке своего инструмента; что не вынесено в нижнее меню — на «Ещё».
@@ -268,7 +270,7 @@ function Workspace({ me }: { me: User }) {
         visibleTabs={meFull?.visibleTabs}
         side={coreAvailable ? <CorePanel /> : null}
         agent={coreAvailable ? { open: coreOpen, onToggle: toggleCorePanel, controls: CORE_PANEL_ID } : undefined}
-        navHidden={opts.navHidden}
+        navHidden={opts.navHidden || (coreOpen && compact)}
         onReselect={opts.onReselect}
         account={{
           id: String(me.id),
