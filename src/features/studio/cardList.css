@@ -1,10 +1,18 @@
 /* Студия · режим «Лента»: доска становится вертикальным списком карточек.
    На холсте и в ленте сохраняется одно и то же состояние карточек. */
-.nst-canvas-wrap[data-list] { overflow: hidden; }
+.nst-canvas-wrap[data-list] {
+  display: flex; flex-direction: column; padding-top: 56px; overflow: hidden;
+}
+/* Уведомления занимают собственную строку, даже если на телефоне текст переносится. */
+.nst-canvas-wrap[data-list] :is(.nst-canvas-note, .nst-recover, .nst-link-mode) {
+  position: relative; inset: auto; transform: none; flex: none; align-self: center;
+  margin-bottom: 6px; max-width: calc(100% - 24px); white-space: normal;
+}
+.nst-canvas-wrap[data-list][data-link-port] .nst-canvas-note { display: none; }
 /* Лента доходит до края окна. В конце прокрутки последняя карточка целиком над панелью. */
 .nst-canvas-wrap[data-list] .nst-world {
   --nst-list-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
-  position: absolute; inset: 56px 0 0; width: 100%; height: auto;
+  position: relative; inset: auto; order: 1; flex: 1 1 0; min-height: 0; width: 100%;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; justify-items: center;
   padding: 4px var(--space-3) var(--nst-list-bottom);
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
@@ -83,7 +91,7 @@
 
 /* Чат агента раскрывается внутри карточки, а не сбоку от доски. */
 .nst-canvas-wrap[data-list] .nst-sidechat { position: static; width: auto; max-height: none; margin-top: 4px; border-radius: var(--radius-md); background: var(--surface-hover); box-shadow: none; }
-.nst-canvas-wrap[data-list] .nst-sidechat-body { max-height: 55vh; }
+.nst-canvas-wrap[data-list] .nst-sidechat-body { max-height: none; overflow: visible; }
 .nst-canvas-wrap[data-list] .nst-sidechat-msg p { overflow-wrap: anywhere; }
 .nst-canvas-wrap[data-list] .nst-sidechat-foot .nx-ghost { min-height: 40px; }
 
@@ -105,3 +113,33 @@
 .nst-canvas-wrap[data-list] .nst-port-out .nst-port-label::before { content: "Выход · "; }
 .nst-canvas-wrap[data-list] .nst-node-body { grid-template-columns: minmax(0, 1fr); }
 .nst-canvas-wrap[data-list] .nst-node-var { grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr); }
+
+/* В невысоком окне у ленты одна строка вкладок и одна строка инструментов. */
+@media (max-height: 480px) {
+  .nst-page:has(.nst-canvas-wrap[data-list]) { container: studio-feed / inline-size; }
+  @container studio-feed (min-width: 510px) {
+    .nst-page-inner { padding-top: 4px; gap: 4px; }
+    .nst-page .nst-head { flex-wrap: nowrap; gap: 6px; }
+    .nst-head h1 { font-size: var(--text-md); }
+    .nst-head .nst-switch-view { margin-left: 0; min-height: 40px; padding-inline: 8px; }
+    .nst-head .nst-switch {
+      margin: 0 0 0 auto; width: auto; flex: 1 1 auto; max-width: 420px;
+      grid-template-columns: 1fr 1fr 1.4fr;
+    }
+    .nst-switch button { height: 36px; }
+    .nst-canvas-wrap[data-list] .nst-canvas-top { inset: 7px 196px auto 8px; }
+    .nst-canvas-wrap[data-list] .nst-canvas-title { height: 42px; }
+    .nst-canvas-wrap[data-list] .nst-tool-btn { width: 42px; height: 42px; padding: 0; justify-content: center; }
+    .nst-canvas-wrap[data-list] .nst-toolbar { inset: 3px 8px auto auto; transform: none; gap: 1px; }
+    .nst-canvas-wrap[data-list] .nst-toolbar :is(.nst-tool, .nst-tool[data-primary]) {
+      width: 42px; height: 42px; padding: 0;
+    }
+    .nst-canvas-wrap[data-list] .nst-toolbar .nst-tool:is([data-primary], .nst-tool-template) > span,
+    .nst-canvas-wrap[data-list] .nst-toolbar .nst-tool-note,
+    .nst-canvas-wrap[data-list] .nst-tool-btn > span { display: none; }
+    .nst-canvas-wrap[data-list] .nst-world { --nst-list-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  }
+  @container studio-feed (min-width: 510px) and (max-width: 620px) {
+    .nst-switch button > svg { display: none; }
+  }
+}
