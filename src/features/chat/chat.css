@@ -400,12 +400,15 @@
     transition: padding var(--duration-base) var(--ease-out);
   }
   .nx[data-kb="open"]:not([data-kb-native]) .cxn-composer-wrap { padding: 4px 4px 0; }
-  /* iPhone-приложение: Safari не сжимает раскладку, а панорамирует страницу к полю —
-     шапка уезжала вверх вместе с ней. Поднимаем поле сами на высоту клавиатуры:
-     до фокуса (data-kb-pre), а после открытия — по data-kb. Шапка остаётся на месте. */
-  .nx[data-kb-native][data-kb="open"] .cxn-composer-wrap { padding-left: 4px; padding-right: 4px; }
-  .nx[data-kb-native] .cxv-body:has(.cxn-composer[data-kb-pre]),
-  .nx[data-kb-native][data-kb="open"] .cxv-body { padding-bottom: var(--nx-kb-last, 0px); }
+  /* iPhone-приложение: Safari не сжимает раскладку, а панорамирует страницу к полю.
+     Поднимаем только само поле — transform не меняет раскладку, поэтому лента и
+     сообщения остаются на месте, а не уезжают вверх вместе с композером.
+     До фокуса (data-kb-pre) — чтобы Safari не сдвинул страницу; после открытия —
+     по data-kb. */
+  .nx[data-kb-native] .cxn-composer-wrap:has(.cxn-composer[data-kb-pre]),
+  .nx[data-kb-native][data-kb="open"] .cxn-composer-wrap {
+    transform: translateY(calc(-1 * var(--nx-kb-last, 0px)));
+  }
   .nx[data-kb-native][data-kb="open"] .cxn-composer { transform: none; }
   .nx .cxc-row { gap: 6px; }
   .nx .cxc-row .cxn-field { min-height: 40px; }
