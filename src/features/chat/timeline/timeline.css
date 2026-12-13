@@ -1400,7 +1400,7 @@ button.cxm-status { cursor: pointer; }
 }
 
 @media (max-width: 759.98px) {
-  .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); isolation: isolate; }
+  .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); isolation: isolate; z-index: 100; }
   /* На телефоне шапка и закреп — плотные: стеклянная подложка пропускала
      текст переписки, и закреп читался вместе с сообщениями под ним. */
   .cxh-pill,
