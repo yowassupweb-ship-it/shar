@@ -409,6 +409,8 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
   // Поля прокрутки и вертикальная линейка — 72 px; «по ширине» не уменьшает меньше 50% и не увеличивает больше 100%.
   const zoom = zoomPick === 'fit' ? (room ? Math.max(0.5, Math.min(1, (room - 72) / page.width)) : 1) : zoomPick;
   const pickZoom = (z: number | 'fit') => { setZoomPick(z); try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* без памяти */ } };
+  const pickZoomRef = useRef(pickZoom);
+  pickZoomRef.current = pickZoom;
   // Ctrl+колесо (и щипок на тачпаде) — масштаб листа, а не всего окна, как в Google Документах.
   const zoomNow = useRef(zoom);
   zoomNow.current = zoom;
@@ -423,6 +425,50 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Пинч двумя пальцами по листу — свой масштаб, как Ctrl+колесо. Страницу целиком
+  // не раззумируем: интерфейс остаётся на месте, меняется только лист.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    let pinch: { d: number; scale: number; mx: number; my: number; cx: number; cy: number } | null = null;
+    const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const r = el.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      const s = zoomNow.current;
+      pinch = {
+        d: Math.max(1, dist(e.touches[0], e.touches[1])),
+        scale: s, mx, my,
+        cx: (el.scrollLeft + mx) / s,
+        cy: (el.scrollTop + my) / s,
+      };
+    };
+    const onMove = (e: TouchEvent) => {
+      const p = pinch;
+      if (!p || e.touches.length !== 2) return;
+      e.preventDefault();
+      const next = Math.round(Math.min(2, Math.max(0.5, p.scale * (dist(e.touches[0], e.touches[1]) / p.d))) * 100) / 100;
+      if (next !== zoomNow.current) { zoomNow.current = next; pickZoomRef.current(next); }
+      requestAnimationFrame(() => {
+        el.scrollLeft = p.cx * next - p.mx;
+        el.scrollTop = p.cy * next - p.my;
+      });
+    };
+    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
   }, []);
 
   // ── Листы: пересчёт разбивки после паузы в наборе, смены полей, масштаба, ширины окна, шрифтов и картинок ─────

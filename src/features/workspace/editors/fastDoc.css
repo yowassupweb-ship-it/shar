@@ -54,7 +54,7 @@ html[data-theme="black"] .fdoc {
 .fdoc-select:hover { background: var(--surface-hover); }
 .fdoc-size { width: 58px; }
 
-.fdoc-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 64px 40px; }
+.fdoc-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 64px 40px; touch-action: pan-x pan-y; }
 .fdoc-body { padding-top: 16px; }
 /* Узкое окно (открыта панель комментариев): лист не сжимается — прокрутка вбок, линейка совпадает с полями. */
 .fdoc-scroll > .fdoc-hruler-row, .fdoc-body { min-width: min-content; }
