@@ -183,7 +183,8 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
         ? aboveSpace >= height || aboveSpace > below
         : height > below && aboveSpace > below;
       const room = above ? aboveSpace : below;
-      if (height > room) maxHeight = Math.max(160, room);
+      // При открытой клавиатуре всё видимое окно порой ниже минимального размера меню.
+      if (height > room) maxHeight = Math.max(0, Math.min(vh - top - margin, Math.max(160, room)));
       const h = Math.min(height, maxHeight ?? height);
       y = above ? r.top - 6 - h : r.bottom + 6;
       origin = `${above ? 'bottom' : 'top'} ${anchor.align === 'end' ? 'right' : 'left'}`;
@@ -201,7 +202,7 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}), ['--origin' as string]: origin,
       ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: 'auto' } : {}),
     });
-  }, [anchor, minWidth, width, flushRect, flushGap]);
+  }, [anchor, compact, minWidth, width, flushRect, flushGap]);
 
   useLayoutEffect(() => {
     if (style.visibility !== 'hidden') {

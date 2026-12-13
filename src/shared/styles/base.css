@@ -518,7 +518,15 @@ html.nx-locked body {
     border-radius: var(--radius-pill);
     background: color-mix(in srgb, var(--text-main) 22%, transparent);
   }
+  .nx-sheet-head h2, .nx-dialog h2 { overflow-wrap: anywhere; }
   .nx-sheet-foot { padding-bottom: var(--space-3); }
+  .nx-sheet-foot, .nx-dialog-actions { flex-wrap: wrap; }
+  .nx-sheet-foot > button, .nx-dialog-actions > button { min-height: 44px; max-width: 100%; }
+  .nx-menu[data-size="compact"] .nx-menu-item > span { flex-shrink: 1; }
+  @media (max-height: 430px) {
+    .nx-sheet-foot { max-height: 40%; overflow-y: auto; padding-block: var(--space-2); }
+    .nx-sheet-head h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  }
 }
 @keyframes nx-sheet-up { from { transform: translateY(100%); } }
 
