@@ -20,7 +20,7 @@ import { Composer, COMMANDS, type ComposerHandle, type SendOptions } from './Com
 import { MessageItem, type MessageHandlers } from './MessageItem';
 import { BrandMark } from './brands';
 import { formatTokens, modelLabel } from './parts';
-import { closeCorePanel, setCorePanelThread, useCorePanel } from './panel';
+import { closeCorePanel, finishPanelJump, setCorePanelThread, useCorePanel, type PanelTarget } from './panel';
 import {
   createThread, loadAll, loadArchived, loadMessages, loadOlder, patchThread, retryMessage, sendMessage, upsertMessage, upsertThread, useCore,
 } from './store';
@@ -91,6 +91,8 @@ export default function CoreScreen({ embedded = false, onClose }: { embedded?: b
   // Узко (панель, телефон) — одно из двух: список чатов или разговор. Открыли «Ядро» — сразу разговор (последний
   // чат или новый с подсказками), список — по «назад»: начать спрашивать не должно стоить лишнего щелчка.
   const [listOpen, setListOpen] = useState(false);
+  const target = useCorePanel((s) => embedded && s.open ? s.target : null);
+  useLayoutEffect(() => { if (target) setListOpen(false); }, [target]);
   const select = useCallback((id: string | null) => {
     if (embedded) setCorePanelThread(id);
     else setParams(id ? { thread: id } : {}, { replace: false });
@@ -119,7 +121,7 @@ export default function CoreScreen({ embedded = false, onClose }: { embedded?: b
   return (
     <div className="ncore" data-narrow={narrow || undefined}>
       {showList && <ThreadList activeId={threadId} onSelect={select} onBack={leave} embedded={embedded} onExpand={embedded ? () => expand(threadId) : undefined} />}
-      {showChat && <Conversation key={threadId || 'new'} threadId={threadId} onSelect={select} narrow={narrow} onList={() => setListOpen(true)} onExpand={embedded ? () => expand(threadId) : undefined} />}
+      {showChat && <Conversation key={threadId || 'new'} threadId={threadId} target={target} onSelect={select} narrow={narrow} onList={() => setListOpen(true)} onExpand={embedded ? () => expand(threadId) : undefined} />}
     </div>
   );
 }
@@ -246,7 +248,7 @@ const HELP = [
   'Enter — отправить, Shift+Enter — новая строка, ↑ в пустом поле — прошлое сообщение. Файл можно перетащить в переписку или вставить из буфера.',
 ].join('\n');
 
-function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { threadId: string | null; onSelect: (id: string | null) => void; narrow: boolean; onList: () => void; onExpand?: () => void }) {
+function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: { threadId: string | null; target: PanelTarget | null; onSelect: (id: string | null) => void; narrow: boolean; onList: () => void; onExpand?: () => void }) {
   const catalog = useCore((s) => s.catalog);
   // Лимиты подписок обновляются сами, пока Ядро открыто: раз в 5 минут спрашиваем Claude, GPT и Kimi их же запросом
   // /usage (нода, без траты лимита). Ответ приходит событием core_account — шапка перерисуется сама.
@@ -309,7 +311,7 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
 
   // Окно ленты: на экране — последние сообщения, выше — дорисовываются по мере прокрутки (длинный разговор не тормозит).
   const [windowSize, setWindowSize] = useState(WINDOW);
-  useEffect(() => { setWindowSize(WINDOW); }, [threadId]);
+  // При смене чата Conversation монтируется с новым key, повторно сбрасывать окно не нужно.
   const shown = messages.length > windowSize ? messages.slice(messages.length - windowSize) : messages;
 
   // Якорь прокрутки — как в чатах Шара. Внизу — держимся низа (ответ печатается, панель меняет ширину, догрузилась
@@ -344,6 +346,60 @@ function Conversation({ threadId, onSelect, narrow, onList, onExpand }: { thread
     ro.observe(el);
     return () => ro.disconnect();
   }, [restore, threadId]);
+
+  const search = useRef<{ target: PanelTarget; cursor?: string; refreshed?: boolean } | null>(null);
+  const highlight = useRef<{ row: HTMLElement; timer: number } | null>(null);
+  useEffect(() => () => { if (highlight.current) window.clearTimeout(highlight.current.timer); }, []);
+
+  useLayoutEffect(() => {
+    if (!target || !threadId) return;
+    if (search.current?.target !== target) search.current = { target, refreshed: !log?.loaded };
+    if (!log?.loaded || log.loadingOlder) return;
+    const request = search.current;
+    let index = messages.findIndex((message) => message.id === target.messageId);
+    if (index < 0 && target.fallbackId) index = messages.findIndex((message) => message.id === target.fallbackId);
+    if (index < 0) {
+      // После повторного открытия панели в кеше может не быть последнего ответа.
+      if (!request.refreshed) {
+        request.refreshed = true;
+        void loadMessages(threadId, true).then(() => {
+          if (useCorePanel.getState().target === target && useCore.getState().logs[threadId] === log) {
+            finishPanelJump(target);
+            showToast('Не удалось загрузить сообщение', 'error');
+          }
+        });
+        return;
+      }
+      const cursor = messages[0]?.createdAt;
+      if (log.hasMore && cursor && request.cursor !== cursor) {
+        request.cursor = cursor;
+        void loadOlder(threadId);
+        return;
+      }
+      finishPanelJump(target);
+      showToast('Не удалось найти сообщение этой версии', 'info');
+      return;
+    }
+    const needed = messages.length - index;
+    if (needed > windowSize) {
+      setWindowSize(needed + WINDOW_STEP);
+      return;
+    }
+    const el = scroller.current;
+    const row = el?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(messages[index].id)}"]`);
+    if (!el || !row) return;
+    const offset = Math.max(12, Math.round((el.clientHeight - row.offsetHeight) / 2));
+    atBottom.current = false;
+    anchor.current = { id: messages[index].id, offset };
+    el.scrollTop = row.offsetTop - offset;
+    if (highlight.current) {
+      window.clearTimeout(highlight.current.timer);
+      delete highlight.current.row.dataset.flash;
+    }
+    row.dataset.flash = '';
+    highlight.current = { row, timer: window.setTimeout(() => { delete row.dataset.flash; }, 2200) };
+    finishPanelJump(target);
+  }, [target, threadId, log, messages, windowSize]);
 
   const onScroll = () => {
     const el = scroller.current;

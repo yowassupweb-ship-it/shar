@@ -1,331 +1,415 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  AlertCircle, BookmarkPlus, ChevronLeft, Download, ImagePlus, Images, Pencil, Plus, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2, X,
+  AlertCircle, BookmarkPlus, ChevronLeft, ImagePlus, Images, LayoutGrid, List, Network, Pencil, Sparkles, Star, ThumbsDown, ThumbsUp, Trash2, Wand2,
 } from 'lucide-react';
-import { GenDots } from './GenDots';
-import { coreApi } from '@/features/core';
+import type { CoreMessage } from '@/features/core/api';
 import { paths } from '@/shared/navigation/routes';
-import { downloadOnClick } from '@/shared/platform/download';
-import { Switch } from '@/shared/ui/controls';
+import { realtime } from '@/shared/realtime/realtime';
 import { askConfirm, Sheet } from '@/shared/ui/overlay';
 import { SearchField } from '@/shared/ui/SearchField';
-import { Select } from '@/shared/ui/Select';
 import { Spinner } from '@/shared/ui/Spinner';
+import { lazyComponent } from '@/shared/ui/lazy';
 import { showToast } from '@/shared/ui/Toast';
-import { realtime } from '@/shared/realtime/realtime';
-import { studioApi, type StudioAgent, type StudioImage, type StudioInsights, type StudioRef, type StudioState } from './api';
+import {
+  studioApi, type StudioBoardDoc, type StudioBoardMeta, type StudioImage, type StudioInsights, type StudioMark, type StudioRef, type StudioRunAgent, type StudioRunBlock, type StudioState,
+} from './api';
+import { StudioCanvas, type RunInput } from './Canvas';
+import { BoardsSheet } from './BoardsSheet';
+import { flushBoardSave, forgetBoard, prefetchBoardDoc, readBoardCache, writeBoard } from './boardStorage';
 import './studio.css';
+import './cardList.css';
 
 /**
- * Студия картинок. Три вкладки:
- *  - «Создать»: запрос, формат, референсы и «учитывать мой вкус»; результат сразу можно оценить;
- *  - «Галерея»: всё нарисованное — здесь и агентами в чате «Ядра»; оценки 👍/👎 (с причиной) и избранное;
- *  - «Референсы»: загруженные примеры (стиль, персонаж, предмет, логотип) — подставляются в запрос и доступны агентам.
- * Оценки — то, чему агент учится: выводы о вкусе видны здесь же и уходят агентам в начало каждого запуска.
+ * Студия — доска генераций, а не форма. Промпт-узел соединяется с моделью,
+ * модель отдаёт результат и остаётся на доске блоком: с настройками, ходом
+ * агента, метками правок и связями с другими блоками. Кнопки «Галерея» и
+ * «Референсы» — соседние разделы, а вся история запусков живёт на доске и в
+ * панели «История».
  */
 
 type Tab = 'create' | 'gallery' | 'refs';
-const TABS: Array<{ id: Tab; label: string }> = [{ id: 'create', label: 'Создать' }, { id: 'gallery', label: 'Галерея' }, { id: 'refs', label: 'Референсы' }];
-const ASPECT_LABEL: Record<string, string> = { '': 'Авто', '1:1': '1:1', '4:5': '4:5', '3:4': '3:4', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
-const ASPECTS = Object.keys(ASPECT_LABEL);
-/**
- * Кто рисует настоящие картинки: из агентов «Ядра» это только GPT — встроенный image_gen (Codex CLI).
- * Сервер остальных в студию не отдаёт, но фильтруем и здесь: старый ответ не должен вернуть DeepSeek и Kimi,
- * которые пишут SVG, — студии нужна картинка, а не векторная заглушка.
- */
-const IMAGE_AGENT_IDS = new Set(['codex']);
-const imageAgents = (agents: StudioAgent[]) => agents.filter((a) => IMAGE_AGENT_IDS.has(a.id));
-const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const TABS: Array<{ id: Tab; label: string }> = [{ id: 'create', label: 'Доска' }, { id: 'gallery', label: 'Галерея' }, { id: 'refs', label: 'Референсы' }];
+const MAX_REF_IMAGES = 6;
+const LAST_BOARD = 'nst:last-board';
+const ImageSheet = lazyComponent(() => import('./ImageSheet').then(({ ImageSheet }) => ({ default: ImageSheet })));
+const MarksSheet = lazyComponent(() => import('./MarksSheet').then(({ MarksSheet }) => ({ default: MarksSheet })));
+
+function docMeta(doc: StudioBoardDoc): StudioBoardMeta {
+  return { id: doc.id, title: doc.title, createdAt: doc.createdAt, updatedAt: doc.updatedAt, nodeCount: doc.board.nodes.length, preview: doc.preview };
+}
+
+function rememberedBoard(boards: StudioBoardMeta[], fallback: string): string {
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(LAST_BOARD); } catch { /* Без памяти открываем последнюю серверную доску. */ }
+  return (boards.some((board) => board.id === saved) ? saved : null) || fallback || boards[0]?.id || '';
+}
+
+const agentView = (message: CoreMessage): StudioRunAgent => {
+  const p = message.props || {};
+  return {
+    id: message.id, body: message.body, status: message.status,
+    reasoning: p.reasoning || [], steps: p.steps || [], work: p.work, phase: p.phase || '',
+    failed: Boolean(p.failed), model: p.model || '', effort: p.effort || '',
+  };
+};
 
 export default function StudioScreen() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('create');
+  const [listMode, setListMode] = useState(() => {
+    try { return localStorage.getItem('nst:list-mode') === '1'; } catch { return false; }
+  });
+  const switchView = () => {
+    try { localStorage.setItem('nst:list-mode', listMode ? '0' : '1'); } catch { /* Режим останется до закрытия. */ }
+    setListMode(!listMode);
+  };
   const [state, setState] = useState<StudioState | null>(null);
+  const [runs, setRuns] = useState<StudioRunBlock[]>([]);
   const [error, setError] = useState('');
-  // Что подставить в «Создать»: из галереи («Доработать») и из референсов («Использовать»).
-  const [seed, setSeed] = useState<{ prompt?: string; parent?: StudioImage; refs?: string[]; nonce: number } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [marksFor, setMarksFor] = useState<StudioImage | null>(null);
+  const [refineSeed, setRefineSeed] = useState<{ image: StudioImage; nonce: number } | null>(null);
+  const [boards, setBoards] = useState<StudioBoardMeta[]>([]);
+  const [activeBoardId, setActiveBoardId] = useState('');
+  const [primaryId, setPrimaryId] = useState('');
+  const [boardsOpen, setBoardsOpen] = useState(false);
+  const [boardsError, setBoardsError] = useState('');
+  const boardsRequest = useRef(0);
+  const initialBoards = useRef(true);
+  const stateRequest = useRef(0);
+  const hasState = useRef(false);
+
+  useEffect(() => {
+    if (!activeBoardId || activeBoardId === 'local') return;
+    try { localStorage.setItem(LAST_BOARD, activeBoardId); } catch { /* Без памяти позиция не запомнится. */ }
+  }, [activeBoardId]);
 
   const load = useCallback(() => {
-    studioApi.load().then((s) => { setState(s); setError(''); }).catch((e: Error) => setError(e.message));
+    const request = ++stateRequest.current;
+    setError('');
+    studioApi.load()
+      .then((next) => {
+        if (request !== stateRequest.current) return;
+        hasState.current = true;
+        setState(next);
+        setRuns(next.runs || []);
+      })
+      .catch((cause: Error) => {
+        if (request !== stateRequest.current) return;
+        if (hasState.current) showToast(cause.message, 'error');
+        else setError(cause.message);
+      });
   }, []);
   useEffect(load, [load]);
 
-  const patchLocal = (image: StudioImage, insights?: StudioInsights) => setState((s) => (s ? {
-    ...s, images: s.images.map((x) => (x.id === image.id ? image : x)), insights: insights ?? s.insights,
-  } : s));
-  const prepend = (image: StudioImage) => setState((s) => (s ? { ...s, images: [image, ...s.images] } : s));
-  const opened = state?.images.find((i) => i.id === open) ?? null;
-
-  const refine = (image: StudioImage) => { setSeed({ prompt: image.prompt, parent: image, refs: image.refs, nonce: Date.now() }); setOpen(null); setTab('create'); };
-  const useRef_ = (ref: StudioRef) => { setSeed({ refs: [ref.id], nonce: Date.now() }); setTab('create'); };
-
-  return (
-    <div className="nx-page nx-scroll-y">
-      <div className="nx-page-inner" data-wide="">
-        <header className="nx-page-head">
-          <button type="button" className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" onClick={() => navigate(paths.more)}><ChevronLeft size={20} /></button>
-          <h1>Студия</h1>
-        </header>
-        <nav className="nx-segment nst-tabs" aria-label="Разделы студии">
-          {TABS.map((t) => (
-            <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
-              {t.label}{state && t.id === 'refs' && state.refs.length ? <span className="nst-count">{state.refs.length}</span> : null}
-            </button>
-          ))}
-        </nav>
-
-        {error ? (
-          <div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{error}</p></div>
-        ) : !state ? (
-          <div className="nx-state"><Spinner size={22} label="Открываю студию" /></div>
-        ) : (
-          <>
-            {!imageAgents(state.agents).length && (
-              <p className="nst-banner" role="status">
-                Рисует агент «Ядра» по вашей подписке — GPT встроенным генератором картинок.
-                Подключите GPT: Настройки → Ядро. Без него студия хранит галерею и референсы, но рисовать не сможет.
-              </p>
-            )}
-            {tab === 'create' && <CreateTab state={state} seed={seed} onDone={prepend} onOpen={setOpen} onClearSeed={() => setSeed(null)} />}
-            {tab === 'gallery' && <GalleryTab state={state} onOpen={setOpen} />}
-            {tab === 'refs' && <RefsTab state={state} onChange={load} onUse={useRef_} />}
-          </>
-        )}
-      </div>
-      {opened && state && (
-        <ImageSheet image={opened} refs={state.refs} onClose={() => setOpen(null)} onChanged={patchLocal} onRefine={refine}
-          onRemoved={() => { setOpen(null); load(); }} onRefAdded={load} />
-      )}
-    </div>
-  );
-}
-
-// ── Создать ─────────────────────────────────────────────────────────────────
-
-function CreateTab({ state, seed, onDone, onOpen, onClearSeed }: {
-  state: StudioState; seed: { prompt?: string; parent?: StudioImage; refs?: string[]; nonce: number } | null;
-  onDone: (image: StudioImage) => void; onOpen: (id: string) => void; onClearSeed: () => void;
-}) {
-  const [prompt, setPrompt] = useState('');
-  const [aspect, setAspect] = useState('');
-  const [picked, setPicked] = useState<string[]>([]);
-  const [parent, setParent] = useState<StudioImage | null>(null);
-  const [useStyle, setUseStyle] = useState(state.insights.rated > 0);
-  const [last, setLast] = useState<StudioImage | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null);
-  // Рисует только GPT (см. imageAgents): остальных провайдеров в студии нет.
-  const agents = useMemo(() => imageAgents(state.agents), [state.agents]);
-  const agent = agents[0] ?? null;
-  // Модели — из того же каталога, что у поля ввода «Ядра» (/api/core/catalog): список на двоих один и не
-  // разъезжается. Берём только модели GPT-аккаунта: картинки рисует его встроенный image_gen. Отдельного признака
-  // «эта модель умеет картинки» у ноды нет — генерация включается у любого запуска Codex, поэтому не выдумываем.
-  const [models, setModels] = useState<Array<{ id: string; label: string }>>([]);
-  useEffect(() => {
-    let alive = true;
-    coreApi.catalog()
-      .then((catalog) => { if (alive) setModels(catalog.agents.find((a) => a.id === 'codex')?.models || []); })
-      .catch(() => undefined); // каталог недоступен — запустим на модели аккаунта по умолчанию
-    return () => { alive = false; };
-  }, []);
-  // Выбор помним на устройстве; сохранённой модели больше нет в каталоге — берём модель аккаунта по умолчанию.
-  const [model, setModel] = useState<string>(() => { try { return localStorage.getItem('nst:model') || ''; } catch { return ''; } });
-  useEffect(() => {
-    if (!models.length) return;
-    setModel((cur) => {
-      if (models.some((m) => m.id === cur)) return cur;
-      const own = agent?.model || '';
-      return models.some((m) => m.id === own) ? own : models[0].id;
-    });
-  }, [models, agent?.model]);
-  const pickModel = (id: string) => { setModel(id); try { localStorage.setItem('nst:model', id); } catch { /* без памяти */ } };
-  // Идущие запуски: агент рисует в фоне (до пары минут), результат приходит событием studio_ready.
-  const [runs, setRuns] = useState<Array<{ runId: string; prompt: string; agent: string }>>(() => state.pending.map((r) => ({ runId: r.runId, prompt: r.prompt, agent: r.agent })));
-  const [starting, setStarting] = useState(false);
-  const busy = starting || runs.length > 0;
-  useEffect(() => realtime.subscribe((event) => {
-    const e = event as { type?: string; runId?: string; image?: StudioImage | null; error?: string; note?: string };
-    if (e.type !== 'studio_ready' || !e.runId) return;
-    setRuns((cur) => cur.filter((r) => r.runId !== e.runId));
-    if (e.image) {
-      setLast(e.image);
-      onDone(e.image);
-      if (e.note) showToast(e.note.slice(0, 160), 'info');
-    } else {
-      showToast(e.error || 'Агент не отдал картинку', 'error');
-    }
-  }), [onDone]);
-
-  useEffect(() => {
-    if (!seed) return;
-    if (seed.prompt !== undefined) setPrompt(seed.prompt);
-    if (seed.parent) { setParent(seed.parent); setAspect(seed.parent.aspect); }
-    if (seed.refs?.length) setPicked((cur) => Array.from(new Set([...(seed.parent ? [] : cur), ...seed.refs!])).slice(0, 6));
-    onClearSeed();
-    area.current?.focus();
-  }, [seed]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const refById = useMemo(() => new Map(state.refs.map((r) => [r.id, r])), [state.refs]);
-  const chosen = picked.map((id) => refById.get(id)).filter((r): r is StudioRef => Boolean(r));
-
-  async function run() {
-    if (starting || !prompt.trim() || !agent) return;
-    setStarting(true);
+  const loadBoards = useCallback(async () => {
+    const request = ++boardsRequest.current;
+    setBoardsError('');
     try {
-      // Агент и модель — одной строкой «codex:<модель>», как в композере «Ядра»: сервер разберёт и запустит CLI с ней.
-      const worker = model ? `${agent.id}:${model}` : agent.id;
-      const got = await studioApi.generate({ prompt: prompt.trim(), agent: worker, aspect, refs: picked, parentId: parent?.id, useStyle });
-      setRuns((cur) => [{ runId: got.runId, prompt: prompt.trim(), agent: agent.id }, ...cur]);
-      setParent(null);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Не получилось поручить картинку', 'error');
-    } finally { setStarting(false); }
+      const got = await studioApi.boards();
+      if (request !== boardsRequest.current) return;
+      if (!got.stored) {
+        const local: StudioBoardMeta = { id: 'local', title: 'Моя доска', createdAt: '', updatedAt: '', nodeCount: 0 };
+        setBoards([local]);
+        setPrimaryId('local');
+        setActiveBoardId('local');
+        initialBoards.current = false;
+        return;
+      }
+      const next = rememberedBoard(got.boards, got.activeId);
+      if (initialBoards.current && next) prefetchBoardDoc(next);
+      initialBoards.current = false;
+      setBoards(got.boards);
+      setPrimaryId(got.primaryId || got.boards[0]?.id || '');
+      setActiveBoardId((current) => got.boards.some((board) => board.id === current) ? current : next);
+    } catch (cause) {
+      if (request === boardsRequest.current) setBoardsError(cause instanceof Error ? cause.message : 'Не удалось открыть список досок');
+    }
+  }, []);
+  useEffect(() => { void loadBoards(); }, [loadBoards]);
+
+  const refreshRuns = useCallback(() => {
+    studioApi.runs().then((r) => setRuns(r.runs)).catch(() => undefined);
+  }, []);
+
+  const applyImage = useCallback((image: StudioImage, insights?: StudioInsights) => {
+    setState((s) => (s ? {
+      ...s,
+      images: s.images.some((i) => i.id === image.id) ? s.images.map((i) => (i.id === image.id ? image : i)) : [image, ...s.images],
+      insights: insights ?? s.insights,
+    } : s));
+    setRuns((prev) => prev.map((run) => (run.image?.id === image.id ? { ...run, image } : run)));
+    setMarksFor((cur) => (cur?.id === image.id ? image : cur));
+  }, []);
+
+  // Живой ход агента и готовый результат — из того же сокета, что у «Ядра».
+  useEffect(() => realtime.subscribe((event) => {
+    const e = event as { type?: string; runId?: string; image?: StudioImage | null; error?: string; note?: string; message?: CoreMessage };
+    if (e.type === 'core_message' && e.message) {
+      const message = e.message;
+      if (message.role !== 'agent') return;
+      setRuns((prev) => {
+        const index = prev.findIndex((run) => run.agentMessageId ? run.agentMessageId === message.id : run.threadId === message.threadId);
+        if (index < 0) return prev;
+        const agent = agentView(message);
+        const run = prev[index];
+        const failed = !run.image && (agent.failed || agent.status === 'failed');
+        const next = prev.slice();
+        next[index] = {
+          ...run, agentMessageId: message.id, agentMessage: agent,
+          status: failed ? 'failed' : run.status,
+          error: failed ? (agent.body || 'Агент завершился с ошибкой') : run.error,
+        };
+        return next;
+      });
+      return;
+    }
+    if (e.type !== 'studio_ready' || !e.runId) return;
+    const image = e.image || null;
+    setRuns((prev) => {
+      let found = false;
+      const next = prev.map((run) => {
+        if (run.id !== e.runId) return run;
+        found = true;
+        return { ...run, image, error: e.error || '', status: image ? 'done' as const : 'failed' as const, doneAt: new Date().toISOString() };
+      });
+      if (!found) window.setTimeout(refreshRuns, 300);
+      return next;
+    });
+    if (image) {
+      setState((s) => (s ? { ...s, images: s.images.some((i) => i.id === image.id) ? s.images.map((i) => (i.id === image.id ? image : i)) : [image, ...s.images] } : s));
+      if (e.note) showToast(e.note.slice(0, 160), 'info');
+    } else if (e.error) {
+      showToast(e.error, 'error');
+    }
+  }), [refreshRuns]);
+
+  // Страховка на случай пропущенного события: пока есть «рисую», сверяемся с сервером.
+  const hasWorking = runs.some((r) => r.status === 'working');
+  useEffect(() => {
+    if (!hasWorking) return undefined;
+    const timer = window.setInterval(refreshRuns, 6000);
+    return () => window.clearInterval(timer);
+  }, [hasWorking, refreshRuns]);
+
+  const startRun = useCallback(async (input: RunInput): Promise<StudioRunBlock> => {
+    if (!state) throw new Error('Студия ещё загружается');
+    const agent = state.agents[0];
+    if (!agent) throw new Error('Рисует агент «Ядра» по подписке: подключите GPT в настройках «Ядра»');
+    const worker = input.model ? `${agent.id}:${input.model}` : agent.id;
+    const got = await studioApi.generate({
+      prompt: input.prompt, agent: worker, aspect: input.aspect, refs: input.refs, imageRefs: input.imageRefs,
+      parentId: input.parent?.id, useStyle: input.useStyle, effort: input.effort, threadId: input.threadId,
+    });
+    const refs = [
+      ...input.refs.map((id) => state.refs.find((r) => r.id === id)),
+      ...input.imageRefs.map((id) => state.images.find((i) => i.id === id)),
+    ]
+      .filter((r): r is StudioRef | StudioImage => Boolean(r))
+      .map((r) => ({ id: r.id, name: r.name || 'Изображение', url: r.url, kindLabel: 'Изображение' }));
+    const optimistic: StudioRunBlock = {
+      id: got.runId, threadId: got.threadId, prompt: input.prompt, aspect: input.aspect,
+      agent: agent.id, agentLabel: got.agent, model: got.model, effort: got.effort, useStyle: input.useStyle,
+      parentId: input.parent?.id || null, refs, agentMessageId: got.agentMessageId, agentMessage: null, image: null,
+      error: '', status: 'working', createdAt: new Date().toISOString(), doneAt: null,
+    };
+    setRuns((prev) => [optimistic, ...prev.filter((r) => r.id !== got.runId)]);
+    window.setTimeout(refreshRuns, 1200);
+    return optimistic;
+  }, [state, refreshRuns]);
+
+  const refine = useCallback((image: StudioImage) => {
+    setRefineSeed({ image, nonce: Date.now() });
+    setOpen(null);
+    setMarksFor(null);
+    setTab('create');
+  }, []);
+
+  const patchImage = useCallback((image: StudioImage, change: Parameters<typeof studioApi.patchImage>[1]) => {
+    studioApi.patchImage(image.id, change)
+      .then((got) => applyImage(got.image, got.insights))
+      .catch((e) => showToast(e instanceof Error ? e.message : 'Не сохранилось', 'error'));
+  }, [applyImage]);
+
+  // Метки правок сохраняются прямо с доски: блок остаётся на месте и сразу
+  // показывает новые номера, следующая генерация получает их в запросе.
+  const saveMarks = useCallback(async (image: StudioImage, marks: StudioMark[]) => {
+    const got = await studioApi.patchImage(image.id, { marks });
+    applyImage(got.image, got.insights);
+  }, [applyImage]);
+
+  const activeBoardTitle = boards.find((board) => board.id === activeBoardId)?.title || 'Доска';
+
+  const openBoard = useCallback((id: string) => {
+    if (id !== activeBoardId) prefetchBoardDoc(id);
+    setActiveBoardId(id);
+    setBoardsOpen(false);
+  }, [activeBoardId]);
+
+  const createBoard = useCallback(async () => {
+    try {
+      if (activeBoardId) void flushBoardSave(activeBoardId);
+      const got = await writeBoard(() => studioApi.createBoard({ title: 'Новая доска' }));
+      ++boardsRequest.current;
+      setBoards((previous) => [docMeta(got), ...previous.filter((board) => board.id !== got.id)]);
+      openBoard(got.id);
+      showToast('Доска создана', 'success');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не создалось', 'error');
+      return false;
+    }
+  }, [activeBoardId, openBoard]);
+
+  const renameBoard = useCallback(async (id: string, title: string) => {
+    try {
+      void flushBoardSave(id);
+      const got = await writeBoard(() => studioApi.renameBoard(id, title));
+      ++boardsRequest.current;
+      setBoards((previous) => previous.map((board) => board.id === id ? got : board));
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не переименовалось', 'error');
+      return false;
+    }
+  }, []);
+
+  const duplicateBoard = useCallback(async (id: string, recover = false) => {
+    try {
+      const meta = boards.find((board) => board.id === id);
+      const cached = readBoardCache(id);
+      const doc = cached?.dirty ? cached : await studioApi.boardDoc(id);
+      if (activeBoardId) void flushBoardSave(activeBoardId);
+      const title = meta?.title || 'Доска';
+      const got = await writeBoard(() => studioApi.createBoard({ title: `${title.slice(0, 110)} (копия)`, board: doc.board }));
+      ++boardsRequest.current;
+      setBoards((previous) => [docMeta(got), ...previous.filter((board) => board.id !== got.id)]);
+      openBoard(got.id);
+      if (recover && readBoardCache(id)?.board === doc.board) forgetBoard(id);
+      showToast(recover ? 'Черновик сохранён отдельно' : 'Копия доски создана', 'success');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не скопировалось', 'error');
+      return false;
+    }
+  }, [activeBoardId, boards, openBoard]);
+
+  const deleteBoard = useCallback(async (board: StudioBoardMeta) => {
+    if (!await askConfirm({
+      title: `Удалить доску «${board.title}»?`,
+      text: 'Раскладка блоков удалится. Картинки и запуски останутся в галерее и истории.',
+      confirm: 'Удалить', tone: 'danger',
+    })) return false;
+    try {
+      void flushBoardSave(board.id);
+      const got = await writeBoard(() => studioApi.deleteBoard(board.id));
+      forgetBoard(board.id);
+      if (board.id === activeBoardId && got.activeId) prefetchBoardDoc(got.activeId);
+      setActiveBoardId((current) => current === board.id ? got.activeId : current);
+      setBoards((previous) => previous.filter((item) => item.id !== board.id));
+      void loadBoards();
+      showToast('Доска удалена', 'success');
+      return true;
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Не удалась попытка удалить доску', 'error');
+      return false;
+    }
+  }, [activeBoardId, loadBoards]);
+
+  const openBoards = useCallback(() => { setBoardsOpen(true); void loadBoards(); }, [loadBoards]);
+  const rateImage = useCallback((image: StudioImage, value: 1 | -1) => patchImage(image, { rating: image.rating === value ? 0 : value }), [patchImage]);
+  const favoriteImage = useCallback((image: StudioImage) => patchImage(image, { favorite: !image.favorite }), [patchImage]);
+  const consumeRefine = useCallback(() => setRefineSeed(null), []);
+
+  function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = TABS.length - 1;
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? last
+      : event.key === 'ArrowLeft' ? (index + last) % TABS.length
+        : event.key === 'ArrowRight' ? (index + 1) % TABS.length : null;
+    if (target === null) return;
+    event.preventDefault();
+    setTab(TABS[target].id);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
   }
 
-  const agentLabel = (id: string) => state.agents.find((a) => a.id === id)?.label || id;
-  const recent = state.images.filter((i) => i.id !== last?.id).slice(0, 8);
+  const opened = state?.images.find((i) => i.id === open) ?? null;
+
   return (
-    <div className="nst-create">
-      <section className="nst-form" aria-label="Что создать">
-        {parent && (
-          <div className="nst-parent">
-            <img src={parent.url} alt="" />
-            <span>Дорабатываем эту картинку: опишите, что изменить</span>
-            <button type="button" className="nx-icon-btn" aria-label="Рисовать с нуля" onClick={() => setParent(null)}><X size={14} /></button>
-          </div>
-        )}
-        <div className="nst-row" data-top="">
-          <label className="nst-row-label" htmlFor="nst-prompt">Описание</label>
-          <textarea id="nst-prompt" ref={area} className="nst-prompt" value={prompt} rows={4} onChange={(e) => setPrompt(e.target.value)}
-            placeholder={parent ? 'Что изменить: «сделай фон светлее», «добавь надпись…»' : 'Опишите изображение: сюжет, стиль, свет, текст на картинке'}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void run(); } }} />
-        </div>
-        {agent && (
-          <div className="nst-row">
-            <span className="nst-row-label">Модель</span>
-            <div className="nst-row-control">
-              {models.length > 1 ? (
-                <Select className="nst-model" label="Модель" value={model} onChange={pickModel} disabled={!agent.nodeOnline}
-                  groups={[{ options: models.map((m) => ({ value: m.id, label: m.label })) }]} />
-              ) : (
-                <span className="nst-row-value">{agent.label} · {models[0]?.label || agent.how}</span>
-              )}
-              {!agent.nodeOnline && <span className="nst-row-hint">Нода не на связи — запуск не пройдёт</span>}
-            </div>
-          </div>
-        )}
-        <div className="nst-row">
-          <span className="nst-row-label">Формат</span>
-          <div className="nx-segment nst-seg" role="radiogroup" aria-label="Соотношение сторон">
-            {ASPECTS.map((a) => (
-              <button key={a || 'auto'} type="button" role="radio" aria-checked={aspect === a} onClick={() => setAspect(a)}>{ASPECT_LABEL[a]}</button>
-            ))}
-          </div>
-        </div>
-        <div className="nst-row">
-          <span className="nst-row-label">Референсы{chosen.length ? ` · ${chosen.length}` : ''}</span>
-          <div className="nst-refstrip">
-            {chosen.map((r) => (
-              <span key={r.id} className="nst-refchip" title={`${r.name} — ${r.kindLabel}`}>
-                <img src={r.url} alt="" /><button type="button" aria-label={`Убрать референс ${r.name}`} onClick={() => setPicked((p) => p.filter((x) => x !== r.id))}><X size={11} /></button>
-              </span>
-            ))}
-            {picked.length < 6 && (
-              <button type="button" className="nst-add" onClick={() => setPickerOpen(true)} disabled={!state.refs.length} title={state.refs.length ? 'Выбрать из библиотеки' : 'Сначала добавьте референсы на вкладке «Референсы»'}>
-                <Plus size={14} aria-hidden="true" />
+    <div className="nx-page nst-page">
+      <div className="nst-page-inner" data-wide="">
+        <header className="nx-page-head nst-head">
+          <button type="button" className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" onClick={() => navigate(paths.more)}><ChevronLeft size={20} /></button>
+          <h1>Студия</h1>
+          {tab === 'create' && activeBoardId && (
+            <button type="button" className="nst-switch-view" onClick={switchView}
+              title={listMode ? 'Перейти на холст' : 'Показать блоки в ленте'}>
+              {listMode ? <Network size={16} aria-hidden="true" /> : <List size={16} aria-hidden="true" />}
+              {listMode ? 'Холст' : 'Лента'}
+            </button>
+          )}
+          <div className="nst-switch" role="tablist" aria-label="Разделы студии">
+            {TABS.map((t, index) => (
+              <button key={t.id} id={`nst-tab-${t.id}`} type="button" role="tab" aria-selected={tab === t.id} aria-controls="nst-tab-panel"
+                tabIndex={tab === t.id ? 0 : -1} onKeyDown={(event) => tabKeys(event, index)} onClick={() => setTab(t.id)}>
+                {t.id === 'create' ? <LayoutGrid size={14} aria-hidden="true" /> : t.id === 'gallery' ? <Images size={14} aria-hidden="true" /> : <BookmarkPlus size={14} aria-hidden="true" />}
+                {t.label}{state && t.id === 'refs' && state.refs.length ? <span className="nst-switch-count">{state.refs.length}</span> : null}
               </button>
-            )}
-          </div>
-        </div>
-        <div className="nst-row">
-          <span className="nst-row-label">Учитывать мой вкус</span>
-          <div className="nst-row-control" data-inline="">
-            <span className="nst-row-hint">{state.insights.rated ? `По ${state.insights.rated} вашим оценкам: что нравилось, чего избегать` : 'Оцените несколько картинок — студия запомнит вкус'}</span>
-            <Switch checked={useStyle} label="Учитывать мой вкус" onChange={setUseStyle} disabled={!state.insights.rated} />
-          </div>
-        </div>
-        <button type="button" className="nx-primary nst-go" disabled={starting || !prompt.trim() || !state.hasKey || !agent} onClick={() => void run()}>
-          {starting && <Spinner size={16} />}
-          {parent ? 'Доработать' : 'Создать'}
-        </button>
-        {runs.length > 0 && (
-          <ul className="nst-runs" aria-live="polite">
-            {runs.map((r) => (
-              <li key={r.runId}><span className="nst-run-dot" aria-hidden="true" /> <span>{agentLabel(r.agent)} создаёт изображение: «{r.prompt.slice(0, 60)}{r.prompt.length > 60 ? '…' : ''}»</span></li>
             ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="nst-stage" aria-label="Результат">
-        {busy && !last ? <GenDots /> : null}
-        {last ? (
-          <button type="button" className="nst-result" onClick={() => onOpen(last.id)} aria-label="Открыть картинку">
-            <img src={last.url} alt={last.prompt} />
-            {busy && <span className="nst-result-busy"><GenDots label="Создаю новую" compact /></span>}
-          </button>
-        ) : !busy && (
-          <div className="nx-state"><Wand2 size={26} aria-hidden="true" /><p>Результат появится здесь. Оценивайте картинки — студия и агенты в чате запомнят, что вам нравится.</p></div>
-        )}
-        <Insights insights={state.insights} />
-        {recent.length > 0 && (
-          <>
-            <h2 className="nst-sub">Недавнее</h2>
-            <div className="nst-grid" data-dense="">
-              {recent.map((i) => <Thumb key={i.id} image={i} onOpen={onOpen} />)}
-            </div>
-          </>
-        )}
-      </section>
-
-      {pickerOpen && (
-        <Sheet title="Референсы в запрос" onClose={() => setPickerOpen(false)}
-          footer={<button type="button" className="nx-primary" onClick={() => setPickerOpen(false)}>Готово</button>}>
-          <div className="nst-picker">
-            {state.refs.map((r) => {
-              const on = picked.includes(r.id);
-              return (
-                <button key={r.id} type="button" className="nst-pick" aria-pressed={on} onClick={() => setPicked((p) => (on ? p.filter((x) => x !== r.id) : [...p, r.id].slice(0, 6)))}>
-                  <img src={r.url} alt="" /><span><b>{r.name}</b><small>{r.kindLabel}</small></span>
-                </button>
-              );
-            })}
           </div>
-        </Sheet>
+        </header>
+
+        <div className="nst-tab-panel" id="nst-tab-panel" role="tabpanel" aria-labelledby={`nst-tab-${tab}`}>
+        {error ? (
+          <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state" data-tone="danger" role="alert"><AlertCircle size={24} aria-hidden="true" /><p>{error}</p><button type="button" className="nx-ghost" onClick={load}>Повторить</button></div></div></div>
+        ) : !state ? (
+          <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state"><Spinner size={22} label="Открываю студию" /></div></div></div>
+        ) : tab === 'create' ? (
+          activeBoardId ? (
+            <div className="nst-canvas-host">
+              <StudioCanvas key={activeBoardId} listMode={listMode} state={state} runs={runs} startRun={startRun} refineSeed={refineSeed} onRefineSeed={consumeRefine}
+                onOpenImage={setOpen} onSaveMarks={saveMarks} onImageAdded={applyImage} onRefresh={refreshRuns}
+                onRate={rateImage} onFavorite={favoriteImage}
+                boardId={activeBoardId} boardTitle={activeBoardTitle} mergeHistory={activeBoardId === primaryId}
+                onOpenBoards={openBoards} onRecover={(id) => duplicateBoard(id, true)} />
+            </div>
+          ) : (
+            <div className="nst-sections"><div className="nst-sections-inner"><div className="nx-state">
+              {boardsError ? <><AlertCircle size={24} /><p role="alert">{boardsError}</p><button type="button" className="nx-ghost" onClick={() => void loadBoards()}>Повторить</button></>
+                : <Spinner size={22} label="Открываю доски" />}
+            </div></div></div>
+          )
+        ) : (
+          <div className="nst-sections nx-scroll-y">
+            <div className="nst-sections-inner">
+              {!state.agents.length && (
+                <p className="nst-banner" role="status">
+                  Рисует агент «Ядра» по вашей подписке — GPT встроенным генератором картинок.
+                  Подключите GPT: Настройки → Ядро. Без него студия хранит галерею и референсы, но рисовать не сможет.
+                </p>
+              )}
+              {tab === 'gallery' && <GalleryTab state={state} onOpen={setOpen} />}
+              {tab === 'refs' && <RefsTab state={state} onChange={load} onUse={() => { setTab('create'); showToast('Референсы доступны агенту в «Ядре» — на доске соединяйте изображения с моделью', 'info'); }} />}
+            </div>
+          </div>
+        )}
+        </div>
+      </div>
+
+      {boardsOpen && (
+        <BoardsSheet boards={boards} activeId={activeBoardId} error={boardsError} onRetry={loadBoards} onOpen={openBoard} onCreate={createBoard}
+          onRename={renameBoard} onDuplicate={duplicateBoard} onDelete={deleteBoard} onClose={() => setBoardsOpen(false)} />
+      )}
+      {opened && state && (
+        <ImageSheet image={opened} refs={state.refs} images={state.images} onClose={() => setOpen(null)}
+          onChanged={applyImage} onRemoved={() => { setOpen(null); load(); }} onRefAdded={load}
+          onRefine={refine} onEditMarks={(image) => { setOpen(null); setMarksFor(image); }} onOpen={setOpen} />
+      )}
+      {marksFor && (
+        <MarksSheet image={marksFor} onClose={() => setMarksFor(null)} onSaved={applyImage}
+          onRefine={(image) => { setMarksFor(null); refine(image); }} />
       )}
     </div>
-  );
-}
-
-function Insights({ insights }: { insights: StudioInsights }) {
-  if (!insights.rated) return null;
-  return (
-    <aside className="nst-insights" aria-label="Что студия знает о вашем вкусе">
-      <h2 className="nst-sub">Что студия знает о вашем вкусе</h2>
-      <ul>
-        {insights.aspect && <li>Чаще нравится формат <b>{insights.aspect}</b>.</li>}
-        {insights.liked.slice(0, 3).map((x, n) => <li key={`l${n}`}>Нравилось: «{x.prompt}»</li>)}
-        {insights.avoid.slice(0, 3).map((x, n) => <li key={`a${n}`} data-bad="">Избегать: {x.reason}</li>)}
-        {insights.favoriteRefs.length > 0 && <li>Любимые референсы: {insights.favoriteRefs.join(', ')}.</li>}
-      </ul>
-      <p className="nst-hint">Это же видят агенты в чате «Ядра»: рисуя для вас, они учитывают ваши оценки.</p>
-    </aside>
-  );
-}
-
-function Thumb({ image, onOpen }: { image: StudioImage; onOpen: (id: string) => void }) {
-  return (
-    <button type="button" className="nst-thumb" onClick={() => onOpen(image.id)} title={image.prompt} data-rating={image.rating || undefined}>
-      <img src={image.url} alt={image.prompt} loading="lazy" />
-      <span className="nst-badges">
-        {image.favorite && <Star size={12} fill="currentColor" aria-label="В избранном" />}
-        {image.rating > 0 && <ThumbsUp size={12} aria-label="Понравилось" />}
-        {image.rating < 0 && <ThumbsDown size={12} aria-label="Не понравилось" />}
-        {image.source === 'chat' && <Sparkles size={12} aria-label="Нарисовано агентом в чате" />}
-      </span>
-    </button>
   );
 }
 
@@ -366,6 +450,20 @@ function GalleryTab({ state, onOpen }: { state: StudioState; onOpen: (id: string
   );
 }
 
+function Thumb({ image, onOpen }: { image: StudioImage; onOpen: (id: string) => void }) {
+  return (
+    <button type="button" className="nst-thumb" onClick={() => onOpen(image.id)} title={image.prompt} data-rating={image.rating || undefined}>
+      <img src={image.url} alt={image.prompt} loading="lazy" decoding="async" />
+      <span className="nst-badges">
+        {image.favorite && <Star size={12} fill="currentColor" aria-label="В избранном" />}
+        {image.rating > 0 && <ThumbsUp size={12} aria-label="Понравилось" />}
+        {image.rating < 0 && <ThumbsDown size={12} aria-label="Не понравилось" />}
+        {image.source === 'chat' && <Sparkles size={12} aria-label="Нарисовано агентом в чате" />}
+      </span>
+    </button>
+  );
+}
+
 // ── Референсы ───────────────────────────────────────────────────────────────
 
 function RefsTab({ state, onChange, onUse }: { state: StudioState; onChange: () => void; onUse: (ref: StudioRef) => void }) {
@@ -379,11 +477,17 @@ function RefsTab({ state, onChange, onUse }: { state: StudioState; onChange: () 
     setBusy(true);
     try {
       const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
+      const keys: string[] = [];
+      let first = '';
       for (const file of Array.from(files).slice(0, 10)) {
         if (!/^image\//.test(file.type)) { showToast(`«${file.name}» — не картинка`, 'error'); continue; }
         const up = await uploadFileWithProgress(file, () => undefined);
-        await studioApi.addRef({ key: up.key, kind, name: file.name.replace(/\.[^.]+$/, '') });
+        keys.push(up.key);
+        if (!first) first = file.name.replace(/\.[^.]+$/, '');
       }
+      // Несколько выбранных файлов — один референс с несколькими картинками,
+      // чтобы они прикладывались к запросу вместе.
+      if (keys.length) await studioApi.addRef({ keys, kind, name: first || 'Референс' });
       onChange();
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Не загрузилось', 'error');
@@ -403,17 +507,17 @@ function RefsTab({ state, onChange, onUse }: { state: StudioState; onChange: () 
         </button>
         <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => void upload(e.target.files)} />
       </div>
-      <p className="nst-hint">Референс — пример: ваш стиль, герой, продукт, логотип, фон. Он прикладывается к запросу, а агенты в чате видят библиотеку и берут нужное сами.</p>
+      <p className="nst-hint">Референс — пример: ваш стиль, герой, продукт, логотип, фон. В одном референсе может быть несколько картинок — все прикладываются к запросу. Агенты в чате видят библиотеку и берут нужное сами.</p>
       {!state.refs.length ? (
         <div className="nx-state"><BookmarkPlus size={26} aria-hidden="true" /><p>Референсов пока нет. Добавьте несколько — рисовать «в вашем стиле» станет проще.</p></div>
       ) : (
         <div className="nst-grid nst-refgrid">
           {state.refs.map((r) => (
             <article key={r.id} className="nst-ref">
-              <img src={r.url} alt={r.name} loading="lazy" />
+              <img src={r.url} alt={r.name} loading="lazy" decoding="async" />
               <div className="nst-ref-body">
                 <b title={r.name}>{r.name}</b>
-                <span className="nst-kind">{r.kindLabel}{r.uses ? ` · использован ${r.uses}` : ''}</span>
+                <span className="nst-kind">{r.kindLabel}{(r.images?.length || 1) > 1 ? ` · ${r.images.length} фото` : ''}{r.uses ? ` · использован ${r.uses}` : ''}</span>
                 {r.note && <p>{r.note}</p>}
                 <div className="nst-ref-actions">
                   <button type="button" className="nx-ghost" onClick={() => onUse(r)}><Wand2 size={13} aria-hidden="true" /> Использовать</button>
@@ -424,16 +528,24 @@ function RefsTab({ state, onChange, onUse }: { state: StudioState; onChange: () 
           ))}
         </div>
       )}
-      {edit && <RefSheet ref_={edit} kinds={state.kinds} onClose={() => setEdit(null)} onChanged={() => { setEdit(null); onChange(); }} />}
+      {edit && <RefSheet ref_={edit} kinds={state.kinds} onClose={() => setEdit(null)} onImagesChanged={onChange}
+        onChanged={() => { setEdit(null); onChange(); }} />}
     </>
   );
 }
 
-function RefSheet({ ref_, kinds, onClose, onChanged }: { ref_: StudioRef; kinds: Record<string, string>; onClose: () => void; onChanged: () => void }) {
+function RefSheet({ ref_, kinds, onClose, onChanged, onImagesChanged }: {
+  ref_: StudioRef; kinds: Record<string, string>; onClose: () => void; onChanged: () => void; onImagesChanged: () => void;
+}) {
   const [name, setName] = useState(ref_.name);
   const [kind, setKind] = useState(ref_.kind);
   const [note, setNote] = useState(ref_.note);
+  const [images, setImages] = useState<Array<{ url: string; mime: string; size: number }>>(() =>
+    ref_.images?.length ? ref_.images : [{ url: ref_.url, mime: 'image/png', size: 0 }]);
   const [busy, setBusy] = useState(false);
+  const [imagesBusy, setImagesBusy] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+
   const save = async () => {
     setBusy(true);
     try { await studioApi.patchRef(ref_.id, { name, kind, note }); onChanged(); } catch (e) { showToast(e instanceof Error ? e.message : 'Не сохранилось', 'error'); setBusy(false); }
@@ -442,16 +554,71 @@ function RefSheet({ ref_, kinds, onClose, onChanged }: { ref_: StudioRef; kinds:
     if (!await askConfirm({ title: `Удалить референс «${ref_.name}»?`, confirm: 'Удалить', tone: 'danger' })) return;
     try { await studioApi.deleteRef(ref_.id); onChanged(); } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалилось', 'error'); }
   };
+
+  async function addImages(files: FileList | null) {
+    if (!files?.length) return;
+    setImagesBusy(true);
+    try {
+      const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
+      let next = images;
+      for (const file of Array.from(files).slice(0, Math.max(0, MAX_REF_IMAGES - next.length))) {
+        if (!/^image\//.test(file.type)) { showToast(`«${file.name}» — не картинка`, 'error'); continue; }
+        const up = await uploadFileWithProgress(file, () => undefined);
+        const got = await studioApi.addRefImage(ref_.id, { key: up.key });
+        next = got.ref.images;
+        setImages(next);
+      }
+      onImagesChanged();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Не загрузилось', 'error');
+    } finally {
+      setImagesBusy(false);
+      if (imageInput.current) imageInput.current.value = '';
+    }
+  }
+
+  async function removeImage(index: number) {
+    if (images.length <= 1) return;
+    setImagesBusy(true);
+    try {
+      const got = await studioApi.deleteRefImage(ref_.id, index);
+      setImages(got.ref.images);
+      onImagesChanged();
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Не удалилось', 'error');
+    } finally {
+      setImagesBusy(false);
+    }
+  }
+
   return (
-    <Sheet title="Референс" onClose={onClose} busy={busy}
+    <Sheet title="Референс" onClose={onClose} busy={busy || imagesBusy}
       footer={(<>
         <button type="button" className="nx-ghost" data-tone="danger" onClick={() => void remove()}><Trash2 size={15} aria-hidden="true" /> Удалить</button>
         <span style={{ flex: 1 }} />
         <button type="button" className="nx-ghost" onClick={onClose}>Отмена</button>
-        <button type="button" className="nx-primary" disabled={busy || !name.trim()} onClick={() => void save()}>Сохранить</button>
+        <button type="button" className="nx-primary" disabled={busy || imagesBusy || !name.trim()} onClick={() => void save()}>Сохранить</button>
       </>)}>
       <div className="nst-edit">
-        <img src={ref_.url} alt={ref_.name} />
+        <div className="nst-refimages">
+          {images.map((img, index) => (
+            <span key={`${img.url}-${index}`} className="nst-refimage">
+              <img src={img.url} alt="" />
+              {images.length > 1 && (
+                <button type="button" aria-label={`Убрать картинку ${index + 1}`} disabled={imagesBusy}
+                  onClick={() => void removeImage(index)}><Trash2 size={12} /></button>
+              )}
+            </span>
+          ))}
+          {images.length < MAX_REF_IMAGES && (
+            <button type="button" className="nst-refimage-add" disabled={imagesBusy} onClick={() => imageInput.current?.click()}>
+              {imagesBusy ? <Spinner size={16} /> : <ImagePlus size={16} aria-hidden="true" />}
+              <span>Добавить</span>
+            </button>
+          )}
+        </div>
+        <input ref={imageInput} type="file" accept="image/*" multiple hidden onChange={(e) => void addImages(e.target.files)} />
+        <p className="nst-hint">Все картинки референса уйдут в запрос вместе. Обложка — первая.</p>
         <label className="nx-label">Название<input className="nx-field" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></label>
         <label className="nx-label">Что это
           <select className="nx-field" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -461,66 +628,6 @@ function RefSheet({ ref_, kinds, onClose, onChanged }: { ref_: StudioRef; kinds:
         <label className="nx-label">Пояснение для модели
           <textarea className="nx-field" rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={600} placeholder="Например: «оранжевая палитра, плоская графика, без теней»" />
         </label>
-      </div>
-    </Sheet>
-  );
-}
-
-// ── Картинка ────────────────────────────────────────────────────────────────
-
-function ImageSheet({ image, refs, onClose, onChanged, onRefine, onRemoved, onRefAdded }: {
-  image: StudioImage; refs: StudioRef[]; onClose: () => void; onChanged: (image: StudioImage, insights?: StudioInsights) => void;
-  onRefine: (image: StudioImage) => void; onRemoved: () => void; onRefAdded: () => void;
-}) {
-  const [reason, setReason] = useState(image.reason);
-  const [note, setNote] = useState(image.note);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { setReason(image.reason); setNote(image.note); }, [image.id, image.reason, image.note]);
-  const used = refs.filter((r) => image.refs.includes(r.id));
-
-  const patch = async (change: Parameters<typeof studioApi.patchImage>[1]) => {
-    setBusy(true);
-    try { const got = await studioApi.patchImage(image.id, change); onChanged(got.image, got.insights); } catch (e) { showToast(e instanceof Error ? e.message : 'Не сохранилось', 'error'); } finally { setBusy(false); }
-  };
-  const rate = (value: 1 | -1) => void patch({ rating: image.rating === value ? 0 : value });
-  const remove = async () => {
-    if (!await askConfirm({ title: 'Удалить картинку из галереи?', text: 'Файл останется в «Файлах → Агенты», если он оттуда.', confirm: 'Удалить', tone: 'danger' })) return;
-    try { await studioApi.deleteImage(image.id); onRemoved(); } catch (e) { showToast(e instanceof Error ? e.message : 'Не удалилось', 'error'); }
-  };
-  const makeRef = async () => {
-    try { await studioApi.addRef({ imageId: image.id, kind: 'style' }); onRefAdded(); showToast('Добавлено в референсы', 'success'); } catch (e) { showToast(e instanceof Error ? e.message : 'Не добавилось', 'error'); }
-  };
-
-  return (
-    <Sheet title="Картинка" onClose={onClose} busy={busy}>
-      <div className="nst-detail">
-        <img className="nst-detail-img" src={image.url} alt={image.prompt} />
-        <div className="nst-actions">
-          <button type="button" className="nst-act" aria-pressed={image.rating > 0} onClick={() => rate(1)}><ThumbsUp size={15} aria-hidden="true" /> Нравится</button>
-          <button type="button" className="nst-act" aria-pressed={image.rating < 0} data-bad="" onClick={() => rate(-1)}><ThumbsDown size={15} aria-hidden="true" /> Не то</button>
-          <button type="button" className="nst-act" aria-pressed={image.favorite} onClick={() => void patch({ favorite: !image.favorite })}><Star size={15} fill={image.favorite ? 'currentColor' : 'none'} aria-hidden="true" /> Избранное</button>
-        </div>
-        {image.rating < 0 && (
-          <label className="nx-label">Что не так? <span className="nst-hint">Студия и агенты запомнят — и не повторят</span>
-            <textarea className="nx-field" rows={2} value={reason} maxLength={400} placeholder="Слишком мрачно, лишние пальцы, не тот стиль…"
-              onChange={(e) => setReason(e.target.value)} onBlur={() => { if (reason.trim() !== image.reason) void patch({ reason: reason.trim() }); }} />
-          </label>
-        )}
-        <dl className="nst-meta">
-          {image.prompt && <div><dt>Запрос</dt><dd>{image.prompt}<button type="button" className="nst-copy" onClick={() => { void navigator.clipboard?.writeText(image.prompt); showToast('Скопировано', 'success'); }}>Копировать</button></dd></div>}
-          <div><dt>Откуда</dt><dd>{image.source === 'chat' ? 'Нарисовал агент в чате «Ядра»' : 'Студия'}{image.model ? ` · ${image.model}` : ''}{image.aspect ? ` · ${image.aspect}` : ''} · {fmt(image.createdAt)}</dd></div>
-          {used.length > 0 && <div><dt>Референсы</dt><dd>{used.map((r) => r.name).join(', ')}</dd></div>}
-        </dl>
-        <label className="nx-label">Заметка
-          <input className="nx-field" value={note} maxLength={600} placeholder="Для себя: где использовали, что доработать" onChange={(e) => setNote(e.target.value)}
-            onBlur={() => { if (note.trim() !== image.note) void patch({ note: note.trim() }); }} />
-        </label>
-        <div className="nst-foot">
-          <button type="button" className="nx-primary" onClick={() => onRefine(image)}><Wand2 size={14} aria-hidden="true" /> Доработать</button>
-          <button type="button" className="nx-ghost" onClick={() => void makeRef()}><BookmarkPlus size={14} aria-hidden="true" /> В референсы</button>
-          <a className="nx-ghost" href={image.url} download={image.name || 'картинка.png'} target="_blank" rel="noopener noreferrer" onClick={downloadOnClick(image.url, image.name || 'картинка.png')}><Download size={14} aria-hidden="true" /> Скачать</a>
-          <button type="button" className="nx-ghost" data-tone="danger" onClick={() => void remove()}><Trash2 size={14} aria-hidden="true" /> Удалить</button>
-        </div>
       </div>
     </Sheet>
   );

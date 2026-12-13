@@ -1,0 +1,92 @@
+/* Сравнение версий изображения. Префикс .nst-compare. Только токены Шара.
+   Светлая и тёмная темы приходят из токенов: цвет, фон и рамки заданы через var(--…).
+   Градиентов нет — только сплошные цвета, color-mix и box-shadow. */
+
+.nst-compare { display: grid; gap: var(--space-3); }
+
+/* ── Панель управления ────────────────────────────────────────────────────── */
+
+.nst-compare-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+.nst-compare-mode { display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-hover); box-shadow: inset 0 0 0 1px var(--border-color); }
+.nst-compare-mode button { min-height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-pill); background: none; color: var(--text-2); font: inherit; font-size: var(--text-xs); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; }
+.nst-compare-mode button:hover { color: var(--text-main); }
+.nst-compare-mode button[aria-pressed="true"] { background: var(--surface-selected); color: var(--text-main); font-weight: var(--weight-semibold); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 22%, transparent); }
+.nst-compare-mode button:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+.nst-compare-hint { color: var(--text-muted); font-size: var(--text-2xs); }
+
+/* ── Выбор версий ─────────────────────────────────────────────────────────── */
+
+.nst-compare-pickers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
+
+.nst-compare-pick { display: grid; gap: 6px; min-width: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-panel); box-shadow: 0 0 0 1px var(--border-color); }
+
+.nst-compare-pick-top { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.nst-compare-pick-top b { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+
+.nst-compare-current { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent); font: inherit; font-size: var(--text-xs); font-weight: var(--weight-semibold); white-space: nowrap; cursor: pointer; }
+.nst-compare-current:hover:not(:disabled) { filter: brightness(1.07); }
+.nst-compare-current:disabled { background: var(--surface-hover); color: var(--text-muted); font-weight: var(--weight-medium); cursor: default; }
+.nst-compare-current:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+
+.nst-compare-select { width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: var(--surface-hover); color: var(--text-main); font: inherit; font-size: var(--text-xs); box-shadow: 0 0 0 1px var(--border-color); }
+.nst-compare-select:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+.nst-compare-select:disabled { opacity: .5; cursor: default; }
+
+.nst-compare-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
+.nst-compare-meta span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nst-compare-meta[data-status="working"] { color: var(--accent-color); }
+.nst-compare-meta[data-status="failed"] { color: var(--state-danger); }
+
+/* ── Режим «рядом» ────────────────────────────────────────────────────────── */
+
+.nst-compare-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3); }
+
+.nst-compare-fig { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.nst-compare-fig-stage { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: var(--radius-lg); background: var(--surface-hover); overflow: hidden; box-shadow: 0 0 0 1px var(--border-color); }
+.nst-compare-fig-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.nst-compare-fig-tag { position: absolute; top: 8px; left: 8px; max-width: calc(100% - 16px); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--scrim); color: var(--on-accent); font-size: var(--text-2xs); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.nst-compare-fig-cap { display: grid; gap: 2px; min-width: 0; }
+.nst-compare-fig-cap b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.nst-compare-fig-cap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-2xs); }
+
+/* ── Режим «шторка» ───────────────────────────────────────────────────────── */
+
+.nst-compare-curtain { position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius-lg); background: var(--surface-hover); overflow: hidden; box-shadow: 0 0 0 1px var(--border-color); touch-action: none; cursor: ew-resize; }
+.nst-compare-curtain-base, .nst-compare-curtain-top { position: absolute; inset: 0; }
+.nst-compare-curtain-top { background: var(--surface-panel); }
+.nst-compare-curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+.nst-compare-curtain-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent-color); pointer-events: none; }
+.nst-compare-curtain-handle { position: absolute; top: 50%; display: grid; place-items: center; width: 36px; height: 36px; margin: -18px 0 0 -18px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-panel); color: var(--text-2); cursor: ew-resize; box-shadow: 0 0 0 1px var(--border-color), 0 4px 12px rgb(0 0 0 / .22); }
+.nst-compare-curtain-handle:hover { color: var(--text-main); }
+.nst-compare-curtain-handle:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+.nst-compare-curtain-tag { position: absolute; top: 8px; max-width: calc(50% - 24px); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--scrim); color: var(--on-accent); font-size: var(--text-2xs); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.nst-compare-curtain-tag[data-side="left"] { left: 8px; }
+.nst-compare-curtain-tag[data-side="right"] { right: 8px; }
+
+/* ── Пусто и заглушки ─────────────────────────────────────────────────────── */
+
+.nst-compare-empty { display: grid; place-items: center; align-content: center; gap: 6px; min-height: 200px; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-hover); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+.nst-compare-empty b { font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--text-2); }
+
+.nst-compare-noart { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+.nst-compare-noart[data-status="working"] { color: var(--accent-color); }
+.nst-compare-noart[data-status="failed"] { color: var(--state-danger); }
+
+/* ── Компактный телефон (320px) ───────────────────────────────────────────── */
+
+@media (max-width: 600px) {
+  .nst-compare-pickers { grid-template-columns: minmax(0, 1fr); }
+  .nst-compare-side { grid-template-columns: minmax(0, 1fr); }
+  .nst-compare-mode { width: 100%; }
+  .nst-compare-mode button { padding: 0 10px; }
+  .nst-compare-fig-stage, .nst-compare-curtain { aspect-ratio: 4 / 3; }
+}
+
+.nst-compare > * { min-width: 0; }
+.nst-compare-current, .nst-compare-mode button { min-height: 36px; }
+@media (pointer: coarse) {
+  .nst-compare-current, .nst-compare-mode button, .nst-compare-select { min-height: 44px; }
+  .nst-compare-select { font-size: 16px; }
+}

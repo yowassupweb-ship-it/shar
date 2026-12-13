@@ -64,15 +64,21 @@ export function upsertMessage(message: CoreMessage) {
   });
 }
 
-export async function loadMessages(threadId: string) {
+export async function loadMessages(threadId: string, refresh = false) {
   const current = useCore.getState().logs[threadId];
-  if (current?.loaded) return;
+  if (current?.loaded && !refresh) return;
   try {
     const page = await coreApi.messages(threadId);
     useCore.setState((s) => {
-      // Пока грузили, могли прийти живые сообщения — не теряем их.
-      const live = (s.logs[threadId]?.messages ?? []).filter((m) => !page.messages.some((p) => p.id === m.id));
-      return { logs: { ...s.logs, [threadId]: { messages: [...page.messages, ...live].sort(byCreated), hasMore: page.hasMore, loaded: true, loadingOlder: false } } };
+      const existing = s.logs[threadId];
+      const byId = new Map(page.messages.map((message) => [message.id, message]));
+      // Догруженная история и события, пришедшие во время запроса, остаются в ленте.
+      for (const message of existing?.messages ?? []) byId.set(message.id, message);
+      const older = existing?.messages[0] && page.messages[0] && existing.messages[0].createdAt < page.messages[0].createdAt;
+      return { logs: { ...s.logs, [threadId]: {
+        messages: [...byId.values()].sort(byCreated), hasMore: older ? existing.hasMore : page.hasMore,
+        loaded: true, loadingOlder: existing?.loadingOlder ?? false,
+      } } };
     });
   } catch (cause) { fail(cause); }
 }

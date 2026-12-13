@@ -34,6 +34,14 @@ async function call<T>(url: string, init: RequestInit & { json?: unknown } = {})
 
 const enc = encodeURIComponent;
 
+export interface RecentNote {
+  id: string;
+  title: string;
+  snippet: string;
+  updatedAt: string | null;
+  seenAt: string | null;
+}
+
 export interface SharedResult { mode: 'view' | 'edit'; item: SharedItem }
 
 /** Свой комментарий добавлен, решён или удалён — списку «Офиса» пора обновить значок на строке. */
@@ -43,6 +51,12 @@ function commentsChanged<T>(value: T): T {
 }
 
 export const workspaceApi = {
+  recentNotes: (q = '', limit = 200) => {
+    const qs = new URLSearchParams();
+    if (q.trim()) qs.set('q', q.trim());
+    qs.set('limit', String(limit));
+    return call<{ notes: RecentNote[] }>(`/api/workspace/notes/recent?${qs}`).then((r) => r.notes);
+  },
   list: (kind: Kind | null, q = '', templates = false, limit?: number) => {
     const qs = new URLSearchParams();
     if (kind) qs.set('kind', kind);

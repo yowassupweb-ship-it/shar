@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { Menu, MenuItem, type MenuAnchor } from './overlay';
 
-export interface SelectOption { value: string; label: string; icon?: ReactNode; /** Вложенный пункт (подотдел) — со сдвигом. */ indent?: boolean }
+export interface SelectOption { value: string; label: string; icon?: ReactNode; /** Вложенный пункт (подотдел) — со сдвигом. */ indent?: boolean; disabled?: boolean }
 export interface SelectGroup { label?: string; options: SelectOption[] }
 
 /**
@@ -69,6 +69,7 @@ export function Select({ value, onChange, groups, label, placeholder, leadingIco
                 <MenuItem
                   key={o.value}
                   checked={o.value === value}
+                  disabled={o.disabled}
                   icon={o.icon || (o.value === value ? <Check size={15} aria-hidden="true" /> : <span className="nx-menu-blank" aria-hidden="true" />)}
                   onSelect={() => { close(); if (o.value !== value) onChange(o.value); }}
                 >

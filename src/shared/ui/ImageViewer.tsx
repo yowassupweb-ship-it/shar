@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, MessageSquareText, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, MessageCircle, MessageSquareText, Trash2, X } from 'lucide-react';
 import { thumbUrl } from './media';
 import { downloadFile } from '@/shared/platform/download';
+import './imageViewerComments.css';
 
 /**
  * Просмотр фото на весь экран.
@@ -30,23 +31,44 @@ export interface ViewerItem {
   name?: string;
 }
 
+/** Комментарий к месту на фото: точка или рамка, координаты — доли изображения. */
+export interface ViewerComment {
+  n: number;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  note: string;
+}
+
+type CommentDrag = { x0: number; y0: number; x1: number; y1: number };
+
 // Масштаб view.scale — относительно «базового» размера на экране (натуральный, но не больше экрана).
 const MIN = 0.1;
 /** Поля вокруг большого фото, вписанного в экран. */
 const FIT_MARGIN = 0.94;
 const MAX = 16;
+/** Минимальная площадь рамки комментария — иначе это точка. */
+const MIN_AREA = 0.012;
 /** Сколько мышь может стоять, прежде чем шапка и стрелки уйдут. */
 const IDLE_MS = 2200;
 /** Сколько ждать оригинал, прежде чем показать превью. */
 const SHOW_WAIT_MS = 300;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
+export default function ImageViewer({ items, start, onClose, onJump, onCopy, comments, onCommentsChange, hideExternal }: {
   items: ViewerItem[];
   start: number;
   onClose: () => void;
   onJump?: (messageId: string) => void;
   /** Копирование картинки: false или ошибка — не вышло (кнопка покажет это сама). */
   onCopy?: (url: string) => void | boolean | Promise<void | boolean>;
+  /** Комментарии к фото: показываются метками, редактируются в панели справа. */
+  comments?: ViewerComment[];
+  /** Комментарии можно менять; без обработчика панель работает только на просмотр. */
+  onCommentsChange?: (comments: ViewerComment[]) => void;
+  /** Не предлагать «открыть оригинал» в браузере. */
+  hideExternal?: boolean;
 }) {
   const [index, setIndex] = useState(() => Math.max(0, Math.min(start, items.length - 1)));
   const [fullLoaded, setFullLoaded] = useState(false);
@@ -77,6 +99,32 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
   useEffect(() => { wake(); return () => window.clearTimeout(idleTimer.current); }, [wake]);
   const zoomAtRef = useRef<(next: number, cx: number, cy: number, animate?: boolean) => void>(() => undefined);
   const item = items[index];
+  const photoRef = useRef<HTMLDivElement>(null);
+  const [localComments, setLocalComments] = useState<ViewerComment[]>(() => (comments || []).map((c, i) => ({ ...c, n: i + 1 })));
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [activeComment, setActiveComment] = useState<number | null>(null);
+  const [commentDrag, setCommentDrag] = useState<CommentDrag | null>(null);
+  const commentStart = useRef<{ x: number; y: number } | null>(null);
+  const commentDragRef = useRef<CommentDrag | null>(null);
+  const commentDirty = useRef(false);
+  const noteRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  const canComment = Boolean(onCommentsChange) && items.length === 1;
+  const showComments = canComment || localComments.length > 0;
+
+  useEffect(() => {
+    if (activeComment !== null) noteRefs.current[activeComment]?.focus();
+  }, [activeComment]);
+
+  const commitComments = useCallback(() => {
+    if (!onCommentsChange || !commentDirty.current) return;
+    onCommentsChange(localComments.map((c, i) => ({ ...c, n: i + 1, note: c.note.trim() })));
+    commentDirty.current = false;
+  }, [onCommentsChange, localComments]);
+
+  const close = useCallback(() => {
+    commitComments();
+    onClose();
+  }, [commitComments, onClose]);
 
   // Отбивка действий: кнопка сама показывает, что произошло (копируется → скопировано / не вышло), а короткая плашка сверху
   // говорит словами — масштаб, скачивание. Тосты Шара поверх просмотрщика не всегда видны, поэтому ответ — здесь же.
@@ -114,13 +162,13 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
   };
 
   const apply = useCallback((animate = false) => {
-    const img = imgRef.current;
-    if (!img) return;
+    const photo = photoRef.current;
+    if (!photo) return;
     const { scale, x, y } = view.current;
     // Размер (превью → оригинал) меняется плавно, а не скачком; transform — плавно только по просьбе (жесты — сразу).
-    img.style.transition = `${animate ? 'transform .22s cubic-bezier(.22,1,.36,1), ' : ''}width .2s ease, height .2s ease`;
-    img.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale}) rotate(${rotationRef.current}deg)`;
-    img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
+    photo.style.transition = `${animate ? 'transform .22s cubic-bezier(.22,1,.36,1), ' : ''}width .2s ease, height .2s ease`;
+    photo.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale}) rotate(${rotationRef.current}deg)`;
+    photo.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
   }, []);
 
   const reset = useCallback((animate = true) => {
@@ -134,6 +182,88 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
       return n < 0 || n >= items.length ? i : n;
     });
   }, [items.length]);
+
+  // ── Комментарии на фото ──────────────────────────────────────────────────
+  const commentPoint = (e: React.PointerEvent) => {
+    const r = photoRef.current?.getBoundingClientRect();
+    if (!r) return { x: 0, y: 0 };
+    return { x: clamp01((e.clientX - r.left) / r.width), y: clamp01((e.clientY - r.top) / r.height) };
+  };
+
+  const commentDown = (e: React.PointerEvent) => {
+    if (!commentsOpen || !canComment) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = commentPoint(e);
+    commentStart.current = p;
+    const next = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    commentDragRef.current = next;
+    setCommentDrag(next);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const commentMove = (e: React.PointerEvent) => {
+    if (!commentStart.current) return;
+    e.stopPropagation();
+    const p = commentPoint(e);
+    const cur = commentDragRef.current;
+    if (!cur) return;
+    const next = { ...cur, x1: p.x, y1: p.y };
+    commentDragRef.current = next;
+    setCommentDrag(next);
+  };
+
+  const commentUp = (e: React.PointerEvent) => {
+    const origin = commentStart.current;
+    commentStart.current = null;
+    const d = commentDragRef.current;
+    commentDragRef.current = null;
+    setCommentDrag(null);
+    if (!origin || !d) return;
+    e.stopPropagation();
+    const p = commentPoint(e);
+    const x = Math.min(origin.x, p.x);
+    const y = Math.min(origin.y, p.y);
+    const w = Math.abs(p.x - origin.x);
+    const h = Math.abs(p.y - origin.y);
+    const area = w >= MIN_AREA && h >= MIN_AREA;
+    const index = localComments.length;
+    const next: ViewerComment = area
+      ? { n: index + 1, x, y, w, h, note: '' }
+      : { n: index + 1, x: origin.x, y: origin.y, note: '' };
+    commentDirty.current = true;
+    setLocalComments((cur) => [...cur, next]);
+    setActiveComment(index);
+  };
+
+  const commentCancel = () => {
+    commentStart.current = null;
+    commentDragRef.current = null;
+    setCommentDrag(null);
+  };
+
+  const changeComment = (index: number, value: string) => {
+    commentDirty.current = true;
+    setLocalComments((cur) => cur.map((c, i) => (i === index ? { ...c, note: value } : c)));
+  };
+
+  const removeComment = (index: number) => {
+    commentDirty.current = true;
+    setLocalComments((cur) => cur.map((c, i) => ({ ...c, n: i + 1 })).filter((_, i) => i !== index));
+    setActiveComment((cur) => (cur === null ? null : cur === index ? null : cur > index ? cur - 1 : cur));
+  };
+
+  const toggleComments = useCallback(() => {
+    if (commentsOpen) {
+      commitComments();
+      setCommentsOpen(false);
+      setActiveComment(null);
+      return;
+    }
+    setRotation(0);
+    setCommentsOpen(true);
+    say('Обведите область или щёлкните точку на фото', 2200);
+  }, [commentsOpen, commitComments, say]);
 
   useEffect(() => { setFullLoaded(false); setNatural(null); setRotation(0); reset(false); }, [index, reset]);
   // Фото появляется, когда пришёл оригинал, — но не позже чем через SHOW_WAIT_MS: дальше показываем превью.
@@ -226,20 +356,22 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       wake();
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+      const field = (e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]');
+      if (field) return;
+      if (e.key === 'Escape') { e.preventDefault(); if (commentsOpen) toggleComments(); else close(); }
       else if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === '+' || e.key === '=') { const r = stageRef.current?.getBoundingClientRect(); if (r) zoomAt(view.current.scale * 1.4, r.left + r.width / 2, r.top + r.height / 2, true); }
       else if (e.key === '-') { const r = stageRef.current?.getBoundingClientRect(); if (r) zoomAt(view.current.scale / 1.4, r.left + r.width / 2, r.top + r.height / 2, true); }
       else if (e.key === '0') reset();
       else if (e.key === '1') toggleActual();
-      else if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') setRotation((d) => (d + 90) % 360);
+      else if ((e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') && !commentsOpen) setRotation((d) => (d + 90) % 360);
       else if (e.key === 'Home') setIndex(0);
       else if (e.key === 'End') setIndex(items.length - 1);
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [go, onClose, reset, zoomAt, toggleActual, items.length, wake]);
+  }, [go, close, commentsOpen, toggleComments, reset, zoomAt, toggleActual, items.length, wake]);
 
   // Колесо — зум (без модификаторов тоже: прокручивать тут нечего).
   useEffect(() => {
@@ -262,7 +394,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
   const setBackdrop = (a: number) => rootRef.current?.style.setProperty('--viewer-bg', String(a));
 
   const onDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest('button, a')) return;
+    if (commentsOpen || (e.target as HTMLElement).closest('button, a')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
@@ -281,7 +413,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
     if (!pts.current.has(e.pointerId)) return;
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
-    const img = imgRef.current;
+    const photo = photoRef.current;
     if (g.mode === 'pinch' && pts.current.size >= 2) {
       const [a, b] = Array.from(pts.current.values());
       const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -294,15 +426,15 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
       view.current.x = g.vx + dx;
       view.current.y = g.vy + dy;
       apply();
-    } else if (g.mode === 'swipe' && img) {
+    } else if (g.mode === 'swipe' && photo) {
       // Вниз — закрытие с затуханием фона; вбок — к соседнему фото.
       if (Math.abs(dy) > Math.abs(dx) && dy > 0) {
-        img.style.transition = 'none';
-        img.style.transform = `translate3d(0, ${dy}px, 0) scale(${view.current.scale * (1 - Math.min(dy / 1600, 0.15))})`;
+        photo.style.transition = 'none';
+        photo.style.transform = `translate3d(0, ${dy}px, 0) scale(${view.current.scale * (1 - Math.min(dy / 1600, 0.15))})`;
         setBackdrop(Math.max(0.2, 1 - dy / 500));
       } else {
-        img.style.transition = 'none';
-        img.style.transform = `translate3d(${dx}px, 0, 0) scale(${view.current.scale})`;
+        photo.style.transition = 'none';
+        photo.style.transform = `translate3d(${dx}px, 0, 0) scale(${view.current.scale})`;
       }
     }
   };
@@ -334,7 +466,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
     }
     if (g.mode === 'swipe') {
       const fast = dt < 250;
-      if (dy > 120 || (fast && dy > 60 && Math.abs(dy) > Math.abs(dx))) { onClose(); return; }
+      if (dy > 120 || (fast && dy > 60 && Math.abs(dy) > Math.abs(dx))) { close(); return; }
       setBackdrop(1);
       if (Math.abs(dx) > Math.abs(dy) && (Math.abs(dx) > 80 || (fast && Math.abs(dx) > 40))) {
         const d = dx < 0 ? 1 : -1;
@@ -360,8 +492,15 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
           <span>{[item.name ? item.author : '', item.date, natural ? `${natural.w}×${natural.h}` : '', items.length > 1 ? `${index + 1} из ${items.length}` : ''].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="nxv-actions">
+          {showComments && (
+            <button type="button" className="nxv-btn nxv-btn-comments" data-active={commentsOpen || undefined} aria-pressed={commentsOpen}
+              onClick={toggleComments} aria-label="Комментарии к фото" title={commentsOpen ? 'Свернуть комментарии' : 'Комментарии к фото'}>
+              <MessageCircle size={18} />
+              {localComments.length > 0 && <span className="nxv-btn-count">{localComments.length}</span>}
+            </button>
+          )}
           {onJump && item.messageId && (
-            <button type="button" className="nxv-btn" onClick={() => { onJump(item.messageId!); onClose(); }} aria-label="Перейти к сообщению" title="Перейти к сообщению">
+            <button type="button" className="nxv-btn" onClick={() => { onJump(item.messageId!); close(); }} aria-label="Перейти к сообщению" title="Перейти к сообщению">
               <MessageSquareText size={18} />
             </button>
           )}
@@ -373,8 +512,8 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
             </button>
           )}
           <button type="button" className="nxv-btn" data-state={saving ? 'busy' : undefined} disabled={saving} onClick={() => void download()} aria-label="Скачать" title={saving ? 'Скачивается…' : 'Скачать'}><Download size={18} /></button>
-          <a className="nxv-btn" href={item.url} target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал" title="Открыть оригинал"><ExternalLink size={18} /></a>
-          <button ref={closeRef} type="button" className="nxv-btn" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)"><X size={20} /></button>
+          {!hideExternal && <a className="nxv-btn" href={item.url} target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал" title="Открыть оригинал"><ExternalLink size={18} /></a>}
+          <button ref={closeRef} type="button" className="nxv-btn" onClick={close} aria-label="Закрыть" title="Закрыть (Esc)"><X size={20} /></button>
         </div>
       </header>
 
@@ -389,28 +528,92 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy }: {
         onPointerCancel={onUp}
         onClick={(e) => {
           if (suppressClick.current) { suppressClick.current = false; return; }
-          if (e.target === e.currentTarget && view.current.scale <= 1) onClose();
+          if (commentsOpen) return;
+          if (e.target === e.currentTarget && view.current.scale <= 1) close();
         }}
       >
-        <img
-          ref={imgRef}
-          key={item.url}
-          className="nxv-img"
-          data-shown={shown || fullLoaded || undefined}
-          src={fullLoaded || preview === item.url ? item.url : preview}
-          alt={item.name || ''}
-          draggable={false}
-          onLoad={(e) => {
-            fullRef.current = fullLoaded || preview === item.url;
-            fit();
-            if (fullRef.current) { setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight }); return; }
-            // Превью на экране — грузим оригинал и подменяем без мигания.
-            const full = new Image();
-            full.onload = () => setFullLoaded(true);
-            full.src = item.url;
-          }}
-        />
+        <div className="nxv-photo" ref={photoRef}>
+          <img
+            ref={imgRef}
+            key={item.url}
+            className="nxv-img"
+            data-shown={shown || fullLoaded || undefined}
+            src={fullLoaded || preview === item.url ? item.url : preview}
+            alt={item.name || ''}
+            draggable={false}
+            onLoad={(e) => {
+              fullRef.current = fullLoaded || preview === item.url;
+              fit();
+              if (fullRef.current) { setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight }); return; }
+              // Превью на экране — грузим оригинал и подменяем без мигания.
+              const full = new Image();
+              full.onload = () => setFullLoaded(true);
+              full.src = item.url;
+            }}
+          />
+          {showComments && (
+            <div className="nxv-comments" data-open={commentsOpen || undefined} data-edit={(commentsOpen && canComment) || undefined}
+              onPointerDown={commentDown} onPointerMove={commentMove} onPointerUp={commentUp} onPointerCancel={commentCancel}>
+              {localComments.map((c, i) => (
+                <Fragment key={`${c.n}-${i}`}>
+                  {c.w && c.h ? (
+                    <span className="nxv-comment-area" style={{ left: `${c.x * 100}%`, top: `${c.y * 100}%`, width: `${c.w * 100}%`, height: `${c.h * 100}%` }} />
+                  ) : null}
+                  <button type="button" className="nxv-comment" data-active={activeComment === i || undefined}
+                    style={{ left: `${c.x * 100}%`, top: `${c.y * 100}%` }} title={c.note || `Комментарий ${i + 1}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setActiveComment(i);
+                      if (!commentsOpen) setCommentsOpen(true);
+                    }}>
+                    <b>{i + 1}</b>
+                  </button>
+                </Fragment>
+              ))}
+              {commentDrag && (
+                <span className="nxv-comment-draft" style={{
+                  left: `${Math.min(commentDrag.x0, commentDrag.x1) * 100}%`, top: `${Math.min(commentDrag.y0, commentDrag.y1) * 100}%`,
+                  width: `${Math.abs(commentDrag.x1 - commentDrag.x0) * 100}%`, height: `${Math.abs(commentDrag.y1 - commentDrag.y0) * 100}%`,
+                }} />
+              )}
+            </div>
+          )}
+        </div>
       </div>
+
+      {commentsOpen && (
+        <aside className="nxv-cp" aria-label="Комментарии к фото">
+          <header className="nxv-cp-head">
+            <MessageCircle size={16} aria-hidden="true" />
+            <b>Комментарии</b>
+            {localComments.length > 0 && <span>{localComments.length}</span>}
+            <button type="button" className="nxv-cp-x" onClick={toggleComments} aria-label="Свернуть комментарии"><X size={16} /></button>
+          </header>
+          <div className="nxv-cp-list">
+            {localComments.map((c, i) => (
+              <div key={`${c.n}-${i}`} className="nxv-cp-row" data-active={activeComment === i || undefined} onClick={() => setActiveComment(i)}>
+                <span className="nxv-cp-num">{i + 1}</span>
+                <textarea ref={(el) => { noteRefs.current[i] = el; }} rows={2} value={c.note} maxLength={300}
+                  readOnly={!canComment} placeholder="Что здесь поправить" aria-label={`Комментарий ${i + 1}`}
+                  onChange={(e) => changeComment(i, e.target.value)} onFocus={() => setActiveComment(i)} />
+                {canComment && (
+                  <button type="button" className="nxv-cp-del" onClick={(e) => { e.stopPropagation(); removeComment(i); }} aria-label={`Удалить комментарий ${i + 1}`}><Trash2 size={14} /></button>
+                )}
+              </div>
+            ))}
+            {!localComments.length && (
+              <div className="nxv-cp-empty">
+                <b>Пока пусто</b>
+                <p>{canComment ? 'Обведите область или щёлкните точку на фото — комментарий появится здесь.' : 'У этой картинки нет комментариев.'}</p>
+              </div>
+            )}
+          </div>
+          <footer className="nxv-cp-foot">
+            {canComment && <span>Сохранятся вместе с картинкой</span>}
+            <button type="button" className="nxv-cp-done" onClick={toggleComments}>Готово</button>
+          </footer>
+        </aside>
+      )}
 
       {items.length > 1 && (
         <>

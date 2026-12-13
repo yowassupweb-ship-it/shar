@@ -7,20 +7,11 @@ import { AlertTriangle, ArrowUpRight, Brain, Check, ChevronRight, Copy, FileText
 import { plural } from '@/shared/ui/format';
 import { links } from '@/shared/navigation/routes';
 import type { CoreStep, CoreWork } from './api';
+import './chain.css';
 
 export const EFFORT_LABEL: Record<string, string> = { low: 'быстро', medium: 'обычно', high: 'тщательно' };
 
-/** «claude-sonnet-5-5» → «Sonnet 5.5», «gemini-3.5-flash-lite» → «3.5 Flash-Lite»: человеку не нужен идентификатор API. */
-export function modelLabel(model?: string): string {
-  if (!model) return '';
-  const words = model.replace(/^(claude|gemini|gpt)-/i, '').split('-');
-  const out: string[] = [];
-  for (const w of words) {
-    if (/^\d+$/.test(w) && /^\d+$/.test(out[out.length - 1] || '')) out[out.length - 1] += `.${w}`;
-    else out.push(/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
-  }
-  return out.join(' ').replace(' Lite', '-Lite').replace(/\s+\d{8}$/, '');
-}
+export { modelLabel } from './modelLabel';
 
 export function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace('.', ',')} млн`;
@@ -132,7 +123,7 @@ function stepTarget(step: CoreStep): string | null {
 
 /** Что агент делал: шаги с аргументами и результатом. Пока работает — развёрнуто (видно, что происходит); готово —
  *  одна строка «Сделано: N шагов · время», раскрывается по щелчку. Длинную цепочку сворачиваем до последних шагов. */
-export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; live?: boolean; durationMs?: number; body?: string }) {
+export function Chain({ steps, live, durationMs, body, headless }: { steps: CoreStep[]; live?: boolean; durationMs?: number; body?: string; headless?: boolean }) {
   const [full, setFull] = useState(false);
   const [open, setOpen] = useState(Boolean(live));
   useEffect(() => { setOpen(Boolean(live)); }, [live]);
@@ -143,7 +134,7 @@ export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; li
     return !note || !body.trim().startsWith(note);
   });
   const seconds = Math.round((durationMs || 0) / 1000);
-  const hidden = full ? 0 : Math.max(0, visible.length - VISIBLE_STEPS);
+  const hidden = headless || full ? 0 : Math.max(0, visible.length - VISIBLE_STEPS);
   const shown = hidden ? visible.slice(hidden) : visible;
   const tools = visible.filter((s) => s.kind === 'tool').length;
   // Сервер не пустил без разрешения человека — это не сбой, а остановка «спросить»: считаем отдельно.
@@ -151,17 +142,19 @@ export function Chain({ steps, live, durationMs, body }: { steps: CoreStep[]; li
   const errors = visible.filter((s) => s.is_error && !gated(s)).length;
   if (!visible.length) return null;
   return (
-    <div className="ncore-chain" data-live={live || undefined} data-open={open || undefined}>
-      <button type="button" className="ncore-chain-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <ChevronRight size={13} className="ncore-chain-chevron" aria-hidden="true" />
-        <strong>{live ? 'Работает' : 'Ход работы'}{tools ? ` · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : ''}</strong>
-        <span className="ncore-chain-count">
-          {errors ? `${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}` : ''}{errors && seconds ? ' · ' : ''}{!live && seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : ''}
-        </span>
-      </button>
-      {open && (
+    <div className="ncore-chain" data-live={live || undefined} data-open={open || undefined} data-headless={headless || undefined}>
+      {!headless && (
+        <button type="button" className="ncore-chain-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          <ChevronRight size={13} className="ncore-chain-chevron" aria-hidden="true" />
+          <strong>{live ? 'Работает' : 'Ход работы'}{tools ? ` · ${tools} ${plural(tools, ['шаг', 'шага', 'шагов'])}` : ''}</strong>
+          <span className="ncore-chain-count">
+            {errors ? `${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}` : ''}{errors && seconds ? ' · ' : ''}{!live && seconds ? (seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`) : ''}
+          </span>
+        </button>
+      )}
+      {(open || headless) && (
         <>
-          {hidden > 0 && (
+          {!headless && hidden > 0 && (
             <button type="button" className="ncore-chain-more" onClick={() => setFull(true)}>
               ещё {hidden} {plural(hidden, ['шаг', 'шага', 'шагов'])} выше
             </button>

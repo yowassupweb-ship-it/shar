@@ -16,4 +16,5 @@ export { CommentsPanel } from './CommentsPanel';
 export { useCommentSource } from './useComments';
 export type { Comment, CommentAnchor } from './types';
 export { PeoplePicker, PersonLabel, type PickTarget } from './PeoplePicker';
-export { workspaceApi } from './api';
+export { workspaceApi, type RecentNote } from './api';
+export { parseTabs } from './lib/noteTabs';
