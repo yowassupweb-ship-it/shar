@@ -2052,7 +2052,8 @@ button.cxm-status { cursor: pointer; }
 .cxm-focus[data-interactive] { pointer-events: auto; }
 .cxm-focus-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .cxm-focus-column { box-sizing: border-box; padding-bottom: calc(12px + var(--nx-safe-bottom, 0px)); transition: padding-top 220ms cubic-bezier(.34, 1.2, .64, 1); }
-.cxm-focus-shot { position: relative; }
+.cxm-focus-shot { position: relative; pointer-events: none; }
+.cxm-focus-lift { pointer-events: none; }
 /* Длинное сообщение не помещается вместе с меню — подрезаем его, а не меню:
    под низом — мягкое растворение, будто сообщение уходит под меню. */
 .cxm-focus-shot[data-clamped="true"] {

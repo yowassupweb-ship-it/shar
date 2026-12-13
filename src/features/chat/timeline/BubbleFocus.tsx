@@ -118,14 +118,30 @@ export function BubbleFocus({ shot, closing, onClose, children }: {
   }, [shot, closing, children]);
   const root = document.querySelector<HTMLElement>('.nx') || document.body;
   const interactive = Boolean(children) && !closing;
+  // Нажатие считаем по pointer-событиям, а не только по click: на телефоне
+  // прокручиваемый слой иногда съедает click, и меню «не закрывается».
+  const tap = useRef<{ x: number; y: number; id: number } | null>(null);
   return createPortal(
     <div className="cxm-focus" data-closing={closing ? 'true' : undefined} data-interactive={interactive || undefined}>
       <div className="cxm-focus-scrim" aria-hidden="true" />
       <div
         ref={scroller}
         className="cxm-focus-scroll"
-        // Нажатие мимо сообщения и меню — закрыть (как раньше нажатие мимо меню).
-        onClick={(e) => { if (interactive && !(e.target as HTMLElement).closest('.cxm-focus-menu, .cxm-focus-lift')) onClose?.(); }}
+        onPointerDown={(e) => {
+          if (!interactive) return;
+          if ((e.target as HTMLElement).closest('.cxm-focus-menu')) { tap.current = null; return; }
+          tap.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+        }}
+        onPointerUp={(e) => {
+          const t = tap.current;
+          tap.current = null;
+          if (!interactive || !t || t.id !== e.pointerId) return;
+          if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return;
+          onClose?.();
+        }}
+        onPointerCancel={() => { tap.current = null; }}
+        // Нажатие мимо меню — закрыть (как раньше нажатие мимо меню).
+        onClick={(e) => { if (interactive && !(e.target as HTMLElement).closest('.cxm-focus-menu')) onClose?.(); }}
       >
         <div ref={column} className="cxm-focus-column" style={{ paddingTop: closing ? shot.rect.top : top }}>
           <div
