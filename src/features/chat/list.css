@@ -481,7 +481,30 @@
    нужен только под капсулу меню и кнопку «+»), аватар чуть меньше — на экран
    помещается больше чатов. */
 @media (max-width: 759.98px) {
-  .cxl { --cxl-avatar: 48px; }
+  /* Телефон: список как в Telegram — крупные круглые аватарки 60px, просторные строки и отступы. */
+  .cxl { --cxl-avatar: 60px; }
   .cxl-list { padding-bottom: calc(var(--space-7) + var(--nx-nav-space)); }
   .cxl-fab { bottom: calc(var(--space-3) + var(--nx-nav-space)); }
+  .cxl .cxl-list { padding-left: 8px; padding-right: 8px; }
+  .cxl .cxl-row {
+    grid-template-columns: var(--cxl-avatar) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    min-height: calc(var(--cxl-avatar) + 20px);
+    padding: 10px 12px 10px 10px;
+    border-radius: 16px;
+  }
+  .cxl .cxl-row > .nx-avatar {
+    --size: var(--cxl-avatar);
+    width: var(--cxl-avatar);
+    min-width: var(--cxl-avatar);
+    height: var(--cxl-avatar);
+    min-height: var(--cxl-avatar);
+  }
+  .cxl .cxl-body { gap: 3px; }
+  .cxl .cxl-title { font-size: 17px; line-height: 1.2; }
+  .cxl .cxl-row[data-unread="true"] .cxl-title { font-weight: var(--weight-semibold); }
+  .cxl .cxl-preview { font-size: 15px; line-height: 1.3; }
+  .cxl .cxl-time { font-size: 13px; }
+  .cxl .cxl-skel { --nx-avatar: var(--cxl-avatar); }
 }
