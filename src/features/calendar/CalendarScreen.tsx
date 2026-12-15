@@ -73,6 +73,7 @@ export default function CalendarScreen() {
   const [selected, setSelected] = useState(startDay);
   const [miniMonth, setMiniMonth] = useState(() => startOfMonth(startDay()));
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const [evMenu, setEvMenu] = useState<{ event: CalEvent; anchor: MenuAnchor } | null>(null);
   const showMenu = useCallback((event: CalEvent, at: { x: number; y: number }) => { if (!isBirthdayEvent(event.id) && !isTaskEvent(event.id)) setEvMenu({ event, anchor: at }); }, []);
   const stored = useCalendar((s) => s.events);
@@ -238,6 +239,54 @@ export default function CalendarScreen() {
     return () => window.removeEventListener('keydown', onKey);
   }, [editor, step, goToday, setView, createDefault, narrow]);
 
+  // Свайп вбок на телефоне — предыдущий/следующий день или месяц (неделя на компакте скрыта).
+  // Горизонтальный жест ловим только при явном перевесе по X; вертикальная прокрутка остаётся браузеру.
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el || !narrow) return undefined;
+    let start: { x: number; y: number; t: number; id: number; horizontal: boolean | null } | null = null;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) { start = null; return; }
+      if (document.querySelector('.nx-scrim, .nx-menu')) { start = null; return; }
+      const t = e.touches[0];
+      start = { x: t.clientX, y: t.clientY, t: performance.now(), id: t.identifier, horizontal: null };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!start) return;
+      const t = Array.from(e.touches).find((item) => item.identifier === start!.id);
+      if (!t) return;
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (start.horizontal === null) {
+        if (Math.abs(dx) + Math.abs(dy) < 10) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('.ncal-mini') || Math.abs(dx) <= Math.abs(dy) * 1.25) { start.horizontal = false; return; }
+        start.horizontal = true;
+      }
+      if (start.horizontal && e.cancelable) e.preventDefault();
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (!start) return;
+      const t = Array.from(e.changedTouches).find((item) => item.identifier === start!.id);
+      const st = start;
+      start = null;
+      if (!t || !st.horizontal) return;
+      const dx = t.clientX - st.x;
+      const dt = Math.max(1, performance.now() - st.t);
+      if (Math.abs(dx) > 48 || (Math.abs(dx) > 24 && Math.abs(dx) / dt > 0.35)) step(dx < 0 ? 1 : -1);
+    };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [narrow, step]);
+
   if (!mounted) return null;
 
   const title = titleOf(view, anchor);
@@ -261,7 +310,7 @@ export default function CalendarScreen() {
         </aside>
       )}
 
-      <main className="ncal-main">
+      <main className="ncal-main" ref={mainRef}>
         <header className="ncal-bar">
           <h2 className="ncal-bar-title">
             <b>{title.main}</b>{title.sub && <span>{title.sub}</span>}
