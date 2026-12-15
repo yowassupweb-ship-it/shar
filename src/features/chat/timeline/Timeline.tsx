@@ -3,14 +3,13 @@ import { plainFromMarkdown } from '@/features/chat/store';
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  AlertCircle, ArrowDown, Plus, RotateCw,
+  AlertCircle, ArrowDown, RotateCw,
 } from 'lucide-react';
 import {
   CopyIcon, DeleteIcon, EditIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,
 } from '../messageIcons';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import type { Message, User } from '@/shared/types/chat';
-import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { Avatar } from '@/shared/ui/Avatar';
 import { showToast } from '@/shared/ui/Toast';
 import { attachmentUrl, formatDay, formatTime, dayKey } from '@/shared/ui/format';
@@ -32,6 +31,8 @@ import { readerName } from './content';
 import { MessageRow, type RowCtx } from './MessageRow';
 import { Spinner } from '@/shared/ui/Spinner';
 import { ReactionPicker } from './ReactionPicker';
+import { QuickReactions } from './QuickReactions';
+import { computedBg, motion, spawnReactionGhost, waitFor } from '../motion/chatMotion';
 import { usePinnedReactions } from '../reactionPrefs';
 import { BubbleFocus, focusAnchor, focusShot, type FocusShot } from './BubbleFocus';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
@@ -582,6 +583,63 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   // ── Действия, стабильные для memo строк ─────────────────────────────────
   const ctxRef = useRef<RowCtx | null>(null);
   const usersMap = useMemo(() => new Map(Object.entries(users)), [users]);
+  // Выбрали реакцию в панели: сразу обновляем данные, а слой движения летит от значка к капсуле сообщения.
+  const pickReaction = useCallback((messageId: string, emoji: string, sourceEl: HTMLElement | null) => {
+    const st = useChatStore.getState();
+    const msg = st.threads[chatId]?.byId[messageId];
+    const uid = String(st.me?.id ?? '');
+    const prevReactions = (msg?.metadata?.reactions || {}) as Record<string, unknown>;
+    const prevIds = Array.isArray(prevReactions[emoji]) ? (prevReactions[emoji] as unknown[]).map(String) : [];
+    const adding = !prevIds.includes(uid);
+    const rect = sourceEl?.getBoundingClientRect() ?? null;
+    const startFill = computedBg(sourceEl?.closest('.nx-menu') ?? null, '#373a4b');
+    const sourceImg = sourceEl?.querySelector('img')?.cloneNode(true) as HTMLImageElement | null;
+    if (!adding && prevIds.length <= 1) {
+      const rowBefore = scrollRef.current?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(messageId)}"]`);
+      const chipBefore = rowBefore ? Array.from(rowBefore.querySelectorAll<HTMLElement>('.cxm-reaction')).find((el) => el.dataset.reaction === emoji) : null;
+      if (chipBefore) spawnReactionGhost(chipBefore);
+    }
+    void toggleReaction(chatId, messageId, emoji);
+    const findTarget = () => {
+      const row = scrollRef.current?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(messageId)}"]`);
+      if (!row) return null;
+      const chip = Array.from(row.querySelectorAll<HTMLElement>('.cxm-reaction')).find((el) => el.dataset.reaction === emoji) ?? null;
+      if (!chip) return null;
+      const icon = chip.querySelector<HTMLElement>('.cxm-reaction-emoji') ?? chip;
+      return { chip, icon };
+    };
+    if (adding && rect) {
+      waitFor(findTarget, (target) => {
+        if (!target) return;
+        const fill = computedBg(target.chip, '#334c75');
+        const proxy = document.createElement('span');
+        proxy.style.cssText = `position:fixed;left:${rect.left + rect.width / 2 - 13}px;top:${rect.top + rect.height / 2 - 13}px;width:26px;height:26px;display:grid;place-items:center;pointer-events:none;`;
+        if (sourceImg) {
+          sourceImg.style.width = '26px';
+          sourceImg.style.height = '26px';
+          sourceImg.style.objectFit = 'contain';
+          proxy.append(sourceImg);
+        } else {
+          proxy.textContent = emoji;
+        }
+        document.body.append(proxy);
+        const sourceX = rect.left + rect.width / 2;
+        const targetRect = target.icon.getBoundingClientRect();
+        const dir: -1 | 1 = targetRect.left + targetRect.width / 2 < sourceX ? -1 : 1;
+        motion.fly(proxy, target.icon, {
+          dir,
+          startFill,
+          fill,
+          done: () => { if (target.chip.isConnected) void motion.pulse(target.chip, true); },
+        });
+        proxy.remove();
+      });
+    } else if (!adding) {
+      waitFor(findTarget, (target) => {
+        if (target?.chip.isConnected) void motion.pulse(target.chip, false);
+      });
+    }
+  }, [chatId]);
   const ctx = useMemo<RowCtx>(() => ({
     myId,
     users,
@@ -817,7 +875,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       // и держится, пока не доиграет, даже если лента перерисуется раньше.
       if (seenKeys && !seenKeys.has(m._key)) {
         seenKeys.add(m._key);
-        if (!history && range.atEnd && prevLast.current === prev?.id && !(m._status && String(m.authorId) === myId)) {
+        if (!history && range.atEnd && prevLast.current === prev?.id) {
           freshUntil.current.set(m._key, Date.now() + 400);
         }
       }
@@ -886,29 +944,13 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const menuBody = menu && menuMsg ? (
     <>
       {!notificationsChat && (
-        <div className="cxm-quick" role="group" aria-label="Реакции">
-          {pinnedReactions.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              className="cxm-quick-btn"
-              aria-pressed={myReactions.has(emoji)}
-              aria-label={emoji}
-              onClick={() => { void toggleReaction(chatId, String(menuMsg.id), emoji); setMenu(null); }}
-            >
-              <img src={getAppleEmojiUrl(emoji)} alt="" draggable={false} />
-            </button>
-          ))}
-          <button
-            type="button"
-            className="cxm-quick-btn cxm-quick-more"
-            aria-label="Все эмодзи"
-            title="Все эмодзи"
-            onClick={() => { setMoreReact({ id: String(menuMsg.id), at: menu.at }); setMenu(null); }}
-          >
-            <Plus size={18} aria-hidden="true" />
-          </button>
-        </div>
+        <QuickReactions
+          emojis={pinnedReactions}
+          mine={myReactions}
+          origin={menuMine ? 'right bottom' : 'left bottom'}
+          onPick={(emoji, source) => { pickReaction(String(menuMsg.id), emoji, source); setMenu(null); }}
+          onMore={() => { setMoreReact({ id: String(menuMsg.id), at: menu.at }); setMenu(null); }}
+        />
       )}
       {!notificationsChat && (
         <MenuItem icon={<ReplyIcon size={16} />} onSelect={() => { setCompose(chatId, { replyToId: String(menuMsg.id) }); setMenu(null); }}>Ответить</MenuItem>
@@ -1015,7 +1057,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
 
       {moreReact && (
         <Menu anchor={moreReact.at} label="Выбор реакции" onClose={() => setMoreReact(null)}>
-          <ReactionPicker onReact={(emoji) => { void toggleReaction(chatId, moreReact.id, emoji); setMoreReact(null); }} />
+          <ReactionPicker onReact={(emoji, source) => { pickReaction(moreReact.id, emoji, source ?? null); setMoreReact(null); }} />
         </Menu>
       )}
 

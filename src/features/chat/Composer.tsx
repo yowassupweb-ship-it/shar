@@ -5,6 +5,7 @@ import {
   BarChart3, FileText, Keyboard, Smile, X,
 } from 'lucide-react';
 import { ComposerAttach, ComposerMic, ComposerSend } from './composerIcons';
+import { captureSendOrigin } from './motion/chatMotion';
 import { DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -80,6 +81,7 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
   const [laterPick, setLaterPick] = useState(false);
   const sendHold = useLongPress((x, y) => openLater({ x, y }));
   const ref = useRef<RichInputHandle>(null);
+  const sendBtnRef = useRef<HTMLButtonElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 
@@ -233,6 +235,8 @@ ${d.text}` : d.text));
       return;
     }
     if (!hasText && !files.length && !forwardCount) return;
+    // Запоминаем, откуда «вытекает» новое сообщение: кнопка отправки сейчас исчезнет вместе с очисткой поля.
+    captureSendOrigin(chatId, sendBtnRef.current);
     // Свои слова и файлы уходят после пересылаемых — в том же порядке, как их видно в композере.
     const ownText = text;
     const ownFiles = files;
@@ -532,6 +536,7 @@ ${d.text}` : d.text));
           </div>
           {canSend || editing ? (
             <button
+              ref={sendBtnRef}
               type="submit"
               className="cxn-send"
               disabled={!canSend}

@@ -9,7 +9,7 @@ import { DEFAULT_PINNED, MAX_PINNED, resetPinnedReactions, setPinnedReactions, u
  * Обычный режим — выбранный эмодзи ставится реакцией. «Настроить» — сверху ряд закреплённых (их видно в меню сообщения
  * сразу): убрать, сдвинуть, вернуть набор по умолчанию; выбранный в списке эмодзи добавляется в ряд, а не ставится.
  */
-export function ReactionPicker({ onReact }: { onReact: (emoji: string) => void }) {
+export function ReactionPicker({ onReact }: { onReact: (emoji: string, source?: HTMLElement | null) => void }) {
   const pinned = usePinnedReactions();
   const [editing, setEditing] = useState(false);
 
@@ -55,7 +55,7 @@ export function ReactionPicker({ onReact }: { onReact: (emoji: string) => void }
           </p>
         </div>
       )}
-      <SharEmojiPicker autoFocus={!editing} onPick={editing ? add : onReact} />
+      <SharEmojiPicker autoFocus={!editing} onPick={editing ? (emoji) => add(emoji) : (emoji, source) => onReact(emoji, source)} />
     </div>
   );
 }

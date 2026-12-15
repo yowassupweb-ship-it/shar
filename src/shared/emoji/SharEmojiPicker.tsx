@@ -16,27 +16,27 @@ const readRecents = (): string[] => {
   try { return JSON.parse(localStorage.getItem(RECENTS_KEY) || '[]'); } catch { return []; }
 };
 
-const Cell = memo(function Cell({ item, onPick }: { item: EmojiItem; onPick: (value: string) => void }) {
+const Cell = memo(function Cell({ item, onPick }: { item: EmojiItem; onPick: (value: string, source: HTMLElement) => void }) {
   const url = getAppleEmojiUrl(item.v);
   return (
-    <button type="button" className="nem-cell" title={item.k} aria-label={item.k || item.v} onClick={() => onPick(item.v)}>
+    <button type="button" className="nem-cell" title={item.k} aria-label={item.k || item.v} onClick={(e) => onPick(item.v, e.currentTarget)}>
       {url ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span>{item.v}</span>}
     </button>
   );
 });
 
-export function SharEmojiPicker({ onPick, autoFocus = true }: { onPick: (emoji: string) => void; autoFocus?: boolean }) {
+export function SharEmojiPicker({ onPick, autoFocus = true }: { onPick: (emoji: string, source?: HTMLElement | null) => void; autoFocus?: boolean }) {
   const [recents, setRecents] = useState<string[]>(readRecents);
   const [query, setQuery] = useState('');
   const scroll = useRef<HTMLDivElement>(null);
 
-  const pick = useCallback((emoji: string) => {
+  const pick = useCallback((emoji: string, source?: HTMLElement) => {
     setRecents((prev) => {
       const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, 32);
       try { localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } catch { /* без памяти */ }
       return next;
     });
-    onPick(emoji);
+    onPick(emoji, source ?? null);
   }, [onPick]);
 
   const sections = useMemo(() => {

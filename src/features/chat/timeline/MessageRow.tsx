@@ -13,6 +13,7 @@ import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { Avatar } from '@/shared/ui/Avatar';
 import { formatTime, tintFor } from '@/shared/ui/format';
 import { previewText, type Msg } from '../store';
+import { motion, spawnReactionGhost, takeSendOrigin } from '../motion/chatMotion';
 import {
   CallLine, classify, FileCard, firstUrl, Media, MeetingInviteCard, meetingInviteOf, NoticeCard, notificationInfo, readerName,
   RichText, SharedItemCard,
@@ -106,6 +107,25 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const entries = Object.entries(m.metadata?.reactions || {}).filter(([, ids]) => Array.isArray(ids) && ids.length) as ReactionEntry[];
+  const sig = entries.map(([emoji, ids]) => `${emoji}:${ids.map(String).join(',')}`).join('|');
+  const prevEmojis = useRef<Set<string>>(new Set(entries.map(([emoji]) => emoji)));
+  const [entering, setEntering] = useState<Set<string>>(() => new Set());
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => { for (const id of timers.current) window.clearTimeout(id); }, []);
+  // Новая капсула реакции появляется с пружиной (снятая стягивается призраком в обработчике клика).
+  useLayoutEffect(() => {
+    const prev = prevEmojis.current;
+    const next = new Set(entries.map(([emoji]) => emoji));
+    const added = [...next].filter((emoji) => !prev.has(emoji));
+    prevEmojis.current = next;
+    if (!added.length) return;
+    setTip(null);
+    setEntering((cur) => new Set([...cur, ...added]));
+    const id = window.setTimeout(() => {
+      setEntering((cur) => { const out = new Set(cur); added.forEach((e) => out.delete(e)); return out; });
+    }, 360);
+    timers.current.push(id);
+  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!entries.length) return null;
   const shown = entries.slice(0, 3);
   // Небольшая задержка — список не мелькает, когда мышь просто проходит над лентой.
@@ -129,9 +149,17 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
             key={emoji}
             type="button"
             className="cxm-reaction"
+            data-reaction={emoji}
             data-mine={mine ? 'true' : undefined}
+            data-enter={entering.has(emoji) ? 'true' : undefined}
             aria-label={`${emoji}: ${ids.length}${mine ? ', вы тоже' : ''}`}
-            onClick={() => { setTip(null); ctx.onReact(m, emoji); }}
+            onClick={(e) => {
+              setTip(null);
+              const btn = e.currentTarget;
+              if (mine && ids.length <= 1) spawnReactionGhost(btn);
+              else void motion.pulse(btn, !mine);
+              ctx.onReact(m, emoji);
+            }}
             {...hover([[emoji, ids]])}
           >
             <span className="cxm-reaction-people">
@@ -139,7 +167,7 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
                 <Avatar key={u.id} name={readerName(u)} seed={String(u.id)} src={u.avatar} person size={16} />
               ))}
             </span>
-            <img src={getAppleEmojiUrl(emoji)} alt="" draggable={false} />
+            <img className="cxm-reaction-emoji" src={getAppleEmojiUrl(emoji)} alt="" draggable={false} />
             {ids.length > 1 && <span className="cxm-reaction-count">{ids.length}</span>}
           </button>
         );
@@ -156,6 +184,28 @@ export const MessageRow = memo(function MessageRow({
 }) {
   const md = (m.metadata || {}) as Record<string, unknown>;
   const isCall = String(m.notificationType || '').toLowerCase() === 'call';
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const metaRef = useRef<HTMLSpanElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const enteredRef = useRef(false);
+  // Появление нового сообщения: своё вытекает из кнопки отправки, входящее раскрывается на месте.
+  useEffect(() => {
+    if (!enter || enteredRef.current) return undefined;
+    const row = rowRef.current;
+    const bubble = bubbleRef.current;
+    const text = textRef.current;
+    if (!row || !bubble || !text || row.dataset.motionEnter !== 'true') return undefined;
+    enteredRef.current = true;
+    const mineMsg = row.dataset.mine === 'true';
+    const origin = mineMsg ? takeSendOrigin(String(m.chatId)) : null;
+    const stop = motion.enter(bubble, { mine: mineMsg, from: origin, content: text, meta: metaRef.current, radius: 18 });
+    return () => {
+      stop();
+      // StrictMode в разработке перезапускает эффект: даём анимации проиграться заново.
+      enteredRef.current = false;
+    };
+  }, [enter, m.chatId]);
   if (isCall) {
     return (
       <div className="cxm-row cxm-row-center" data-msg-id={m.id} data-enter={enter ? 'center' : undefined}>
@@ -212,13 +262,18 @@ export const MessageRow = memo(function MessageRow({
   const bubbleless = p.emojiCount > 0 || Boolean(p.sticker);
   const tail = last && !notification && !bubbleless && !p.mediaOnly && !p.voiceOnly && !card && !meeting;
   const url = p.hasText && !p.images.length && !bubbleless && !notification && !meeting ? firstUrl(m.content) : null;
+  // Появление «каплей» — только для обычных текстовых пузырей; карточки, фото, стикеры и уведомления
+  // остаются на прежней лёгкой CSS-анимации.
+  const motionEligible = !notification && !card && !meeting && !bubbleless && !p.mediaOnly && !p.voiceOnly && p.hasText
+    && !p.images.length && !p.videos.length && !p.audios.length && !p.voice.length && !p.files.length && !p.poll
+    && !url && !m.replyToId && !m.isDeleted && !forwardedFrom;
 
   // Время живёт в пузыре. Без реакций — справа в последней строке текста
   // (распорка в конце текста не даёт строке заехать под время); с реакциями —
   // опускается на их строку: реакции слева, время справа.
   const inBubbleReactions = hasReactions && !p.mediaOnly && !bubbleless;
   const meta = (
-    <span className="cxm-meta">
+    <span ref={metaRef} className="cxm-meta">
       {m.isEdited && !m.isDeleted && <span>изм.</span>}
       <time dateTime={m.createdAt}>{time}</time>
     </span>
@@ -314,7 +369,7 @@ export const MessageRow = memo(function MessageRow({
         {meeting ? (
           <MeetingInviteCard meeting={meeting} time={time} createdAt={m.createdAt} edited={m.isEdited} />
         ) : p.hasText && !n && (
-          <div className="cxm-text">
+          <div ref={textRef} className="cxm-text">
             <RichText
               text={m.content}
               query={ctx.query}
@@ -380,6 +435,7 @@ export const MessageRow = memo(function MessageRow({
 
   return (
     <div
+      ref={rowRef}
       className="cxm-row"
       data-msg-id={m.id}
       data-mine={mine ? 'true' : 'false'}
@@ -390,7 +446,8 @@ export const MessageRow = memo(function MessageRow({
       data-status={m._status}
       data-media={p.mediaOnly ? 'true' : undefined}
       data-leaving={(m as { _leaving?: boolean })._leaving ? 'true' : undefined}
-      data-enter={enter ? (mine ? 'right' : 'left') : undefined}
+      data-enter={enter && !motionEligible ? (mine ? 'right' : 'left') : undefined}
+      data-motion-enter={enter && motionEligible ? 'true' : undefined}
       data-selected={ctx.selected?.has(String(m.id)) ? 'true' : undefined}
     >
       <div className="cxm-line">
@@ -424,6 +481,7 @@ export const MessageRow = memo(function MessageRow({
         )}
         {mine && !inBubbleReactions && <Reactions m={m} ctx={ctx} />}
         <div
+          ref={bubbleRef}
           className="cxn-bubble cxm-bubble"
           data-kind={card ? 'notice' : meeting ? 'meeting' : p.mediaOnly ? 'media' : p.voiceOnly ? 'voice' : bubbleless ? 'bare' : notification ? 'notice' : undefined}
           style={{ '--tint': tintFor(String(m.authorId)) } as CSSProperties}
