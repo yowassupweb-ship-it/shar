@@ -395,7 +395,13 @@
   .ncore-chat-head,
   .ncore-list-head { padding-top: env(safe-area-inset-top, 0px); }
   .ncore-log-inner { padding: var(--space-3) var(--space-3) var(--space-2); }
-  .ncore-composer { padding-left: var(--space-3); padding-right: var(--space-3); }
+  /* В панели Ядра снизу уже есть отступ под safe-area (nx-core-panel-inner), а на странице — под навигацию.
+     Не складываем его ещё раз с собственным отступом композера — иначе композер висит слишком высоко. */
+  .ncore-composer {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    padding-bottom: max(0px, calc(var(--space-2) - var(--nx-safe-bottom, 0px)));
+  }
   .ncore-row[data-mine] .ncore-col { max-width: 88%; }
 }
 .ncore[data-narrow] .ncore-starters { grid-template-columns: minmax(0, 1fr); }
