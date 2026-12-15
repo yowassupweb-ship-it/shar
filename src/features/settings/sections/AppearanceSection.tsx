@@ -4,7 +4,7 @@ import { useTheme } from '@/shared/theme/ThemeContext';
 import { ThemePicker } from '@/shared/theme/ThemePicker';
 import { FONT_LIMITS, readAppearance, readChatPrefs, saveAppearance, saveChatPrefs } from '@/shared/settings/chatPrefs';
 import {
-  BUBBLE_IN_COLORS, BUBBLE_OUT_COLORS, DEFAULT_APPEARANCE, GRADIENTS, PATTERN_SCALE, BUBBLE_RADIUS,
+  BUBBLE_IN_COLORS, BUBBLE_OUT_COLORS, BUBBLE_TEXT_COLORS, DEFAULT_APPEARANCE, GRADIENTS, PATTERN_SCALE, BUBBLE_RADIUS,
   imageBackground, textOn, type BubbleShape, type ChatAppearance, type ThemeKey, type ThemeLook,
 } from '@/shared/settings/chatAppearance';
 import { askConfirm } from '@/shared/ui/overlay';
@@ -97,12 +97,18 @@ export default function AppearanceSection() {
   // Какую тему оформляем. По умолчанию — ту, что сейчас на экране.
   const [edit, setEdit] = useState<ThemeKey>(theme === 'dark' ? 'dark' : 'light');
   const [assets, setAssets] = useState<ChatAssets>(EMPTY_ASSETS);
+  const desktop = typeof window !== 'undefined' && Boolean(window.sharDesktop);
+  const [showSystemLoad, setShowSystemLoad] = useState(() => readChatPrefs().showSystemLoad === true);
 
   useEffect(() => { void loadChatAssets().then(setAssets).catch(() => { /* останутся встроенные градиенты */ }); }, []);
 
   const px = (v: number) => `${v} px`;
   const pct = (v: number) => `${Math.round(v)}%`;
   const update = (patch: { fontSize?: number; fontSizeMobile?: number }) => setPrefs(saveChatPrefs(patch));
+  const toggleSystemLoad = (on: boolean) => {
+    setShowSystemLoad(on);
+    saveChatPrefs({ showSystemLoad: on });
+  };
   const change = (next: ChatAppearance) => setLook(saveAppearance(next));
   const setTheme = (patch: Partial<ThemeLook>) => change({ ...look, [edit]: { ...look[edit], ...patch } });
 
@@ -118,6 +124,9 @@ export default function AppearanceSection() {
   const inColor = t.bubbleIn || (edit === theme ? 'var(--bubble-gray)' : edit === 'dark' ? '#3a3a3c' : '#e9e9eb');
   const radius = BUBBLE_RADIUS[look.bubbleShape];
   const alpha = (c: string) => (look.bubbleOpacity < 1 ? `color-mix(in srgb, ${c} ${Math.round(look.bubbleOpacity * 100)}%, transparent)` : c);
+  const textAlpha = (c: string) => (look.bubbleTextOpacity < 1 ? `color-mix(in srgb, ${c} ${Math.round(look.bubbleTextOpacity * 100)}%, transparent)` : c);
+  const outTextColor = t.textOut || (t.bubbleOut ? textOn(t.bubbleOut) : '#ffffff');
+  const inTextColor = t.textIn || (t.bubbleIn ? textOn(t.bubbleIn) : edit === 'dark' ? '#f5f5f7' : '#1d1d1f');
   const previewBase = edit === 'dark' ? '#202124' : '#f5f5f7';
 
   const reset = async () => {
@@ -142,6 +151,14 @@ export default function AppearanceSection() {
         </Row>
       </Group>
 
+      {desktop && (
+        <Group title="Система">
+          <Row label="Показать состояние системы" hint="Загруженность процессора, памяти и видеопамяти в шапке Shar OS. По умолчанию выключено">
+            <Switch checked={showSystemLoad} onChange={toggleSystemLoad} label="Показать состояние системы" />
+          </Row>
+        </Group>
+      )}
+
       <section className="nx-block">
         <div className="nx-block-head">
           <h2 className="nx-block-title">Переписка</h2>
@@ -155,13 +172,13 @@ export default function AppearanceSection() {
           {t.pattern && (
             <span className="nst-chat-pattern" style={{ backgroundImage: `url("${t.pattern}")`, backgroundSize: `${look.patternScale}%`, opacity: look.patternOpacity }} />
           )}
-          <span className="nst-bubble" data-side="in" style={{ background: alpha(inColor), color: t.bubbleIn ? textOn(t.bubbleIn) : edit === 'dark' ? '#f5f5f7' : '#1d1d1f', borderRadius: radius, fontSize: prefs.fontSize }}>
+          <span className="nst-bubble" data-side="in" style={{ background: alpha(inColor), color: textAlpha(inTextColor), borderRadius: radius, fontSize: prefs.fontSize }}>
             Привет! Как продвигается?
           </span>
-          <span className="nst-bubble" data-side="out" style={{ background: alpha(outColor), color: t.bubbleOut ? textOn(t.bubbleOut) : '#fff', borderRadius: radius, fontSize: prefs.fontSize }}>
+          <span className="nst-bubble" data-side="out" style={{ background: alpha(outColor), color: textAlpha(outTextColor), borderRadius: radius, fontSize: prefs.fontSize }}>
             Почти готово, пришлю через час
           </span>
-          <span className="nst-bubble" data-side="in" style={{ background: alpha(inColor), color: t.bubbleIn ? textOn(t.bubbleIn) : edit === 'dark' ? '#f5f5f7' : '#1d1d1f', borderRadius: radius, fontSize: prefs.fontSize }}>
+          <span className="nst-bubble" data-side="in" style={{ background: alpha(inColor), color: textAlpha(inTextColor), borderRadius: radius, fontSize: prefs.fontSize }}>
             Отлично, жду
           </span>
         </div>
@@ -223,6 +240,18 @@ export default function AppearanceSection() {
         <Row label="Прозрачность" hint="Сквозь пузыри виден фон" htmlFor="nst-bubble-opacity">
           <Slider id="nst-bubble-opacity" label="Непрозрачность пузырей" value={Math.round(look.bubbleOpacity * 100)} min={50} max={100} step={5}
             format={pct} onChange={(v) => change({ ...look, bubbleOpacity: v / 100 })} />
+        </Row>
+        <Row label="Цвет текста моих сообщений">
+          <ColorPicker label="Цвет текста моих сообщений" value={t.textOut} options={BUBBLE_TEXT_COLORS[edit]}
+            defaultLabel="Контрастный" defaultSwatch={outTextColor} onChange={(v) => setTheme({ textOut: v })} />
+        </Row>
+        <Row label="Цвет текста сообщений собеседников">
+          <ColorPicker label="Цвет текста сообщений собеседников" value={t.textIn} options={BUBBLE_TEXT_COLORS[edit]}
+            defaultLabel="Контрастный" defaultSwatch={inTextColor} onChange={(v) => setTheme({ textIn: v })} />
+        </Row>
+        <Row label="Прозрачность текста" hint="Непрозрачность букв в пузырях сообщений" htmlFor="nst-bubble-text-opacity">
+          <Slider id="nst-bubble-text-opacity" label="Непрозрачность текста" value={Math.round(look.bubbleTextOpacity * 100)} min={20} max={100} step={5}
+            format={pct} onChange={(v) => change({ ...look, bubbleTextOpacity: v / 100 })} />
         </Row>
       </Group>
 

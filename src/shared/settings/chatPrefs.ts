@@ -15,6 +15,8 @@ import { appearanceVars, normalizeAppearance, type ChatAppearance } from './chat
 export interface ChatPrefs {
   fontSize: number;       // компьютер, px
   fontSizeMobile: number; // телефон, px
+  /** Показывать загруженность ПК (CPU/RAM/VRAM) в шапке Shar OS. По умолчанию выкл. */
+  showSystemLoad?: boolean;
   v2?: Partial<ChatAppearance>;
   [legacy: string]: unknown;
 }

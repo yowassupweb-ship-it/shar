@@ -51,6 +51,16 @@ export interface SharDesktop {
   copyFilesToClipboard?: (items: Array<{ url: string; name: string }>) => Promise<number>;
   /** Число чатов с непрочитанным — на кнопку приложения в панели задач и в трей. */
   setBadgeCount?: (count: number) => void;
+  /** Загруженность ПК (CPU/RAM/VRAM) для индикатора в шапке Shar OS. */
+  system?: {
+    getLoad: () => Promise<{
+      cpu: number | null;
+      ram: number | null;
+      vram: number | null;
+      vramUsedMb?: number | null;
+      vramTotalMb?: number | null;
+    }>;
+  };
   /** Громкость сигнала карточек уведомлений (их звук играет главный процесс). */
   notifications?: { setVolume: (volume: number) => void; getVolume: () => Promise<number> };
   windowControls: WindowControls;

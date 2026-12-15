@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SharMark from '@/shared/ui/SharMark';
 import { useNavigate } from 'react-router';
 import { BellRing, Check, Copy, Minus, MoreVertical, PhoneCall, RefreshCw, RotateCw, Square, X } from 'lucide-react';
+import { CpuGlyph, RamGlyph, VramGlyph } from '@/shared/ui/HardwareGlyphs';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { isNotifications, useChatStore } from '@/features/chat';
 import { openSpotlight } from '@/features/spotlight';
 import { links } from '@/shared/navigation/routes';
 import { showToast } from '@/shared/ui/Toast';
+import { readChatPrefs } from '@/shared/settings/chatPrefs';
 import type { UpdaterStatus } from '@/shared/types/electron';
 import { Spinner } from '@/shared/ui/Spinner';
 import './electron.css';
@@ -53,7 +55,37 @@ export default function ElectronTitlebar() {
   const toggleWheelZoom = () => setWheelZoom((v) => { try { localStorage.setItem(WHEEL_ZOOM_KEY, v ? '0' : '1'); } catch { /* без памяти */ } return !v; });
   const [call, setCall] = useState<CallIsland | null>(null);
   const [update, setUpdate] = useState<UpdaterStatus | null>(null);
+  const [showSystemLoad, setShowSystemLoad] = useState(() => readChatPrefs().showSystemLoad === true);
+  const [sysLoad, setSysLoad] = useState<{ cpu: number | null; ram: number | null; vram: number | null } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Настройка «Показать состояние системы» из «Внешнего вида» — сразу реагируем.
+  useEffect(() => {
+    const sync = () => setShowSystemLoad(readChatPrefs().showSystemLoad === true);
+    window.addEventListener('chatSettingsChanged', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('chatSettingsChanged', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!desk?.system?.getLoad || !showSystemLoad) {
+      setSysLoad(null);
+      return undefined;
+    }
+    let alive = true;
+    const tick = async () => {
+      try {
+        const value = await desk.system!.getLoad();
+        if (alive) setSysLoad({ cpu: value.cpu, ram: value.ram, vram: value.vram });
+      } catch { /* IPC недоступен — просто не показываем */ }
+    };
+    void tick();
+    const timer = window.setInterval(() => { void tick(); }, 2000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [desk, showSystemLoad]);
 
   // Высота шапки — переменной: корень .nx и шторки встают под неё.
   useEffect(() => {
@@ -128,6 +160,33 @@ export default function ElectronTitlebar() {
         <span className="ntb-name">ШАР</span>
         {connection && <span className="ntb-conn" data-state={status}>{connection}</span>}
       </div>
+
+      {showSystemLoad && (
+        <div
+          className="ntb-sysload"
+          role="group"
+          aria-label={[
+            `CPU: ${sysLoad?.cpu != null ? `${sysLoad.cpu}%` : 'нет данных'}`,
+            `RAM: ${sysLoad?.ram != null ? `${sysLoad.ram}%` : 'нет данных'}`,
+            sysLoad?.vram != null ? `VRAM: ${sysLoad.vram}%` : '',
+          ].filter(Boolean).join(', ')}
+        >
+          <span className="ntb-metric" title={`CPU: ${sysLoad?.cpu != null ? `${sysLoad.cpu}%` : '…'}`}>
+            <CpuGlyph size={14} />
+            <span>{sysLoad?.cpu != null ? `${sysLoad.cpu}%` : '—'}</span>
+          </span>
+          <span className="ntb-metric" title={`RAM: ${sysLoad?.ram != null ? `${sysLoad.ram}%` : '…'}`}>
+            <RamGlyph size={14} />
+            <span>{sysLoad?.ram != null ? `${sysLoad.ram}%` : '—'}</span>
+          </span>
+          {sysLoad?.vram != null && (
+            <span className="ntb-metric" title={`VRAM: ${sysLoad.vram}%`}>
+              <VramGlyph size={14} />
+              <span>{sysLoad.vram}%</span>
+            </span>
+          )}
+        </div>
+      )}
 
       <button type="button" className="ntb-search" onClick={openSpotlight} title="Поиск по всему Шару — чаты, люди, документы, задачи, файлы, история (Ctrl+K)" aria-label="Поиск по Шару">
         <SearchIcon size={13} aria-hidden="true" />

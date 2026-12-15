@@ -51,6 +51,26 @@
 @media (hover: hover) { .ntb-search:hover { background: var(--surface-hover); color: var(--text-main); } }
 .ntb-search:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 1px; }
 
+/* Загруженность ПК слева от поиска (настройка «Показать состояние системы»). */
+.ntb-sysload {
+  position: absolute;
+  right: calc(50% + min(300px, calc(100vw - 520px)) / 2 + 12px);
+  top: 0;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.ntb-metric { display: inline-flex; align-items: center; gap: 4px; }
+.ntb-metric svg { flex: none; opacity: .8; }
+@media (max-width: 759.98px) { .ntb-sysload { display: none; } }
+
 /* Звонок и счётчик уведомлений — справа от поиска, чтобы не перекрывать его. */
 .ntb-island {
   position: absolute;

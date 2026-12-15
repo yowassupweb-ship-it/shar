@@ -18,6 +18,10 @@ export interface ThemeLook {
   bubbleOut: string;
   /** Чужие пузыри. '' — по умолчанию (серый темы). */
   bubbleIn: string;
+  /** Цвет текста моих сообщений. '' — контрастный к цвету пузыря. */
+  textOut: string;
+  /** Цвет текста сообщений собеседника. '' — контрастный к цвету пузыря. */
+  textIn: string;
 }
 
 export interface ChatAppearance {
@@ -30,12 +34,14 @@ export interface ChatAppearance {
   bubbleShape: BubbleShape;
   /** Непрозрачность пузырей, 0.5…1 — сквозь них виден фон. */
   bubbleOpacity: number;
+  /** Непрозрачность текста в пузырях, 0.2…1. */
+  bubbleTextOpacity: number;
 }
 
 export const PATTERN_SCALE = { min: 20, max: 200, fallback: 60 } as const;
 export const BUBBLE_RADIUS: Record<BubbleShape, number> = { round: 18, classic: 12, square: 6 };
 
-const EMPTY_LOOK: ThemeLook = { background: '', pattern: '', bubbleOut: '', bubbleIn: '' };
+const EMPTY_LOOK: ThemeLook = { background: '', pattern: '', bubbleOut: '', bubbleIn: '', textOut: '', textIn: '' };
 
 export const DEFAULT_APPEARANCE: ChatAppearance = {
   light: { ...EMPTY_LOOK },
@@ -44,6 +50,7 @@ export const DEFAULT_APPEARANCE: ChatAppearance = {
   patternOpacity: 0.5,
   bubbleShape: 'round',
   bubbleOpacity: 1,
+  bubbleTextOpacity: 1,
 };
 
 const num = (v: unknown, min: number, max: number, fallback: number) => {
@@ -53,7 +60,10 @@ const num = (v: unknown, min: number, max: number, fallback: number) => {
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const look = (v: unknown): ThemeLook => {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  return { background: str(o.background), pattern: str(o.pattern), bubbleOut: str(o.bubbleOut), bubbleIn: str(o.bubbleIn) };
+  return {
+    background: str(o.background), pattern: str(o.pattern), bubbleOut: str(o.bubbleOut), bubbleIn: str(o.bubbleIn),
+    textOut: str(o.textOut), textIn: str(o.textIn),
+  };
 };
 
 export function normalizeAppearance(v: unknown): ChatAppearance {
@@ -66,6 +76,7 @@ export function normalizeAppearance(v: unknown): ChatAppearance {
     patternOpacity: num(o.patternOpacity, 0, 1, DEFAULT_APPEARANCE.patternOpacity),
     bubbleShape: shape,
     bubbleOpacity: num(o.bubbleOpacity, 0.5, 1, 1),
+    bubbleTextOpacity: num(o.bubbleTextOpacity, 0.2, 1, 1),
   };
 }
 
@@ -119,6 +130,24 @@ export function appearanceVars(a: ChatAppearance, theme: ThemeKey): Record<strin
   } else if (a.bubbleOpacity < 1) {
     vars['--user-bubble-in'] = `color-mix(in srgb, var(--bubble-gray) ${Math.round(a.bubbleOpacity * 100)}%, transparent)`;
   }
+  // Текст пузырей: свой цвет или контрастный к цвету пузыря; общая прозрачность.
+  const textPct = Math.round(a.bubbleTextOpacity * 100);
+  const outTextBase = t.textOut || (t.bubbleOut ? textOn(t.bubbleOut) : '');
+  if (outTextBase) {
+    vars['--user-on-bubble-out'] = a.bubbleTextOpacity < 1 && rgb(outTextBase)
+      ? withAlpha(outTextBase, a.bubbleTextOpacity)
+      : outTextBase;
+  } else if (a.bubbleTextOpacity < 1) {
+    vars['--user-on-bubble-out'] = `color-mix(in srgb, var(--on-accent) ${textPct}%, transparent)`;
+  }
+  const inTextBase = t.textIn || (t.bubbleIn ? textOn(t.bubbleIn) : '');
+  if (inTextBase) {
+    vars['--user-on-bubble-in'] = a.bubbleTextOpacity < 1 && rgb(inTextBase)
+      ? withAlpha(inTextBase, a.bubbleTextOpacity)
+      : inTextBase;
+  } else if (a.bubbleTextOpacity < 1) {
+    vars['--user-on-bubble-in'] = `color-mix(in srgb, var(--text-main) ${textPct}%, transparent)`;
+  }
   if (a.bubbleShape !== 'round') vars['--user-bubble-radius'] = `${BUBBLE_RADIUS[a.bubbleShape]}px`;
   return vars;
 }
@@ -158,6 +187,26 @@ export const BUBBLE_OUT_COLORS: Swatch[] = [
   { id: 'teal', name: 'Бирюзовый', value: '#0e7490' },
   { id: 'graphite', name: 'Графит', value: '#3a3a3c' },
 ];
+
+/** Цвета текста пузырей (плюс свой цвет через пикер). */
+export const BUBBLE_TEXT_COLORS: Record<ThemeKey, Swatch[]> = {
+  light: [
+    { id: 'black', name: 'Чёрный', value: '#1d1d1f' },
+    { id: 'white', name: 'Белый', value: '#ffffff' },
+    { id: 'blue', name: 'Синий', value: '#0071e3' },
+    { id: 'green', name: 'Зелёный', value: '#15803d' },
+    { id: 'red', name: 'Красный', value: '#c2185b' },
+    { id: 'gray', name: 'Серый', value: '#6b7280' },
+  ],
+  dark: [
+    { id: 'white', name: 'Белый', value: '#f5f5f7' },
+    { id: 'black', name: 'Чёрный', value: '#1d1d1f' },
+    { id: 'blue', name: 'Голубой', value: '#4da3ff' },
+    { id: 'yellow', name: 'Жёлтый', value: '#ffd166' },
+    { id: 'pink', name: 'Розовый', value: '#ff8fab' },
+    { id: 'gray', name: 'Серый', value: '#a1a1aa' },
+  ],
+};
 
 export const BUBBLE_IN_COLORS: Record<ThemeKey, Swatch[]> = {
   light: [

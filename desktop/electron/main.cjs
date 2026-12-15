@@ -11,6 +11,7 @@ const dns = require('dns');
 const { visibleFraction } = require('./occlusion.cjs');
 const { copyFiles: copyFilesToClipboard } = require('./fileclip.cjs');
 const computerControl = require('./computer.cjs');
+const systemLoad = require('./system-load.cjs');
 const { saveDownloadResponse } = require('./download-atomic.cjs');
 
 // Same IPv6-first-then-timeout-then-fallback issue as the bundled server (see its
@@ -924,6 +925,7 @@ function registerWindowControls(mainWindow) {
   // Возвращает число скопированных файлов; 0 — не вышло (не Windows, нет связи), интерфейс тогда копирует по-своему.
   // Управление компьютером агентом «Ядра» — по умолчанию выключено (computer.cjs).
   computerControl.register(mainWindow);
+  systemLoad.register();
 
   ipcMain.handle('clipboard:copy-files', async (_event, items) => {
     if (mainWindow.isDestroyed() || !Array.isArray(items) || !items.length || items.length > 20) return 0;

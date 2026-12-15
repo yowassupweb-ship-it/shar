@@ -101,6 +101,10 @@ contextBridge.exposeInMainWorld('sharDesktop', {
   },
   // Windows taskbar overlay badge — see badge.html/setOverlayIcon wiring in main.cjs.
   setBadgeCount: (count) => ipcRenderer.send('badge:set-count', count),
+  // Загруженность ПК для индикатора в шапке (system-load.cjs).
+  system: {
+    getLoad: () => ipcRenderer.invoke('system:get-load'),
+  },
   // Громкость сигнала карточек уведомлений: 0…2, хранится в главном процессе.
   notifications: {
     setVolume: (volume) => ipcRenderer.send('notify:set-volume', volume),
