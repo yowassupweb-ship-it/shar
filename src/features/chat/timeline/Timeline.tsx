@@ -193,6 +193,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const atBottom = useRef(true);
   const opened = useRef(false);
   const prevLast = useRef<string | undefined>(undefined);
+  const prevLastAt = useRef(0);
   const lastScroll = useRef(0);
   /** Ключи, уже показанные на экране; для новых — момент, до которого идёт анимация появления. */
   const seen = useRef<Set<string> | null>(null);
@@ -345,6 +346,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       setJump(false);
       setMissed(0);
       toBottom();
+      markActiveRead();
       savePosition(chatId, null);
     } else if (!opened.current && thread.ids.length) {
       opened.current = true;
@@ -365,14 +367,34 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     } else if (lastId && lastId !== prevLast.current && prevLast.current) {
       const last = recent.byId[lastId];
       const mineNew = last && String(last.authorId) === myId;
-      if (!latestEnd || centeredJump.current) {
-        // Окно в истории: своё сообщение — переносимся к низу, чужое — только счётчик на кнопке «вниз».
-        if (mineNew) toLatest();
-        else setMissed((n) => n + 1);
-      } else if (atBottom.current || mineNew) toBottom();
-      else setMissed((n) => n + 1);
+      const ids = recent.ids;
+      const prevAt = prevLast.current ? ids.indexOf(prevLast.current) : -1;
+      const lastAt = last ? Date.parse(last.createdAt) || 0 : 0;
+      // Если прошлого последнего сообщения уже нет в ленте и новое не новее его — это удаление, а не приход.
+      const removed = prevAt < 0 && prevLastAt.current > 0 && lastAt > 0 && lastAt <= prevLastAt.current;
+      const added = removed ? 0 : prevAt >= 0 ? ids.length - 1 - prevAt : 1;
+      if (added > 0) {
+        if (!latestEnd || centeredJump.current) {
+          // Окно в истории: своё сообщение — переносимся к низу, чужое — только счётчик на кнопке «вниз».
+          if (mineNew) { setJump(false); setMissed(0); toLatest(); }
+          else { setJump(true); setMissed((n) => n + added); }
+        } else if (atBottom.current || mineNew) {
+          // Смотрим последние сообщения — остаёмся внизу; своё сообщение тоже показываем.
+          setJump(false);
+          setMissed(0);
+          toBottom();
+        } else {
+          // Читаем выше: входящее сообщение не двигает ленту, только стрелка с числом новых.
+          setJump(true);
+          setMissed((n) => n + added);
+        }
+      } else if (latestEnd && atBottom.current) {
+        // Последнее сообщение удалили, новых нет — просто держимся низа.
+        toBottom();
+      }
     }
     prevLast.current = lastId;
+    prevLastAt.current = lastId && recent.byId[lastId] ? Date.parse(recent.byId[lastId].createdAt) || 0 : 0;
   }, [lastId, thread, recent, myId, chatId, toBottom, toLatest, placeRow, shownIds, latestEnd]);
 
   // Фото догружаются и меняют высоту — если были внизу, остаёмся внизу.
@@ -424,18 +446,21 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       centeredJump.current = null;
       jumpController.current?.abort();
     };
-    const onPointer = (e: PointerEvent) => { if (e.target === el) mark(); };
     const onKey = (e: KeyboardEvent) => {
       if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(e.key)) mark();
     };
     el.addEventListener('wheel', mark, { passive: true });
+    el.addEventListener('touchstart', mark, { passive: true });
     el.addEventListener('touchmove', mark, { passive: true });
-    el.addEventListener('pointerdown', onPointer);
+    // Клик/перетаскивание в том числе по полосе прокрутки — это действие человека,
+    // а не программный сдвиг ленты; без этого «прилипание» к низу не отпускало.
+    el.addEventListener('pointerdown', mark);
     el.addEventListener('keydown', onKey);
     return () => {
       el.removeEventListener('wheel', mark);
+      el.removeEventListener('touchstart', mark);
       el.removeEventListener('touchmove', mark);
-      el.removeEventListener('pointerdown', onPointer);
+      el.removeEventListener('pointerdown', mark);
       el.removeEventListener('keydown', onKey);
     };
   }, []);
@@ -473,8 +498,12 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     const delta = el.scrollTop - lastScroll.current;
     lastScroll.current = el.scrollTop;
     if (Math.abs(delta) < 1 || pendingJump.current || bottomAfter.current || centeredJump.current) return;
-    const bottom = !history && r.atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const byUser = Date.now() - userScrollAt.current < 600;
+    // Прокрутил вверх хотя бы на пиксель — уже не «внизу»: новые сообщения не должны
+    // дёргать ленту вниз, даже пока до конца меньше NEAR_BOTTOM.
+    const detachedUp = byUser && delta < 0 && distance > 1;
+    const bottom = !history && r.atEnd && distance < NEAR_BOTTOM && !detachedUp;
     if (bottom !== atBottom.current && (bottom || byUser)) {
       atBottom.current = bottom;
       setJump(!bottom);
