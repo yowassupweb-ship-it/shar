@@ -1069,7 +1069,10 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
     padding: 2px 3px 2px 12px;
     border: 1px solid var(--glass-brd, var(--border-color));
     border-radius: 24px;
-    background: color-mix(in srgb, var(--text-main) 6%, transparent);
+    background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
+    box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
     box-sizing: border-box;
   }
   .nx .nx-header-pill:focus-within {
