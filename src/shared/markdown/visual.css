@@ -54,7 +54,7 @@
 .ProseMirror[contenteditable="false"] .nve-img-handle { display: none; }
 @media (hover: none) { .nve-img.is-selected .nve-img-handle[data-side="r"] { width: 14px; right: -7px; } }
 .nve-content hr { border: 0; border-top: 1px solid var(--border-color); margin: 1em 0; }
-.nve-content p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--text-muted); pointer-events: none; }
+.nve-content p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--text-muted); pointer-events: none; }
 /* Чек-лист: «квадратик» и текст в одну строку, зачёркивание выполненного. */
 .nve-content ul[data-type="taskList"] { list-style: none; padding-left: 0; }
 .nve-content ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 8px; }
@@ -82,8 +82,10 @@
 }
 .nve-sheet .nve-content > :first-child { margin-top: 0; }
 .nve-sheet .nve-content p { margin: 0 0 0.7em; }
-.nve-sheet .nve-content p[data-empty],
-.nve-sheet .nve-content p.nve-empty { height: 0.7em; margin: 0; line-height: 0; overflow: hidden; }
+.nve-sheet .nve-content p[data-empty]:not(.is-editor-empty),
+.nve-sheet .nve-content p.nve-empty:not(.is-editor-empty) { height: 0.7em; margin: 0; line-height: 0; overflow: hidden; }
+/* Первый пустой абзац с подсказкой не схлопываем: иначе placeholder обрезается по высоте. */
+.nve-sheet .nve-content p.is-editor-empty { height: auto; margin: 0 0 0.7em; line-height: inherit; overflow: visible; }
 .nve-sheet .nve-content > :last-child { margin-bottom: 0; }
 .nve-sheet .nve-content h1,
 .nve-sheet .nve-content h2,

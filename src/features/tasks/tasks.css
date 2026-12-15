@@ -264,6 +264,7 @@
 }
 .ntd-title-view[data-done="true"] { color: var(--text-muted); text-decoration: line-through; text-decoration-thickness: 2px; }
 .ntd-body { min-height: 40vh; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.7; }
+.ntd-title { line-height: 1.3; padding-block: 0.08em; min-height: calc(1.3em + 0.16em); overflow: visible; }
 .ntd-title::placeholder,
 .ntd-body::placeholder { color: var(--text-muted); }
 .ntd-empty { margin: 0; color: var(--text-muted); }
@@ -314,7 +315,12 @@
   .ntl-row { min-height: 58px; }
   .ntl-check { width: 24px; height: 24px; }
   .ntd { animation: ntd-slide var(--duration-base) var(--ease-out); will-change: transform, opacity; backface-visibility: hidden; }
-  .ntd-bar { padding-left: var(--space-2); padding-right: var(--space-2); }
+  .ntd-bar { gap: 6px; padding-left: var(--space-2); padding-right: var(--space-2); }
+  .ntd-bar > .nx-segment { flex: none; }
+  .ntd-draft-note { display: none; }
+  .ntd-draft-bar { flex: none; }
+  .ntd-create { flex: none; }
+  .ntd-bar .nx-icon-btn { flex: none; }
   .ntd-back { display: grid; width: 44px; height: 44px; }
   .ntd-props { flex-wrap: nowrap; overflow-x: auto; padding-left: var(--space-3); padding-right: var(--space-3); scrollbar-width: none; }
   .ntd-props::-webkit-scrollbar { display: none; }
@@ -359,6 +365,10 @@
 @media (max-width: 759.98px) {
   .ntd-title { font-size: var(--text-xl) !important; }
   .ntd-body { font-size: 16px !important; }
+}
+@media (max-width: 480px) {
+  /* В узкой шапке подписи «Просмотр/Правка» не помещаются — оставляем иконки, чтобы переключатель не резался. */
+  .ntd-bar .nx-segment button { gap: 0; padding: 0 8px; font-size: 0; }
 }
 
 .ntl-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--text-2); line-height: 1.35; }
