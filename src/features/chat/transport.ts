@@ -23,6 +23,7 @@ export interface OutgoingMessage {
   authorId: string;
   authorName: string;
   content: string;
+  mentions?: string[];
   replyToId?: string;
   attachments?: unknown[];
   metadata?: Record<string, unknown>;
@@ -76,6 +77,7 @@ function viaSocket(chatId: string, msg: OutgoingMessage): Promise<Message> | nul
       chatId,
       content: msg.content,
       authorName: msg.authorName,
+      mentions: msg.mentions || [],
       replyToId: msg.replyToId,
       attachments: msg.attachments || [],
       metadata: msg.metadata || {},
@@ -113,7 +115,7 @@ export async function sendMessage(chatId: string, msg: OutgoingMessage): Promise
     content: msg.content,
     authorId: msg.authorId,
     authorName: msg.authorName,
-    mentions: [],
+    mentions: msg.mentions || [],
     replyToId: msg.replyToId,
     attachments: msg.attachments || [],
     metadata: msg.metadata || {},

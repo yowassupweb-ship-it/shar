@@ -7,6 +7,8 @@ import {
 import { ComposerAttach, ComposerMic, ComposerSend } from './composerIcons';
 import { DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
 import { CoreContour } from '@/shared/ui/CoreIcon';
+import { Avatar } from '@/shared/ui/Avatar';
+import type { User } from '@/shared/types/chat';
 import { plural } from '@/shared/ui/format';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
@@ -59,6 +61,11 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
   const forwardDraft = useChatStore((s) => s.forwardDraft[chatId]);
   const [forwarding, setForwarding] = useState<Msg[] | null>(null);
   const [text, setText] = useState(() => readDraft(chatId));
+  const [caret, setCaret] = useState<number | null>(null);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
+  const meId = useChatStore((s) => String(s.me?.id || ''));
   const [files, setFilesState] = useState<File[]>(() => readAttachDraft(chatId));
   // Вложения переживают смену чата: Composer пересоздаётся, а список лежит в attachDrafts.
   const setFiles = (next: File[] | ((prev: File[]) => File[])) => {
@@ -139,6 +146,62 @@ ${d.text}` : d.text));
 
   if (readOnly) return null;
 
+  // Упоминание через @: ищем незакрытый токен перед кареткой (в конце текста или
+  // в позиции курсора) и предлагаем участников этого чата.
+  const mentionMatch = (() => {
+    if (editing) return null;
+    const pos = Math.max(0, Math.min(caret ?? text.length, text.length));
+    const before = text.slice(0, pos);
+    const m = /(?:^|[\s(])@([\p{L}\p{N}_.-]*)$/u.exec(before);
+    if (!m) return null;
+    return { start: pos - m[1].length - 1, end: pos, query: m[1] };
+  })();
+  const mentionKey = mentionMatch ? `${mentionMatch.start}:${mentionMatch.query}` : '';
+  const mentionCandidates = (() => {
+    if (!mentionMatch || mentionDismissed === mentionKey) return [];
+    const ids = chat?.participantIds?.length ? chat.participantIds : Object.keys(users);
+    const q = mentionMatch.query.toLowerCase();
+    return ids
+      .map((id) => users[String(id)])
+      .filter((u): u is User => Boolean(u && String(u.id) !== meId))
+      .map((user) => ({ user, name: (user.name || user.username || user.email?.split('@')[0] || String(user.id)).trim() }))
+      .filter(({ user, name }) => !q
+        || name.toLowerCase().includes(q)
+        || String(user.username || '').toLowerCase().includes(q)
+        || String(user.email || '').toLowerCase().includes(q))
+      .sort((a, b) => {
+        const a0 = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+        const b0 = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+        return a0 - b0 || a.name.localeCompare(b.name, 'ru');
+      })
+      .slice(0, 8);
+  })();
+  const mentionOpen = !editing && Boolean(mentionMatch) && mentionCandidates.length > 0 && mentionDismissed !== mentionKey;
+  const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionCandidates.length - 1));
+
+  function pickMention(user: User) {
+    if (!mentionMatch) return;
+    const name = (user.name || user.username || user.email?.split('@')[0] || String(user.id)).trim();
+    if (!name) return;
+    const insert = `@${name} `;
+    const next = text.slice(0, mentionMatch.start) + insert + text.slice(mentionMatch.end);
+    setText(next);
+    setMentions((prev) => (prev.includes(String(user.id)) ? prev : [...prev, String(user.id)]));
+    setMentionDismissed(null);
+    setMentionIndex(0);
+    const nextCaret = mentionMatch.start + insert.length;
+    setCaret(nextCaret);
+    requestAnimationFrame(() => ref.current?.caretTo(nextCaret));
+  }
+
+  function usedMentionIds(value: string): string[] {
+    return mentions.filter((id) => {
+      const user = users[id];
+      const name = user ? (user.name || user.username || user.email?.split('@')[0] || id).trim() : '';
+      return Boolean(name) && value.includes(`@${name}`);
+    });
+  }
+
   const hasText = text.trim().length > 0;
   const forwardCount = forwardDraft?.length ?? 0;
   const canSend = hasText || files.length > 0 || forwardCount > 0;
@@ -163,9 +226,10 @@ ${d.text}` : d.text));
     // Свои слова и файлы уходят после пересылаемых — в том же порядке, как их видно в композере.
     const ownText = text;
     const ownFiles = files;
+    const ownMentions = usedMentionIds(ownText);
     const sendOwn = () => {
-      if (ownFiles.length) void sendFiles(chatId, ownFiles, ownText);
-      else if (ownText.trim()) sendText(chatId, ownText);
+      if (ownFiles.length) void sendFiles(chatId, ownFiles, ownText, ownMentions);
+      else if (ownText.trim()) sendText(chatId, ownText, undefined, ownMentions);
     };
     if (forwardDraft?.length) {
       const pending = forwardDraft;
@@ -176,6 +240,9 @@ ${d.text}` : d.text));
     }
     setFiles([]);
     setText('');
+    setMentions([]);
+    setCaret(null);
+    setMentionDismissed(null);
     writeDraft(chatId, '');
     notifyTyping(chatId, false);
   };
@@ -322,6 +389,30 @@ ${d.text}` : d.text));
       <ScheduledBar chatId={chatId} />
       {forwardTray}
       {bar}
+      {mentionOpen && (
+        <div className="cxc-mention-menu" role="listbox" aria-label="Упомянуть пользователя">
+          {mentionCandidates.map(({ user, name }, index) => (
+            <button
+              key={user.id}
+              type="button"
+              role="option"
+              aria-selected={index === activeMentionIndex}
+              className="cxc-mention-item"
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setMentionIndex(index)}
+              onClick={() => pickMention(user)}
+            >
+              <Avatar name={name} seed={String(user.id)} src={user.avatar} person size={24} />
+              <span className="cxc-mention-text">
+                <b>{name}</b>
+                {Boolean((user as User & { position?: string }).position) && (
+                  <small>{(user as User & { position?: string }).position}</small>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {files.length > 0 && (
         <div className="cxc-files" aria-label="Вложения к отправке">
           {previews.map((p, i) => (
@@ -366,12 +457,38 @@ ${d.text}` : d.text));
                 // Панель эмодзи стоит на месте клавиатуры: поле ввода её сменяет.
                 if (panel === 'emoji' && keyboardSwap()) setPanel(null);
               }}
+              onCaret={(offset) => { setCaret(offset); }}
               onChange={(value) => {
                 setText(value);
+                setMentionDismissed(null);
+                setMentionIndex(0);
                 if (!editing) notifyTyping(chatId, value.trim().length > 0);
               }}
               onPasteFiles={addFiles}
               onKeyDown={(e) => {
+                if (mentionOpen && !e.nativeEvent.isComposing) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIndex((mentionCandidates.length ? (activeMentionIndex + 1) % mentionCandidates.length : 0));
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIndex((mentionCandidates.length ? (activeMentionIndex - 1 + mentionCandidates.length) % mentionCandidates.length : 0));
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const picked = mentionCandidates[activeMentionIndex] || mentionCandidates[0];
+                    if (picked) pickMention(picked.user);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setMentionDismissed(mentionKey);
+                    return;
+                  }
+                }
                 if (e.key === 'Escape' && forwardCount && !editing) { e.preventDefault(); setForwardDraft(chatId, null); return; }
                 if (e.key === 'Escape' && (editing || replyTo)) { e.preventDefault(); cancel(); return; }
                 if (e.key === 'ArrowUp' && !text && !editing && !files.length && editLast()) { e.preventDefault(); return; }

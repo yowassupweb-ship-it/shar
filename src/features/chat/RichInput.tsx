@@ -21,6 +21,7 @@ export interface RichInputHandle {
   insertEmoji(emoji: string): void;
   insertText(text: string): void;
   caretToEnd(): void;
+  caretTo(offset: number): void;
 }
 
 interface Props {
@@ -31,6 +32,7 @@ interface Props {
   enterKeyHint?: 'send' | 'done';
   onChange: (value: string) => void;
   onFocus?: () => void;
+  onCaret?: (offset: number) => void;
   onPasteFiles?: (files: File[]) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 }
@@ -150,10 +152,16 @@ function htmlText(html: string): string {
 }
 
 const RichInput = forwardRef<RichInputHandle, Props>(function RichInput(
-  { id, value, placeholder, className, enterKeyHint, onChange, onFocus, onPasteFiles, onKeyDown }, handle,
+  { id, value, placeholder, className, enterKeyHint, onChange, onFocus, onCaret, onPasteFiles, onKeyDown }, handle,
 ) {
   const ref = useRef<HTMLDivElement>(null);
   const emitted = useRef<string | null>(null);
+  const reportCaret = useCallback(() => {
+    const el = ref.current;
+    if (!el || !onCaret) return;
+    const offset = caretOffset(el);
+    if (offset !== null) onCaret(offset);
+  }, [onCaret]);
 
   // Пусто — это и когда браузер после стирания оставил в поле одну <br> (она читается как перенос строки): без этого
   // placeholder не возвращался. Настоящий перенос (Shift+Enter) — не пусто.
@@ -211,6 +219,7 @@ const RichInput = forwardRef<RichInputHandle, Props>(function RichInput(
     focus: () => ref.current?.focus(),
     blur: () => ref.current?.blur(),
     caretToEnd: () => { const el = ref.current; if (el) { el.focus(); placeCaret(el, serialize(el).length); } },
+    caretTo: (offset: number) => { const el = ref.current; if (el) { el.focus(); placeCaret(el, Math.max(0, offset)); } },
     insertText: (text: string) => insertNode(document.createTextNode(text)),
     insertEmoji: (emoji: string) => {
       const url = getAppleEmojiUrl(emoji);
@@ -239,11 +248,14 @@ const RichInput = forwardRef<RichInputHandle, Props>(function RichInput(
       data-empty="true"
       enterKeyHint={enterKeyHint}
       onFocus={onFocus}
+      onClick={reportCaret}
+      onKeyUp={reportCaret}
       onInput={() => {
         const el = ref.current;
         if (el && isBlank(el, serialize(el)) && el.innerHTML !== '') el.innerHTML = '';
         decorate();
         emit();
+        reportCaret();
       }}
       onPaste={(e) => {
         e.preventDefault();

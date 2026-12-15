@@ -119,13 +119,13 @@ function hrefOf(url: string): string {
 }
 
 /** Текст с эмодзи, подсветкой поиска и ссылками — в том числе без `https://`. */
-function linkify(text: string, query: string, key: string): ReactNode {
+function linkify(text: string, query: string, key: string, mentions?: string[]): ReactNode {
   const links = scanLinks(text);
-  if (!links.length) return highlight(text, query, key);
+  if (!links.length) return highlight(text, query, key, mentions);
   const out: ReactNode[] = [];
   let at = 0;
   links.forEach((link, i) => {
-    if (link.index > at) out.push(<Fragment key={`${key}-t${i}`}>{highlight(text.slice(at, link.index), query, `${key}-t${i}`)}</Fragment>);
+    if (link.index > at) out.push(<Fragment key={`${key}-t${i}`}>{highlight(text.slice(at, link.index), query, `${key}-t${i}`, mentions)}</Fragment>);
     out.push(
       <a key={`${key}-a${i}`} href={hrefOf(link.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e, hrefOf(link.url))}>
         {link.url}
@@ -133,17 +133,52 @@ function linkify(text: string, query: string, key: string): ReactNode {
     );
     at = link.index + link.url.length;
   });
-  if (at < text.length) out.push(<Fragment key={`${key}-t${links.length}`}>{highlight(text.slice(at), query, `${key}-t${links.length}`)}</Fragment>);
+  if (at < text.length) out.push(<Fragment key={`${key}-t${links.length}`}>{highlight(text.slice(at), query, `${key}-t${links.length}`, mentions)}</Fragment>);
   return out;
 }
 
-function highlight(text: string, query: string, key: string): ReactNode {
+const MENTION_RE = /(^|[\s([{"'«])@([\p{L}\p{N}_.-]{1,64})/gu;
+
+/** Текст с эмодзи Apple и подсвеченными @упоминаниями. */
+function renderEmojiWithMentions(text: string, key: string, mentionNames?: string[]): ReactNode {
+  const out: ReactNode[] = [];
+  const names = (mentionNames || []).map((name) => name.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+  const namedRe = names.length
+    ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${names.map((name) => `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).join('|')})`, 'gu')
+    : null;
+  const re = namedRe || MENTION_RE;
+  let last = 0;
+  let part = 0;
+  re.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) {
+      out.push(<Fragment key={`${key}-t${part}`}>{renderTextWithEmoji(text.slice(last, m.index), `${key}-t${part}`, '1.15em')}</Fragment>);
+      part += 1;
+    }
+    if (namedRe) {
+      out.push(<span key={`${key}-u${part}`} className="cxm-mention">{m[0]}</span>);
+      last = m.index + m[0].length;
+    } else {
+      if (m[1]) out.push(<Fragment key={`${key}-p${part}`}>{renderTextWithEmoji(m[1], `${key}-p${part}`, '1.15em')}</Fragment>);
+      out.push(<span key={`${key}-u${part}`} className="cxm-mention">@{m[2]}</span>);
+      last = m.index + m[0].length;
+    }
+    part += 1;
+  }
+  if (last < text.length) {
+    out.push(<Fragment key={`${key}-t${part}`}>{renderTextWithEmoji(text.slice(last), `${key}-t${part}`, '1.15em')}</Fragment>);
+  }
+  return out;
+}
+
+function highlight(text: string, query: string, key: string, mentions?: string[]): ReactNode {
   const q = query.trim();
-  if (!q) return renderTextWithEmoji(text, key, '1.15em');
+  if (!q) return renderEmojiWithMentions(text, key, mentions);
   const re = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
   return text.split(re).map((part, i) => (i % 2 === 1
     ? <mark key={`${key}-h${i}`} className="cxm-mark">{part}</mark>
-    : <Fragment key={`${key}-t${i}`}>{renderTextWithEmoji(part, `${key}-t${i}`, '1.15em')}</Fragment>));
+    : <Fragment key={`${key}-t${i}`}>{renderEmojiWithMentions(part, `${key}-t${i}`, mentions)}</Fragment>));
 }
 
 // ── Markdown ───────────────────────────────────────────────────────────────
@@ -157,9 +192,9 @@ function highlight(text: string, query: string, key: string): ReactNode {
 /** Есть ли в тексте разметка — иначе обходимся быстрым путём без парсера. */
 const MD_HINT = /(\*\*|__|~~|`|^\s{0,3}#{1,6}\s|^\s{0,3}>|^\s{0,3}[-*+]\s|^\s{0,3}\d+[.)]\s|\[[^\]]+\]\([^)]+\)|^\s*\|.*\|\s*$|(^|\s)[*_][^\s*_][^*_\n]*[*_](?=\s|$|[.,!?]))/m;
 
-function mapText(children: ReactNode, query: string, key: string): ReactNode {
-  if (typeof children === 'string') return linkify(children, query, key);
-  if (Array.isArray(children)) return children.map((c, i) => (typeof c === 'string' ? <Fragment key={i}>{linkify(c, query, `${key}-${i}`)}</Fragment> : c));
+function mapText(children: ReactNode, query: string, key: string, mentions?: string[]): ReactNode {
+  if (typeof children === 'string') return linkify(children, query, key, mentions);
+  if (Array.isArray(children)) return children.map((c, i) => (typeof c === 'string' ? <Fragment key={i}>{linkify(c, query, `${key}-${i}`, mentions)}</Fragment> : c));
   return children;
 }
 
@@ -173,10 +208,10 @@ function openLink(e: React.MouseEvent, href?: string) {
   }
 }
 
-function mdComponents(query: string, id: string): Components {
+function mdComponents(query: string, id: string, mentions?: string[]): Components {
   const t = (tag: string) => function Wrapped({ children }: { children?: ReactNode }) {
     const Tag = tag as 'p';
-    return <Tag>{mapText(children, query, `${id}-${tag}`)}</Tag>;
+    return <Tag>{mapText(children, query, `${id}-${tag}`, mentions)}</Tag>;
   };
   return {
     p: t('p'), li: t('li'), strong: t('strong'), em: t('em'), del: t('del'), td: t('td'), th: t('th'),
@@ -195,15 +230,15 @@ function mdComponents(query: string, id: string): Components {
 
 const MD_PLUGINS = [remarkGfm, remarkBreaks];
 
-export const RichText = memo(function RichText({ text, query = '', id }: { text: string; query?: string; id: string }) {
+export const RichText = memo(function RichText({ text, query = '', id, mentions }: { text: string; query?: string; id: string; mentions?: string[] }) {
   if (MD_HINT.test(text)) {
     return (
       <div className="cxm-md">
-        <ReactMarkdown remarkPlugins={MD_PLUGINS} skipHtml components={mdComponents(query, id)}>{text}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={MD_PLUGINS} skipHtml components={mdComponents(query, id, mentions)}>{text}</ReactMarkdown>
       </div>
     );
   }
-  return <>{linkify(text, query, id)}</>;
+  return <>{linkify(text, query, id, mentions)}</>;
 });
 
 export function firstUrl(text?: string): string | null {

@@ -311,7 +311,15 @@ export const MessageRow = memo(function MessageRow({
         ))}
         {p.hasText && !n && (
           <div className="cxm-text">
-            <RichText text={m.content} query={ctx.query} id={m.id} />
+            <RichText
+              text={m.content}
+              query={ctx.query}
+              id={m.id}
+              mentions={(m.mentions || []).map((uid) => {
+                const user = ctx.users[String(uid)];
+                return user ? readerName(user) : '';
+              }).filter(Boolean)}
+            />
             {inlineMeta && <span className="cxm-meta-spacer" data-edited={m.isEdited ? 'true' : undefined} aria-hidden="true" />}
           </div>
         )}

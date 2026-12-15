@@ -212,8 +212,35 @@ def test_muted_chat_skips_web_push_immediately(users, anna, boris, private_chat,
     # Важное сообщение пробивает мьют.
     assert send(boris, private_chat, "!важное").status_code == 200
     assert len(pushes) == 1 and users.ids["anna"] in pushes[0][0]
+    pushes.clear()
+
+    # Упоминание через @ тоже пробивает мьют и сохраняется в сообщении.
+    r = send(boris, private_chat, "@Анна привет", mentions=[users.ids["anna"]])
+    assert r.status_code == 200 and r.json()["mentions"] == [users.ids["anna"]]
+    assert len(pushes) == 1 and users.ids["anna"] in pushes[0][0]
     # Возвращаем чат в исходное состояние для остальных тестов.
     anna.post(f"/api/chats/{private_chat}/mute", json={"muted": False})
+
+
+def test_unread_counts_after_new_messages(users, anna, boris):
+    """Новый индексный подсчёт непрочитанных видит чужие сообщения и не считает свои."""
+    gid = anna.post("/api/chats", json={
+        "participantIds": [users.ids["boris"]], "isGroup": True, "title": "Тест непрочитанных",
+    }).json()["id"]
+    assert anna.post(f"/api/chats/{gid}/messages", json={"authorId": users.ids["anna"], "content": "первое"}).status_code == 200
+    assert anna.post(f"/api/chats/{gid}/messages", json={"authorId": users.ids["anna"], "content": "второе"}).status_code == 200
+
+    def unread(client, uid):
+        chats = client.get("/api/chats", params={"user_id": uid, "include_archived": "true"}).json()
+        return next(c["unreadCount"] for c in chats if c["id"] == gid)
+
+    assert unread(boris, users.ids["boris"]) == 2
+    assert unread(anna, users.ids["anna"]) == 0
+    # Свой ответ не делает чужие сообщения непрочитанными.
+    assert boris.post(f"/api/chats/{gid}/messages", json={"authorId": users.ids["boris"], "content": "ответ"}).status_code == 200
+    assert unread(boris, users.ids["boris"]) == 0
+    # У Анны два собственных сообщения (они не считаются) и один ответ Бориса.
+    assert unread(anna, users.ids["anna"]) == 1
 
 
 def test_system_message_not_exposed(users, anna, private_chat):

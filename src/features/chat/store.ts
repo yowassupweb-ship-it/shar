@@ -87,6 +87,7 @@ interface OutboxEntry {
   chatId: string;
   nonce: string;
   content: string;
+  mentions?: string[];
   replyToId?: string;
   createdAt: string;
   attempts: number;
@@ -387,7 +388,7 @@ function draftMessage(e: OutboxEntry, status: SendStatus): Msg {
     authorId: String(me.id),
     authorName: displayName(me),
     content: e.content,
-    mentions: [],
+    mentions: e.mentions || [],
     replyToId: e.replyToId,
     createdAt: e.createdAt,
     isEdited: false,
@@ -412,6 +413,7 @@ async function deliver(nonce: string) {
       content: entry.content,
       authorId: String(me.id),
       authorName: displayName(me),
+      mentions: entry.mentions || [],
       replyToId: entry.replyToId,
       attachments: (entry.attachments || []).map(durableAttachment),
       metadata: { ...(entry.metadata || {}), clientNonce: nonce },
@@ -918,12 +920,12 @@ export function openChat(chatId: string | null) {
 
 // ── Отправка ────────────────────────────────────────────────────────────────
 
-export function sendText(chatId: string, text: string, replyToId = get().compose[chatId]?.replyToId) {
+export function sendText(chatId: string, text: string, replyToId = get().compose[chatId]?.replyToId, mentions: string[] = []) {
   const content = text.trim();
   const me = get().me;
   if (!content || !me) return;
   const nonce = crypto.randomUUID();
-  const entry: OutboxEntry = { chatId, nonce, content, replyToId, createdAt: new Date().toISOString(), attempts: 0 };
+  const entry: OutboxEntry = { chatId, nonce, content, mentions, replyToId, createdAt: new Date().toISOString(), attempts: 0 };
   writeOutbox([...readOutbox(), entry]);
   const draft = draftMessage(entry, 'sending');
   patchThread(chatId, (t) => insertDraft(t, draft));
@@ -964,6 +966,7 @@ interface PendingUpload {
   files: File[];
   attachments: OutAttachment[];
   content: string;
+  mentions?: string[];
   replyToId?: string;
   createdAt: string;
 }
@@ -1202,7 +1205,7 @@ async function uploadAndSend(nonce: string, job: PendingUpload) {
     }
     const durableAttachments = job.attachments.map(durableAttachment);
     const entry: OutboxEntry = {
-      chatId: job.chatId, nonce, content: job.content, replyToId: job.replyToId,
+      chatId: job.chatId, nonce, content: job.content, mentions: job.mentions, replyToId: job.replyToId,
       createdAt: job.createdAt, attempts: 0, attachments: durableAttachments,
     };
     writeOutbox([...readOutbox().filter((e) => e.nonce !== nonce), entry]);
@@ -1226,7 +1229,7 @@ export function pingActivity(chatId: string, kind: 'file' | 'voice', stop = fals
 }
 
 /** Файлы (с подписью или без). Несколько фото уходят одним сообщением — альбомом. */
-export function sendFiles(chatId: string, files: File[], caption = '') {
+export function sendFiles(chatId: string, files: File[], caption = '', mentions: string[] = []) {
   const me = get().me;
   if (!me || !files.length) return;
   const nonce = crypto.randomUUID();
@@ -1239,9 +1242,9 @@ export function sendFiles(chatId: string, files: File[], caption = '') {
     mimeType: f.type,
     _uploadProgress: 0,
   }));
-  const job: PendingUpload = { chatId, files, attachments, content: caption.trim(), replyToId, createdAt: new Date().toISOString() };
+  const job: PendingUpload = { chatId, files, attachments, content: caption.trim(), mentions, replyToId, createdAt: new Date().toISOString() };
   pendingFiles.set(nonce, job);
-  const draft = draftMessage({ chatId, nonce, content: job.content, replyToId, createdAt: job.createdAt, attempts: 0, attachments }, 'sending');
+  const draft = draftMessage({ chatId, nonce, content: job.content, mentions, replyToId, createdAt: job.createdAt, attempts: 0, attachments }, 'sending');
   patchThread(chatId, (t) => insertDraft(t, draft));
   touchPreview(chatId, draft);
   setCompose(chatId, {});

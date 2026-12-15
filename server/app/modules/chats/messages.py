@@ -326,9 +326,11 @@ def _send_message_web_push(chat: dict, chat_id: str, message_data, author_name: 
         # important with a leading '!': such messages must reach everyone, including
         # those who muted the chat (mirrors the chat-header mute toggle / SW / client).
         is_important = (message_data.content or '').lstrip().startswith('!')
+        mentioned = {str(uid) for uid in (message_data.mentions or []) if uid}
         if not is_important:
             muted_by_user = chat.get('muted_by_user') or chat.get('mutedByUser') or {}
-            recipient_ids = [uid for uid in recipient_ids if not muted_by_user.get(uid)]
+            # Упомянутый через @ человек получает пуш даже в замьюченном чате.
+            recipient_ids = [uid for uid in recipient_ids if not muted_by_user.get(uid) or uid in mentioned]
         # Кто в сети (живое соединение на каком-то устройстве) — получает пуш только на телефоны: открытый на
         # компьютере Шар (в том числе свёрнутый в трей) показывает сообщение сам, а телефон без пуша молчал бы.
         # Раньше «в сети» исключало пуш совсем — пока Шар открыт на компьютере, телефон ничего не получал.
