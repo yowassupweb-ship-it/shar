@@ -66,8 +66,14 @@ const UNFOCUSED_POLL_INTERVAL_MS = 600000;
 const EVENT_POLL_DEBOUNCE_MS = 3000;
 const EVENT_POLL_MAX_WAIT_MS = 15000;
 const AVATAR_REFRESH_MS = 30 * 60 * 1000;
-/** События, после которых непрочитанное могло разойтись со снимком. */
-const UNREAD_EVENTS = new Set(['new_message', 'read_receipt', 'notifications_read', 'message_deleted', 'chat_created', 'chat_deleted']);
+/**
+ * События, после которых непрочитанное могло разойтись со снимком.
+ * `new_message` сюда намеренно не входит: бейдж и уведомление уже обновляются
+ * по самому WS-событию (applyUnreadHint / notifyFromWsEvent), а полный опрос
+ * `/api/chats` на каждом сообщении в общем чате создавал лавину запросов и
+ * перегрузку API. Снимки догоняются штатным опросом/visibilitychange/resync.
+ */
+const UNREAD_EVENTS = new Set(['read_receipt', 'notifications_read', 'message_deleted', 'chat_created', 'chat_deleted']);
 const SEEN_LIMIT = 300;
 const CALENDAR_REMINDER_WINDOW_MS = 60 * 60 * 1000; // 1 час (для пропущенных)
 const CALENDAR_EVENT_START_WINDOW_MS = 30 * 1000; // ± 30 секунд - напоминание РОВНО в момент начала события

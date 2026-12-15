@@ -158,6 +158,12 @@ class MessagesRepo:
         # was never written or went stale, the marker cutoff falls back to the epoch,
         # but own_last still excludes every message up to and including your own reply.
         # A chat where you sent the last message therefore always reads as 0 unread.
+        # Планировщик при JOIN cutoffs × messages часто выбирает Seq Scan по всей
+        # таблице messages (сотни миллисекунд на каждое открытие списка чатов), из-за
+        # чего активный общий чат кладёт API. Коррелированный подзапрос на чат идёт
+        # по индексу (chat_id, created_at) — единицы миллисекунд даже на 70 чатах.
+        # Семантика та же: notifications считаются целиком, в обычных чатах — чужие
+        # не-системные сообщения после отметки прочтения и после собственного ответа.
         query = f"""
             WITH cutoffs(chat_id, cutoff) AS (VALUES {values_sql}),
                  own_last AS (
@@ -166,24 +172,26 @@ class MessagesRepo:
                      WHERE chat_id = ANY(%s) AND author_id = %s AND is_deleted = false
                      GROUP BY chat_id
                  )
-            SELECT m.chat_id, COUNT(*) as cnt
-            FROM messages m
-            JOIN cutoffs c ON m.chat_id = c.chat_id
-            LEFT JOIN own_last o ON m.chat_id = o.chat_id
-            WHERE m.is_deleted = false
-              AND m.created_at > c.cutoff
-              AND (
-                -- Notifications chats: every notification counts. They're authored as the
-                -- recipient and flagged system, so the normal own/system/own-floor
-                -- exclusions below would zero them out — bypass those for notifications.
-                m.chat_id ~ '^notifications[-_]'
-                OR (
-                  m.author_id != %s
-                  AND m.is_system_message IS NOT TRUE
-                  AND (o.own_ts IS NULL OR m.created_at > o.own_ts)
-                )
-              )
-            GROUP BY m.chat_id
+            SELECT chat_id, cnt FROM (
+                SELECT c.chat_id,
+                       (
+                         SELECT COUNT(*)
+                         FROM messages m
+                         WHERE m.chat_id = c.chat_id
+                           AND m.is_deleted = false
+                           AND m.created_at > CASE
+                               WHEN c.chat_id ~ '^notifications[-_]' THEN c.cutoff
+                               ELSE GREATEST(c.cutoff, COALESCE(o.own_ts, c.cutoff))
+                           END
+                           AND (
+                               c.chat_id ~ '^notifications[-_]'
+                               OR (m.author_id != %s AND m.is_system_message IS NOT TRUE)
+                           )
+                       ) AS cnt
+                FROM cutoffs c
+                LEFT JOIN own_last o ON o.chat_id = c.chat_id
+            ) s
+            WHERE cnt > 0
         """
         params.append(chat_ids)  # own_last: chat_id = ANY(%s)
         params.append(user_id)   # own_last: author_id = %s
