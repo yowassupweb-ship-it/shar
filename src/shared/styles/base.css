@@ -1020,24 +1020,40 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nx input[type="search"]::-webkit-search-cancel-button,
 .nx input[type="search"]::-webkit-search-decoration { display: none; -webkit-appearance: none; }
 
-/* ── Поиск (ui/SearchField) — одна капсула на все разделы ─────────────── */
+/* ── Поиск (ui/SearchField) — одно поле на все разделы: мягкая капсула с подложкой,
+   спокойный фокус (без яркого ореола), 16px на телефоне — iOS не приближает страницу. ── */
 .nx-search {
   min-height: 38px;
-  border: 0;
-  background: var(--glass);
-  box-shadow: 0 0 0 1px var(--glass-brd), var(--glass-shadow);
-  color: var(--text-muted);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  box-shadow: none;
+  color: var(--text-2);
+  transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
+@media (hover: hover) { .nx-search:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); } }
 .nx-search:focus-within {
   border-color: transparent;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent), var(--glass-shadow);
+  background: color-mix(in srgb, var(--text-main) 8%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-fill) 50%, transparent);
 }
-.nx-search input { font-size: var(--text-sm); appearance: none; -webkit-appearance: none; }
+.nx-search > svg { flex: none; color: var(--text-main); opacity: 1; }
+.nx-search input {
+  font-size: var(--text-sm);
+  color: var(--text-main);
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+}
+.nx-search input::placeholder { color: var(--text-muted); opacity: 1; }
 .nx-search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
-.nx-search-clear { flex: none; width: 22px; height: 22px; margin-right: -6px; }
+.nx-search-clear { flex: none; width: 22px; height: 22px; margin-right: -6px; color: var(--text-main); opacity: 1; }
+@media (hover: hover) { .nx-search-clear:hover { color: var(--text-main); } }
 @media (max-width: 759.98px) {
   .nx-search { min-height: 44px; }
   .nx-search > svg { flex: none; width: 20px; height: 20px; }
+  .nx-search input { font-size: 16px; }
 }
 
 /* Подпись группы в меню (как «Статус» в контекстном меню macOS). */

@@ -839,21 +839,12 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
   .ntl-head { padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-left)) var(--space-2) max(var(--space-3), env(safe-area-inset-right)); gap: var(--space-2); }
   .ntl-title { display: none; }
   .ntl-tools { gap: var(--space-2); }
-  .ntl-tools > .nx-search { min-height: 44px; padding-left: 2px; background: transparent; box-shadow: none; }
-  .ntl-tools > .nx-search:focus-within {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-  }
-  .ntl-tool-island {
-    gap: 0; padding: 2px; border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--text-main) 6%, transparent);
-  }
-  .ntl-tool-island .ntl-tool { width: 36px; height: 36px; border-radius: 50%; }
+  .ntl-tool-island { gap: 2px; padding: 0; background: transparent; }
+  .ntl-tool-island .ntl-tool { width: 36px; height: 36px; border-radius: 50%; color: var(--text-main); opacity: 1; }
   .ntl-tool-island .ntl-tool[aria-pressed="true"] { background: transparent; color: var(--accent-color); }
-  .ntl-tool-island .ntl-tool-new { color: var(--accent-fill); }
-}
-
-/* Поиск в панели задач — без капсулы и на ПК, и на телефоне. */
-.ntl-tools > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
-.ntl-tools > .nx-search:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+  .ntl-tool-island .ntl-tool-new { background: var(--accent-fill); color: var(--on-accent, #fff); }
+  @media (hover: hover) {
+    .ntl-tool-island .ntl-tool:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-main); }
+    .ntl-tool-island .ntl-tool-new:hover { background: var(--accent-fill-hover); color: var(--on-accent, #fff); }
+  }
 }

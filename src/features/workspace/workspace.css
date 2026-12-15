@@ -1316,17 +1316,10 @@ section.univer-popup .univerjs-icon { --univer-primary-600: currentColor; }
 /* ── Панели «Офиса»: без «подкладок» под кнопками и поиском, кнопки в одном островке ── */
 .nws > .nws-list { padding-top: calc(var(--space-2) + env(safe-area-inset-top)); }
 .nws-kinds button[aria-pressed="true"] { background: transparent; border-color: transparent; }
-.nws-search-row > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
-.nws-search-row > .nx-search:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
 .nws-search-row > .nws-density { border: 0; background: transparent; box-shadow: none; color: var(--text-2); }
 .nws-list-head .nws-import.nx-ghost { border: 0; background: transparent; box-shadow: none; color: var(--text-2); }
 .nws-list-head .nx-primary.nws-head-btn { background: transparent; color: var(--accent-color); box-shadow: none; }
-.nws-tools-island {
-  display: inline-flex; align-items: center; gap: 0; flex: none; padding: 2px; border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-main) 6%, transparent);
-}
+.nws-tools-island { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 0; background: transparent; }
 .nws-tools-island .nws-head-btn,
 .nws-tools-island .nws-density {
   display: inline-grid; place-items: center; width: 40px; height: 40px; min-width: 0; padding: 0; border: 0; border-radius: 50%;
@@ -1334,11 +1327,12 @@ section.univer-popup .univerjs-icon { --univer-primary-600: currentColor; }
 }
 .nws-tools-island .nws-head-btn > svg,
 .nws-tools-island .nws-density > svg { width: 20px; height: 20px; }
-.nws-tools-island .nx-primary.nws-head-btn { color: var(--accent-fill); background: transparent; }
+.nws-tools-island .nx-primary.nws-head-btn { color: var(--on-accent, #fff); background: var(--accent-fill); border-radius: 50%; }
 .nws-tools-island .nws-density[aria-pressed="true"] { color: var(--accent-color); background: transparent; }
 @media (hover: hover) {
   .nws-tools-island .nws-head-btn:hover:not(:disabled),
   .nws-tools-island .nws-density:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+  .nws-tools-island .nx-primary.nws-head-btn:hover:not(:disabled) { background: var(--accent-fill-hover); }
 }
 @media (max-width: 759.98px) {
   .nws > .nws-list { padding-top: calc(var(--space-1) + env(safe-area-inset-top)); gap: var(--space-2); }

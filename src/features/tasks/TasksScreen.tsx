@@ -600,11 +600,6 @@ export default function TasksScreen() {
             <SearchField value={query} onChange={setQuery} placeholder={narrow ? 'Поиск задач' : 'Поиск по задачам'} />
             <div className="ntl-tool-island">
               {narrow && (
-                <button type="button" className="nx-icon-btn ntl-tool ntl-tool-new" title="Новая задача" aria-label="Новая задача" onClick={() => create()}>
-                  <Plus size={20} aria-hidden="true" />
-                </button>
-              )}
-              {narrow && (
                 <button type="button" className="nx-icon-btn ntl-tool" title="Новая папка (проект из нескольких задач)" aria-label="Новая папка" onClick={() => setFolderSheet({})}>
                   <FolderPlus size={20} aria-hidden="true" />
                 </button>
@@ -620,6 +615,11 @@ export default function TasksScreen() {
               <button type="button" className="nx-icon-btn ntl-tool" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
                 <ListTree size={narrow ? 20 : 16} aria-hidden="true" />
               </button>
+              {narrow && (
+                <button type="button" className="nx-icon-btn ntl-tool ntl-tool-new" title="Новая задача" aria-label="Новая задача" onClick={() => create()}>
+                  <Plus size={20} aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
         </header>

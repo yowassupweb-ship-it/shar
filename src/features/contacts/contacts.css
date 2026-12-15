@@ -377,18 +377,11 @@
 .pc-person-note { margin: 0; font-size: var(--text-sm); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── Панель «Контактов»: без «подкладок» под поиском и кнопками; счётчик на телефоне скрыт ── */
-.ctl-search-row > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
-.ctl-search-row > .nx-search:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
-.ctl-tools-island {
-  display: inline-flex; align-items: center; flex: none; padding: 2px; border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-main) 6%, transparent);
-}
+.ctl-tools-island { display: inline-flex; align-items: center; flex: none; padding: 0; background: transparent; }
 .ctl-tools-island .ctl-add {
-  width: 40px; height: 40px; min-height: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent-fill);
+  width: 40px; height: 40px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--accent-fill); box-shadow: none; color: var(--on-accent, #fff);
 }
-@media (hover: hover) { .ctl-tools-island .ctl-add:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); } }
+@media (hover: hover) { .ctl-tools-island .ctl-add:hover { background: var(--accent-fill-hover); } }
 .ctl-filters .ctl-dept-btn { border: 0; background: transparent; box-shadow: none; }
 .ctl-filters .ctl-dept-btn[data-active="true"] { color: var(--accent-color); }
 @media (max-width: 759.98px) {

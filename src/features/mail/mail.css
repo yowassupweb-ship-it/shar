@@ -337,11 +337,28 @@
 @media (max-width: 759.98px) {
   /* Телефон — как Gmail: крупнее строки, шрифты, кнопки и отступы; читаемое письмо. */
   .nmb { background: var(--surface-panel); gap: var(--space-3); padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-3) var(--space-4); }
-  .nmb-head { padding: 0 0 var(--space-2); gap: var(--space-3); }
+  .nmb-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 0 var(--space-2);
+  }
+  .nmb-head-top { grid-column: 1; min-width: 0; }
   .nmb-head-top h1 { font-size: 22px; letter-spacing: -0.02em; }
   .nmb-head-top .nx-icon-btn { width: 42px; height: 42px; }
-  .nmb-compose { min-height: 46px; padding: 0 20px; font-size: var(--text-md); gap: 8px; }
-  .nmb-compose svg { width: 18px; height: 18px; }
+  .nmb-compose {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    width: auto;
+    height: 36px;
+    min-height: 0;
+    padding: 0 13px 0 11px;
+    font-size: var(--text-sm);
+    gap: 6px;
+  }
+  .nmb-compose svg { width: 16px; height: 16px; }
   .nmb-account { font-size: var(--text-sm); }
   .nmb-accounts button { min-height: 40px; font-size: var(--text-md); }
   .nmb-list { gap: 2px; }
@@ -448,33 +465,25 @@
 .nmf-error { margin: 0; font-size: var(--text-sm); color: var(--state-danger); }
 
 /* Поиск в списке писем — без «подкладки» капсулы (как в остальных разделах). */
-.nml-search-row > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
-.nml-search-row > .nx-search:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
 /* ── Телефон (Gmail): поиск без «подкладки», кнопки строки поиска — в одном островке ──
    Селекторы с .nmail[data-narrow] — чтобы мобильные правила были сильнее restored-live.css. */
 .nml-search-row > .nml-tools-island { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 @media (max-width: 759.98px) {
-  .nmail[data-narrow="true"] .nml-search-row > .nx-search { min-height: 46px; padding-left: 2px; background: transparent; box-shadow: none; }
-  .nmail[data-narrow="true"] .nml-search-row > .nx-search:focus-within {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-  }
+  .nmail[data-narrow="true"] .nml-search-row > .nx-search { min-height: 46px; }
   .nmail[data-narrow="true"] .nml-search-row > .nx-search input { font-size: 16px; }
-  .nmail[data-narrow="true"] .nml-tools-island {
-    gap: 0; padding: 2px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--text-main) 6%, transparent);
-  }
+  .nmail[data-narrow="true"] .nml-tools-island { gap: 2px; padding: 0; background: transparent; }
   .nmail[data-narrow="true"] .nml-tools-island .nml-refresh,
   .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round {
     width: 42px; height: 42px; min-height: 0; padding: 0; background: transparent; box-shadow: none;
   }
-  .nmail[data-narrow="true"] .nml-tools-island .nml-refresh { color: var(--text-main); }
-  .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round { color: var(--accent-fill); }
+  .nmail[data-narrow="true"] .nml-menu-btn { color: var(--text-main); opacity: 1; }
+  .nmail[data-narrow="true"] .nml-tools-island .nml-refresh { color: var(--text-main); opacity: 1; }
+  .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round { background: var(--accent-fill); color: var(--on-accent, #fff); box-shadow: none; }
   .nmail[data-narrow="true"] .nml-tools-island .nml-refresh svg,
   .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round svg { width: 20px; height: 20px; }
   @media (hover: hover) {
-    .nmail[data-narrow="true"] .nml-tools-island .nml-refresh:hover,
-    .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+    .nmail[data-narrow="true"] .nml-tools-island .nml-refresh:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+    .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round:hover { background: var(--accent-fill-hover); }
   }
   .nmail[data-narrow="true"] .nml-list { padding: 0 4px calc(var(--space-5) + var(--nx-nav-space, 0px)); }
   .nmail[data-narrow="true"] .nmr-scroll { padding: var(--space-4) var(--space-4) calc(var(--space-7) + var(--nx-nav-space, 0px)); }

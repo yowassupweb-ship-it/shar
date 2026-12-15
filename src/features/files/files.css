@@ -642,25 +642,19 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
    Селекторы с .nf-view — чтобы быть сильнее старых мобильных правил из restored-live.css. */
 .nf-view .nf-bar .nf-section { border: 0; background: transparent; box-shadow: none; padding: 0 4px 0 0; gap: 2px; color: var(--text-main); font-size: var(--text-lg); }
 .nf-view .nf-bar .nf-section:hover { background: transparent; color: var(--accent-color); }
-.nf-view .nf-search.nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
-.nf-view .nf-search.nx-search:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
-.nf-view .nf-tools-round {
-  display: inline-flex; align-items: center; gap: 0; flex: none; padding: 2px; border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-main) 6%, transparent);
-}
+.nf-view .nf-tools-round { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 0; background: transparent; }
 .nf-view .nf-tools-round .nf-rbtn {
-  width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--text-main);
+  width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--text-main); opacity: 1;
 }
 .nf-view .nf-tools-round .nf-rbtn-wide { width: auto; padding: 0 8px; gap: 4px; }
-.nf-view .nf-tools-round .nf-rbtn[data-primary] { background: transparent; color: var(--accent-fill); }
-.nf-view .nf-tools-round .nf-rbtn[data-on] { color: var(--accent-fill); }
+.nf-view .nf-tools-round .nf-rbtn[data-on] { color: var(--accent-color); }
+.nf-view .nf-tools-round .nf-rbtn[data-primary] { background: var(--accent-fill); color: var(--on-accent, #fff); }
+.nf-view .nf-tools-round .nf-rbtn-wide svg:last-child { opacity: 1; }
+.nf-view .nf-tools-round .nf-rbtn svg { width: 20px; height: 20px; }
 @media (hover: hover) {
   .nf-view .nf-tools-round .nf-rbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
-  .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+  .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover:not(:disabled) { background: var(--accent-fill-hover); }
 }
-.nf-view .nf-tools-round .nf-rbtn svg { width: 20px; height: 20px; }
 @media (max-width: 759.98px) {
   .nf-view .nf-bar {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);

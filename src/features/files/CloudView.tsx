@@ -862,7 +862,6 @@ ${url}` });
             подсвечивает кнопку, чтобы было видно, что показано не всё. */}
         <div className="nf-tools nf-tools-round">
           <button type="button" className="nf-rbtn" onClick={() => setCreating(true)} disabled={creating} aria-label="Новая папка" title="Новая папка"><CFolderPlus size={20} /></button>
-          <button type="button" className="nf-rbtn" data-primary="" onClick={() => fileInput.current?.click()} aria-label="Загрузить" title="Загрузить файлы"><CUpload size={20} /></button>
           <button type="button" className="nf-rbtn nf-rbtn-wide" aria-haspopup="menu" aria-expanded={Boolean(filterMenu)} data-on={filter !== 'all' || undefined}
             title={`Показать: ${FILTERS[filter]}`} aria-label={`Тип файлов: ${FILTERS[filter]}`}
             onClick={(e) => setFilterMenu({ element: e.currentTarget, align: 'end' })}>
@@ -870,6 +869,7 @@ ${url}` });
           </button>
           <button type="button" className="nf-rbtn" aria-haspopup="menu" aria-expanded={Boolean(sortMenu)} title={`Сортировка: ${SORTS[sort].label}`} aria-label={`Сортировка: ${SORTS[sort].label}`}
             onClick={(e) => setSortMenu({ element: e.currentTarget, align: 'end' })}><CSort size={20} /></button>
+          <button type="button" className="nf-rbtn" data-primary="" onClick={() => fileInput.current?.click()} aria-label="Загрузить" title="Загрузить файлы"><CUpload size={20} /></button>
         </div>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
       </header>
