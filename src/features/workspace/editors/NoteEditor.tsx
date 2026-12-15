@@ -177,6 +177,8 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
   const [error, setError] = useState('');
   const [emojiAt, setEmojiAt] = useState<MenuAnchor | null>(null);
   const compact = useCompactLayout();
+  // Телефон: кнопка форматирования визуального редактора встаёт в панель заметки, а не плавает поверх текста.
+  const [fmtSlot, setFmtSlot] = useState<HTMLElement | null>(null);
   const [toolsMenu, setToolsMenu] = useState<MenuAnchor | null>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -611,6 +613,7 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
             title={rich ? `В заметке есть ${rich} — визуальная правка её не покажет, поэтому правка в Markdown` : sourceMode ? 'Вернуться к обычной правке' : 'Markdown — править исходный текст'}
             aria-label="Markdown"><FileCode2 size={16} aria-hidden="true" /><span>MD</span></button>
         )}
+        {visual && <span className="nws-note-fmt-slot" ref={setFmtSlot} />}
         {editing && (
           <div className="nws-note-history" role="group" aria-label="История правок">
             <button type="button" className="nx-icon-btn" title="Отменить (Ctrl+Z)" aria-label="Отменить" disabled={!canUndo} onClick={() => travel(true)}><Undo2 size={16} /></button>
@@ -662,7 +665,7 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
           <div className="nve-sheet">
             <Suspense fallback={<div className="nws-note-visual-wait"><Spinner size={16} label="Открываю редактор" /></div>}>
               <VisualEditor value={text} onChange={(md) => change(md, true)} uploadImage={uploadImage}
-                readOnly={!visual} showBar={visual} allowTaskToggle={!readOnly}
+                readOnly={!visual} showBar={visual} allowTaskToggle={!readOnly} compactBarMount={fmtSlot}
                 placeholder={visual ? 'Пишите. Жирный — Ctrl+B, список — «- » в начале строки, задача — «[ ] »' : ''} />
             </Suspense>
           </div>

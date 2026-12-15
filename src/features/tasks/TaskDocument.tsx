@@ -114,6 +114,8 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const [newFolder, setNewFolder] = useState(false);
   // Редко меняемые свойства — во всплывающей панели справа от «Детали»: она не сдвигает текст задачи.
   const [detailsAnchor, setDetailsAnchor] = useState<HTMLElement | null>(null);
+  // Телефон: кнопка форматирования из визуального редактора встаёт в шапку, а не плавает поверх текста.
+  const [fmtSlot, setFmtSlot] = useState<HTMLElement | null>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const detailsBtnRef = useRef<HTMLButtonElement>(null);
   const propsRef = useRef<HTMLDivElement>(null);
@@ -531,6 +533,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
           disabled={viewOnly}
           disabledTitle="Папка открыта вам только на просмотр"
         />
+        {editing && <span className="ntd-fmt-slot" ref={setFmtSlot} />}
         {draft ? (
           <span className="ntd-draft-bar">
             <span className="ntd-draft-note" title="Исполнители увидят задачу и получат уведомление только после «Создать»">Черновик — видите только вы</span>
@@ -642,6 +645,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
                 onChange={setMd}
                 readOnly={!editing}
                 showBar={editing}
+                compactBarMount={fmtSlot}
                 onBlur={() => void save()}
                 placeholder={editing ? 'Подробности, чек-лист, ссылки. Картинку можно вставить из буфера. Сохраняется само.' : ''}
                 uploadImage={async (file) => (await (await import('@/shared/api/uploadFile')).uploadFileWithProgress(file, () => {})).url}

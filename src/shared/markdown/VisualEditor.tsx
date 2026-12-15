@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { MoreVertical } from 'lucide-react';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -22,7 +23,7 @@ import './visual.css';
 // Пустые строки Шара (каждая — свой зазор) переживают круг через редактор: см. toEditorMarkdown / fromEditorMarkdown.
 const getMarkdown = (editor: Editor): string => fromEditorMarkdown((editor.storage as unknown as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown());
 
-export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true, allowTaskToggle = true }: {
+export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true, allowTaskToggle = true, compactBarMount }: {
   value: string;
   onChange: (markdown: string) => void;
   placeholder?: string;
@@ -37,6 +38,8 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   showBar?: boolean;
   /** Отмечать пункты чек-листа в просмотре. Выключают там, где у человека нет прав на правку материала. */
   allowTaskToggle?: boolean;
+  /** Телефон: куда встроить кнопку форматирования вместо плавающей — узел в шапке заметки или задачи. */
+  compactBarMount?: HTMLElement | null;
 }) {
   const emitted = useRef(value);
   const upload = useRef(uploadImage);
@@ -164,13 +167,12 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     else chain().extendMarkRange('link').setLink({ href: url.trim() }).run();
   };
 
-  return (
-    <div className="nve" data-readonly={readOnly || undefined}>
-      {showBar && !readOnly && compact && (
-      <div className="nve-bar-compact" role="toolbar" aria-label="Форматирование">
+  const inHeader = compactBarMount !== undefined;
+  const compactBar = showBar && !readOnly && compact ? (
+      <div className="nve-bar-compact" data-in-header={inHeader && compactBarMount ? '' : undefined} role="toolbar" aria-label="Форматирование">
         <button type="button" className="nx-icon-btn" title="Форматирование" aria-label="Форматирование" aria-haspopup="menu" aria-expanded={Boolean(more)}
           onMouseDown={(e) => e.preventDefault()} onClick={(e) => setMore(more ? null : { element: e.currentTarget, align: 'end' })}>
-          <MoreVertical size={20} />
+          <MoreVertical size={inHeader ? 18 : 20} />
         </button>
         {more && (
           <Menu anchor={more} label="Форматирование" onClose={() => setMore(null)} tall>
@@ -198,7 +200,11 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
           </Menu>
         )}
       </div>
-      )}
+  ) : null;
+
+  return (
+    <div className="nve" data-readonly={readOnly || undefined}>
+      {compactBar && (inHeader ? (compactBarMount ? createPortal(compactBar, compactBarMount) : null) : compactBar)}
       {showBar && !readOnly && !compact && (
       <div className="nve-bar" role="toolbar" aria-label="Форматирование">
         {btn('Заголовок 1', <FmtHeading1 size={18} />, () => chain().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}

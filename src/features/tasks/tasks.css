@@ -125,6 +125,8 @@
 }
 .ntd-back { display: none; }
 .ntd-save { flex: 1; min-width: 0; font-size: var(--text-xs); color: var(--text-muted); }
+.ntd-fmt-slot { display: inline-flex; align-items: center; flex: none; }
+.ntd-fmt-slot:empty { display: none; }
 .ntd-save > span { display: inline-flex; align-items: center; gap: 5px; }
 .ntd-save [data-tone="danger"] { color: var(--state-danger); }
 .ntd-mode { flex: none; gap: 6px; }

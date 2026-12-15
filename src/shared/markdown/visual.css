@@ -20,6 +20,17 @@
 }
 .nve-bar-compact .nx-icon-btn { width: 40px; height: 40px; }
 .nve-bar-compact .nx-icon-btn[aria-expanded="true"] { background: var(--surface-selected); color: var(--accent-color); }
+/* В шапке заметки/задачи на телефоне: та же кнопка, но без плавающей подложки. */
+.nve-bar-compact[data-in-header] {
+  position: static;
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.nve-bar-compact[data-in-header] .nx-icon-btn { width: 32px; height: 32px; }
 .nve-bar .nx-icon-btn { width: 30px; height: 30px; }
 .nve-bar .nx-icon-btn[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-color); }
 .nve-bar .nx-icon-btn:disabled { opacity: 0.35; }
