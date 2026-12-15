@@ -44,7 +44,7 @@
 .nsp-search input { min-height: 24px; }
 .nsp-search input::placeholder { color: var(--text-2); }
 .nsp-search .nx-search-clear { width: 24px; height: 24px; }
-.nsp-search .nx-search:not(:focus-within) { background: var(--surface-hover); box-shadow: none; }
+
 .nsp-filter-btn { gap: var(--space-2); }
 .nsp-filter-btn[aria-expanded="true"] { border-color: var(--accent-color); }
 .nsp-filter-btn b {

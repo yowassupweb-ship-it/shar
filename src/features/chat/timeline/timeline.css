@@ -1728,12 +1728,11 @@ button.cxm-status { cursor: pointer; }
   min-height: 42px;
   height: 42px;
   border: 1px solid var(--glass-brd, var(--border-color));
-  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  background: transparent;
 }
-.cxf .cxf-search:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
 .cxf .cxf-search:focus-within {
   border-color: color-mix(in srgb, var(--accent-fill) 55%, var(--border-color));
-  background: color-mix(in srgb, var(--text-main) 8%, transparent);
+  background: transparent;
   box-shadow: none;
 }
 .cxf .cxf-search .nx-search-clear { margin-right: 0; }

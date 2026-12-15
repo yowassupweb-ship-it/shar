@@ -1020,23 +1020,22 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nx input[type="search"]::-webkit-search-cancel-button,
 .nx input[type="search"]::-webkit-search-decoration { display: none; -webkit-appearance: none; }
 
-/* ── Поиск (ui/SearchField) — одно поле на все разделы: мягкая капсула с подложкой,
-   спокойный фокус (без яркого ореола), 16px на телефоне — iOS не приближает страницу. ── */
+/* ── Поиск (ui/SearchField) — одно поле на все разделы: контурная капсула без подложки,
+   спокойный фокус, 16px на телефоне — iOS не приближает страницу. ── */
 .nx-search {
   min-height: 38px;
   padding: 0 12px;
-  border: 1px solid transparent;
+  border: 1px solid var(--glass-brd, var(--border-color));
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  background: transparent;
   box-shadow: none;
   color: var(--text-2);
-  transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
-@media (hover: hover) { .nx-search:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); } }
 .nx-search:focus-within {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--text-main) 8%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-fill) 50%, transparent);
+  border-color: color-mix(in srgb, var(--accent-fill) 55%, var(--border-color));
+  background: transparent;
+  box-shadow: none;
 }
 .nx-search > svg { flex: none; color: var(--text-main); opacity: 1; }
 .nx-search input {
