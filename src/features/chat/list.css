@@ -485,9 +485,22 @@
   left: 0;
   right: 0;
   z-index: 21;
-  padding: calc(7px + env(safe-area-inset-top)) 13px 10px;
+  padding: max(var(--space-1), calc(var(--space-2) + env(safe-area-inset-top, 0px) - 14px)) 13px 10px;
   background: transparent;
   pointer-events: none;
+}
+/* Затемнение верха: строки, уходящие под парящие поиск и кнопку, гаснут в цвет фона. */
+.cxl-mhead::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom,
+    var(--surface-panel) 0,
+    var(--surface-panel) calc(100% - 18px),
+    color-mix(in srgb, var(--surface-panel) 72%, transparent) calc(100% - 6px),
+    transparent 100%);
 }
 .cxl-mhead > * { pointer-events: auto; }
 .cxl-mhead form { display: flex; align-items: center; gap: 7px; --u: 0; margin: 0; pointer-events: none; }
@@ -500,10 +513,10 @@
   padding: 0;
   border: 1px solid var(--glass-brd, var(--border-color));
   border-radius: 24px;
-  background: var(--glass, var(--element-bg));
+  background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
   box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
   cursor: text;
   pointer-events: auto;
   transition: border-color .15s var(--ease-out), box-shadow .15s var(--ease-out);
@@ -572,10 +585,10 @@
   place-items: center;
   border: 0;
   border-radius: 24px;
-  background: var(--glass, var(--element-bg));
+  background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
   box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
   opacity: calc(1 - var(--u) * 1.6);
   transform: scale(calc(1 - .18 * var(--u)));
   pointer-events: auto;

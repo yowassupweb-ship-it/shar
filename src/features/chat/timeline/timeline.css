@@ -1356,10 +1356,11 @@ button.cxm-status { cursor: pointer; }
     left: 0;
     right: 0;
     z-index: -1;
-    height: calc(env(safe-area-inset-top, 0px) + 28px);
+    height: calc(env(safe-area-inset-top, 0px) + 64px);
     background: linear-gradient(to bottom,
-      color-mix(in srgb, var(--bg-color) 92%, transparent) 0,
-      color-mix(in srgb, var(--bg-color) 80%, transparent) env(safe-area-inset-top, 0px),
+      var(--bg-color) 0,
+      color-mix(in srgb, var(--bg-color) 96%, transparent) calc(env(safe-area-inset-top, 0px) + 34px),
+      color-mix(in srgb, var(--bg-color) 55%, transparent) calc(env(safe-area-inset-top, 0px) + 48px),
       transparent 100%);
     pointer-events: none;
   }
@@ -1540,11 +1541,15 @@ button.cxm-status { cursor: pointer; }
 
 @media (max-width: 759.98px) {
   .cxv-head { padding-left: var(--space-2); padding-right: var(--space-2); isolation: isolate; z-index: 100; }
-  /* На телефоне шапка и закреп — плотные: стеклянная подложка пропускала
-     текст переписки, и закреп читался вместе с сообщениями под ним. */
+  /* На телефоне шапка и закреп парят стеклом: затемнение сверху не даёт
+     тексту переписки читаться сквозь них, как и у списка чатов. */
   .cxh-pill,
   .cxh-pin,
-  .cxh-row .cxh-round { background: var(--surface-panel); }
+  .cxh-row .cxh-round {
+    background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
   /* Анимация сдвига делала из закрепа отдельный слой, и iOS рисовал его под
      лентой. Без неё закреп остаётся в слое шапки — над сообщениями. */
   .cxh-pin { animation: none; position: relative; z-index: 2; }
@@ -1554,7 +1559,7 @@ button.cxm-status { cursor: pointer; }
   .cxh-request { display: none; }
   /* Закреп — отдельной строкой под шапкой, во всю ширину; подложка плотная,
      иначе текст переписки просвечивает сквозь полосу. */
-  .cxh-row > .cxh-pin { order: 5; flex: 1 0 100%; margin-inline: 0; background: var(--surface-panel); }
+  .cxh-row > .cxh-pin { order: 5; flex: 1 0 100%; margin-inline: 0; }
 }
 
 /* ── Профиль в боковой панели ─────────────────────────────────────────── */
