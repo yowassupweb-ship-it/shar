@@ -837,7 +837,7 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 @media (max-width: 759.98px) {
   .ntl-total { display: none; }
   .ntl-head { padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-left)) var(--space-2) max(var(--space-3), env(safe-area-inset-right)); gap: var(--space-2); }
-  .ntl-title { padding: 0 var(--space-1); }
+  .ntl-title { display: none; }
   .ntl-tools { gap: var(--space-2); }
   .ntl-tools > .nx-search { min-height: 44px; padding-left: 2px; background: transparent; box-shadow: none; }
   .ntl-tools > .nx-search:focus-within {
