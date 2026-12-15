@@ -272,7 +272,7 @@ export default function ContactsScreen() {
               <button type="button" aria-pressed={!mine} onClick={() => setScope('team')}>Сотрудники</button>
               <button type="button" aria-pressed={mine} onClick={() => setScope('mine')}>Мои контакты</button>
             </div>
-            <div className="ctl-search-row">
+            <div className="ctl-search-row nx-header-pill">
               <SearchField
                 value={query}
                 onChange={setQuery}

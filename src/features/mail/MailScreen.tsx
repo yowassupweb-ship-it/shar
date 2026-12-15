@@ -474,7 +474,7 @@ export default function MailScreen() {
           <h2>{box?.title || 'Входящие'}</h2>
           {box?.role === 'inbox' && totalUnread > 0 && <span className="nml-unread">{totalUnread} непрочитанных</span>}
         </div>
-        <div className="nml-search-row">
+        <div className="nml-search-row nx-header-pill">
           <SearchField value={query} onChange={setQuery} placeholder="Поиск по письмам" label="Поиск по письмам" />
           <div className="nml-tools-island">
             <button type="button" className="nx-icon-btn nml-refresh" onClick={() => void syncFolder(folder)} aria-label="Проверить почту" title="Проверить почту" data-busy={syncing ? 'true' : undefined}>

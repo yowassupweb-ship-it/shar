@@ -590,7 +590,7 @@ export default function TasksScreen() {
               </button>
             )}
           </div>
-          <div className="ntl-tools">
+          <div className="ntl-tools nx-header-pill">
             {!narrow && (
               /* Новая папка — первой: на виду, сколько бы папок ни было. Папка — это и проект: большая задача из этапов. */
               <button type="button" className="nx-icon-btn ntl-tool" title="Новая папка (проект из нескольких задач)" aria-label="Новая папка" onClick={() => setFolderSheet({})}>

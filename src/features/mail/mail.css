@@ -469,7 +469,7 @@
    Селекторы с .nmail[data-narrow] — чтобы мобильные правила были сильнее restored-live.css. */
 .nml-search-row > .nml-tools-island { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 @media (max-width: 759.98px) {
-  .nmail[data-narrow="true"] .nml-search-row > .nx-search { min-height: 46px; }
+  .nmail[data-narrow="true"] .nml-search-row > .nx-search { height: 42px; min-height: 0; }
   .nmail[data-narrow="true"] .nml-search-row > .nx-search input { font-size: 16px; }
   .nmail[data-narrow="true"] .nml-tools-island { gap: 2px; padding: 0; background: transparent; }
   .nmail[data-narrow="true"] .nml-tools-island .nml-refresh,

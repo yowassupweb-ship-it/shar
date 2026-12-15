@@ -9,6 +9,7 @@ import { CChevronDown, CFilter, CFolderPlus, CSort, CUpload } from '@/shared/ui/
 import { showToast } from '@/shared/ui/Toast';
 import { AgentMenuItems } from '@/shared/core/AgentMenuItems';
 import { SearchField } from '@/shared/ui/SearchField';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { useChatStore, displayName } from '@/features/chat';
 import { useMailConnected, writeMail } from '@/features/mail';
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
@@ -93,6 +94,7 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
   onCrumb: (index: number) => void;
   highlightId?: string | null;
 }) {
+  const narrow = useCompactLayout();
   const folderId = trail[trail.length - 1]?.id ?? null;
   const here = trail[trail.length - 1];
   const [data, setData] = useState(() => cachedFolder(folderId));
@@ -857,6 +859,7 @@ ${url}` });
           ))}
         </nav>
         </div>
+        <div className={narrow ? 'nf-search-row nx-header-pill' : 'nf-search-contents'}>
         <SearchField className="nf-search" value={query} onChange={setQuery} placeholder="Поиск в папке" />
         {/* Шапка — круглые кнопки со своими контурными значками (ContourIcons), подписи — в подсказках. Выбранный фильтр
             подсвечивает кнопку, чтобы было видно, что показано не всё. */}
@@ -870,6 +873,7 @@ ${url}` });
           <button type="button" className="nf-rbtn" aria-haspopup="menu" aria-expanded={Boolean(sortMenu)} title={`Сортировка: ${SORTS[sort].label}`} aria-label={`Сортировка: ${SORTS[sort].label}`}
             onClick={(e) => setSortMenu({ element: e.currentTarget, align: 'end' })}><CSort size={20} /></button>
           <button type="button" className="nf-rbtn" data-primary="" onClick={() => fileInput.current?.click()} aria-label="Загрузить" title="Загрузить файлы"><CUpload size={20} /></button>
+        </div>
         </div>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
       </header>

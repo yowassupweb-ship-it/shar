@@ -845,7 +845,7 @@ export default function OfficeScreen() {
           ))}
         </div>
 
-        <div className="nws-search-row">
+        <div className="nws-search-row nx-header-pill">
           <SearchField value={query} onChange={setQuery} placeholder={narrow ? 'Поиск' : 'Найти по названию и тексту'} />
           {narrow ? (
             <div className="nws-tools-island">

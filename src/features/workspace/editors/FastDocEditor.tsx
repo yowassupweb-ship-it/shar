@@ -400,6 +400,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     return () => { el.removeEventListener('scroll', placeDocLink); window.removeEventListener('resize', placeDocLink); window.removeEventListener('keydown', onKey); };
   }, [docLink, placeDocLink]);
   const [zoomPick, setZoomPick] = useState<number | 'fit'>(readZoom);
+  const [mobileZoom, setMobileZoom] = useState(1);
   const [room, setRoom] = useState(0);
   useEffect(() => {
     const el = scrollRef.current;
@@ -409,13 +410,20 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     setRoom(el.clientWidth);
     return () => ro.disconnect();
   }, []);
-  // Телефон: лист всегда вписан в ширину (масштаб 1) — иначе его можно утащить влево и оставить пустоту.
+  // Телефон: лист вписан в ширину (базовый масштаб 1), а щипком двумя пальцами его можно приблизить до 200%.
   const compactDoc = useMediaQuery(DOC_COMPACT_QUERY);
   const compactDocRef = useRef(compactDoc);
   compactDocRef.current = compactDoc;
   // Поля прокрутки и вертикальная линейка — 72 px; «по ширине» не уменьшает меньше 50% и не увеличивает больше 100%.
-  const zoom = compactDoc ? 1 : zoomPick === 'fit' ? (room ? Math.max(0.5, Math.min(1, (room - 72) / page.width)) : 1) : zoomPick;
-  const pickZoom = (z: number | 'fit') => { if (compactDocRef.current) return; setZoomPick(z); try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* без памяти */ } };
+  const zoom = compactDoc ? mobileZoom : zoomPick === 'fit' ? (room ? Math.max(0.5, Math.min(1, (room - 72) / page.width)) : 1) : zoomPick;
+  const pickZoom = (z: number | 'fit') => {
+    if (compactDocRef.current) {
+      if (typeof z === 'number') setMobileZoom(Math.min(2, Math.max(1, Math.round(z * 100) / 100)));
+      return;
+    }
+    setZoomPick(z);
+    try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* без памяти */ }
+  };
   const pickZoomRef = useRef(pickZoom);
   pickZoomRef.current = pickZoom;
   // Ctrl+колесо (и щипок на тачпаде) — масштаб листа, а не всего окна, как в Google Документах.
@@ -438,7 +446,6 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
   // Пинч двумя пальцами по листу — свой масштаб, как Ctrl+колесо. Страницу целиком
   // не раззумируем: интерфейс остаётся на месте, меняется только лист.
   useEffect(() => {
-    if (compactDoc) return undefined;
     const el = scrollRef.current;
     if (!el) return undefined;
     let pinch: { d: number; scale: number; mx: number; my: number; cx: number; cy: number } | null = null;
@@ -460,7 +467,8 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
       const p = pinch;
       if (!p || e.touches.length !== 2) return;
       e.preventDefault();
-      const next = Math.round(Math.min(2, Math.max(0.5, p.scale * (dist(e.touches[0], e.touches[1]) / p.d))) * 100) / 100;
+      const minZoom = compactDocRef.current ? 1 : 0.5;
+      const next = Math.round(Math.min(2, Math.max(minZoom, p.scale * (dist(e.touches[0], e.touches[1]) / p.d))) * 100) / 100;
       if (next !== zoomNow.current) { zoomNow.current = next; pickZoomRef.current(next); }
       requestAnimationFrame(() => {
         el.scrollLeft = p.cx * next - p.mx;
@@ -721,7 +729,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
               </div>
             ))}
           </div>
-          <div className="fdoc-stage" style={{ width: page.width, zoom }}>
+          <div className="fdoc-stage" style={{ width: compactDoc ? (room || '100%') : page.width, zoom }}>
             <div className="fdoc-page" style={pageStyle} onContextMenu={(e) => { if (e.shiftKey || !editor) return; e.preventDefault(); setMenuAt({ x: e.clientX, y: e.clientY }); }}>
               {/* Листы — подложки с промежутком; текст идёт поверх, распорки (docPages.ts) переносят его на следующий лист. */}
               {Array.from({ length: pages }, (_, i) => (

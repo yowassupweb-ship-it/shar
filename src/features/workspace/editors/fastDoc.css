@@ -71,10 +71,10 @@ span.fdoc-pgap { width: 100%; }
 @media (max-width: 600px), (pointer: coarse) and (max-width: 900px) {
   /* Телефон: лист — во всю ширину окна, масштаб 1; таскать его вбок нельзя, только вертикальная прокрутка. */
   .fdoc { overflow: hidden; }
-  .fdoc-scroll { padding: 0; overflow-x: hidden; overscroll-behavior-x: none; touch-action: pan-y; }
+  .fdoc-scroll { padding: 0; overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y; }
   .fdoc-scroll > .fdoc-hruler-row, .fdoc-body { min-width: 0; }
-  .fdoc-body { padding-top: 8px; overflow-x: hidden; touch-action: pan-y; }
-  .fdoc-stage { width: auto !important; zoom: 1 !important; margin: 0; }
+  .fdoc-body { padding-top: 8px; overflow-x: visible; touch-action: pan-x pan-y; }
+  .fdoc-stage { margin: 0; }
   .fdoc-page { width: auto; max-width: 100%; box-shadow: none; padding-left: 16px !important; padding-right: 16px !important; }
   .fdoc-sheet { border-radius: 0; }
   .fdoc-flow .tableWrapper { touch-action: pan-x pan-y; }
@@ -405,5 +405,5 @@ html:not([data-theme="graphite"]):not([data-theme="black"]) .fdoc-content [data-
 /* Телефон: линейки скрыты (правило выше по файлу перебивалось поздним display:flex) — лист не шире окна. */
 @media (max-width: 600px), (pointer: coarse) and (max-width: 900px) {
   .fdoc .fdoc-hruler-row, .fdoc .fdoc-vcol { display: none !important; }
-  .fdoc .fdoc-scroll { overflow-x: hidden; touch-action: pan-y; }
+  .fdoc .fdoc-scroll { overflow-x: auto; touch-action: pan-x pan-y; }
 }
