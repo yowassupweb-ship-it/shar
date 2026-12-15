@@ -490,21 +490,29 @@
   left: 0;
   right: 0;
   z-index: 21;
-  padding: max(var(--space-1), calc(var(--space-2) + env(safe-area-inset-top, 0px) - 14px)) 13px 10px;
+  padding:
+    max(var(--space-1), calc(var(--space-2) + env(safe-area-inset-top, 0px) - 14px))
+    max(var(--space-2), env(safe-area-inset-right))
+    10px
+    max(var(--space-2), env(safe-area-inset-left));
   background: transparent;
   pointer-events: none;
 }
-/* Затемнение верха: строки, уходящие под парящие поиск и кнопку, гаснут в цвет фона. */
+/* Затемнение и отступы сверху — как в шапке переписки: строки, уходящие под
+   парящие поиск и кнопку, плавно гаснут в цвет фона. */
 .cxl-mhead::before {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: -1;
+  height: calc(env(safe-area-inset-top, 0px) + 64px);
   pointer-events: none;
   background: linear-gradient(to bottom,
     var(--surface-panel) 0,
-    var(--surface-panel) calc(100% - 18px),
-    color-mix(in srgb, var(--surface-panel) 72%, transparent) calc(100% - 6px),
+    color-mix(in srgb, var(--surface-panel) 96%, transparent) calc(env(safe-area-inset-top, 0px) + 34px),
+    color-mix(in srgb, var(--surface-panel) 55%, transparent) calc(env(safe-area-inset-top, 0px) + 48px),
     transparent 100%);
 }
 .cxl-mhead > * { pointer-events: auto; }
@@ -636,7 +644,11 @@
   padding-top: calc(var(--cxl-mhead-h, 63px) + var(--cxl-float-h, 0px) + 2px);
 }
 .cxl[data-shar-head="true"] .cxl-stage .cxl-pull { top: calc(var(--cxl-mhead-h, 63px) + var(--cxl-float-h, 0px) + var(--space-1)); }
-.cxl[data-shar-head="true"] .cxl-stage .cxl-float { top: var(--cxl-mhead-h, 63px); padding-left: 13px; padding-right: 13px; }
+.cxl[data-shar-head="true"] .cxl-stage .cxl-float {
+  top: var(--cxl-mhead-h, 63px);
+  padding-left: max(var(--space-2), env(safe-area-inset-left));
+  padding-right: max(var(--space-2), env(safe-area-inset-right));
+}
 
 /* Телефон: лента не оставляет под последней строкой полэкрана пустоты (запас
    нужен только под капсулу меню и кнопку «+»), аватар чуть меньше — на экран
