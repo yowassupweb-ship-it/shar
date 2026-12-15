@@ -2,8 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { Select } from '@/shared/ui/Select';
 import { Sheet } from '@/shared/ui/overlay';
 import {
-  createSupportTicket, type SupportCategoryId, type SupportMeta, type SupportPriority, type SupportTicket,
+  createSupportTicket, type SupportMeta, type SupportPriority, type SupportTicket,
 } from './api';
+
+const OTHER = '__other__';
 
 /** Новое обращение: менеджер фиксирует звонок туриста, категория сама приводит исполнителя. */
 export default function CreateTicketSheet({ meta, onClose, onCreated }: {
@@ -11,7 +13,8 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
   onClose: () => void;
   onCreated: (ticket: SupportTicket) => void;
 }) {
-  const [category, setCategory] = useState<SupportCategoryId | ''>('');
+  const [category, setCategory] = useState('');
+  const [customCategory, setCustomCategory] = useState('');
   const [problem, setProblem] = useState('');
   const [priority, setPriority] = useState<SupportPriority>('normal');
   const [touristName, setTouristName] = useState('');
@@ -19,18 +22,25 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const isOther = category === OTHER;
   const categoryMeta = meta.categories.find((c) => c.id === category);
+  const customMatch = isOther
+    ? meta.categories.find((c) => c.label.trim().toLowerCase() === customCategory.trim().toLowerCase())
+    : undefined;
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
     if (!category) { setError('Выберите категорию обращения'); return; }
+    if (isOther && !customCategory.trim()) { setError('Укажите название своей категории'); return; }
     if (!problem.trim()) { setError('Укажите проблему — выберите из частых или напишите своими словами'); return; }
     setError(null);
     setBusy(true);
     try {
       const { ticket } = await createSupportTicket({
-        category,
+        category: isOther ? '' : category,
+        customCategory: isOther ? customCategory.trim() : undefined,
         problem: problem.trim(),
         priority,
         touristName: touristName.trim(),
@@ -53,7 +63,7 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
         <>
           <button type="button" className="nx-ghost" onClick={onClose}>Отмена</button>
           <button type="submit" form="nsp-create-form" className="nx-primary" disabled={busy}>
-            {busy ? 'Создаём…' : 'Создать обращение'}
+            {busy ? 'Создаём…' : 'Создать и передать'}
           </button>
         </>
       )}
@@ -64,18 +74,45 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
           <Select
             label="Категория обращения"
             value={category}
-            onChange={(value) => setCategory(value as SupportCategoryId | '')}
+            onChange={(value) => { setCategory(value); if (value !== OTHER) setCustomCategory(''); }}
             placeholder="Выберите категорию"
             disabled={busy}
-            groups={[{ options: meta.categories.map((c) => ({ value: c.id, label: c.label })) }]}
+            searchLabel="Поиск категории"
+            groups={[{
+              options: [
+                ...meta.categories.map((c) => ({ value: c.id, label: c.label })),
+                { value: OTHER, label: 'Другое' },
+              ],
+            }]}
           />
         </label>
+        {isOther && (
+          <label className="nx-label">
+            Своя категория *
+            <span className="nx-field">
+              <input
+                value={customCategory}
+                maxLength={80}
+                placeholder="Например, Оплата или личный кабинет"
+                autoComplete="off"
+                autoFocus
+                onChange={(e) => setCustomCategory(e.target.value)}
+              />
+            </span>
+          </label>
+        )}
         <p className="nsp-hint">
-          {categoryMeta
-            ? (categoryMeta.assigneeName
-              ? <>Исполнитель по категории: <b>{categoryMeta.assigneeName}</b></>
-              : 'Исполнитель для категории не назначен — выберите его в «Исполнителях».')
-            : 'Исполнитель определяется категорией обращения.'}
+          {isOther
+            ? (customMatch
+              ? (customMatch.assigneeName
+                ? <>Категория уже есть. Исполнитель: <b>{customMatch.assigneeName}</b></>
+                : 'Такая категория уже есть, исполнитель пока не назначен — его назначает администратор.')
+              : 'Новая категория появится в списке. Исполнителя для неё назначит администратор.')
+            : categoryMeta
+              ? (categoryMeta.assigneeName
+                ? <>Исполнитель по категории: <b>{categoryMeta.assigneeName}</b></>
+                : 'Исполнитель для категории не назначен — его назначает администратор.')
+              : 'Исполнитель определяется категорией обращения.'}
         </p>
 
         <div className="nx-label">
@@ -134,7 +171,7 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
         </div>
 
         <label className="nx-label">
-          Описание
+          Сообщение специалисту
           <textarea
             rows={4}
             value={description}
@@ -145,7 +182,7 @@ export default function CreateTicketSheet({ meta, onClose, onCreated }: {
         </label>
 
         <p className="nsp-hint">
-          Обращение закрепится за вами как за менеджером-создателем. Исполнитель выбирается по категории.
+          Обращение сразу попадает в работу: вы уже слушаете туриста и пишете сюда. Исполнитель выбирается по категории; передачу меняет администратор.
         </p>
         {error && <p className="nx-error" role="alert">{error}</p>}
       </form>

@@ -411,6 +411,7 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   mention: 'Упоминание',
   new_executor: 'Новый исполнитель',
   lead: 'Заявки',
+  support: 'Техподдержка',
   removed_executor: 'Исполнитель удалён',
   post_updated: 'Обновление публикации',
   post_status_changed: 'Статус публикации',
@@ -430,6 +431,7 @@ export function notificationInfo(m: Message) {
   const fileId = str(md.linkedFileId || md.fileId);
   const folderId = str(md.linkedFolderId || md.folderId);
   const leadId = str(md.linkedLeadId);
+  const supportTicketId = str(md.linkedSupportTicketId);
   const actionUrl = str(md.actionUrl).trim();
   const type = str(m.notificationType).trim().toLowerCase();
   const manager = str(md.source) === 'manager';
@@ -439,6 +441,7 @@ export function notificationInfo(m: Message) {
   const go = (url: string) => () => { navigate(url); };
   if (actionUrl) action = { label: str(md.actionLabel).trim() || 'Открыть в менеджерке', icon: <BellIcon size={14} />, run: () => { window.open(actionUrl, '_blank', 'noopener,noreferrer'); } };
   else if (leadId) action = { label: 'Открыть заявку', icon: <ArrowRight size={14} />, run: go(links.lead(leadId)) };
+  else if (supportTicketId) action = { label: 'Открыть обращение', icon: <ArrowRight size={14} />, run: go(links.supportTicket(supportTicketId)) };
   else if (taskId) action = { label: 'Открыть задачу', icon: <SectionGlyph id="tasks" size={14} />, run: go(links.task(taskId)) };
   // Событие открывается здесь же, в редакторе календаря, — без ухода со страницы.
   else if (eventId) action = { label: 'Открыть событие', icon: <SectionGlyph id="calendar" size={14} />, run: () => { void openEventById(eventId); } };

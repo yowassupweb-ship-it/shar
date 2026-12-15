@@ -1,4 +1,4 @@
-"""Техподдержка: доступ, создание, клейм создателем, исполнитель по категории, статусы."""
+"""Техподдержка: доступ, свои категории, клейм создателем, передача только админом, переписка и отбивки."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ def clean_support(users):
 
     db.conn.execute_query("DELETE FROM support_tickets")
     db.conn.execute_query("DELETE FROM support_category_assignees")
+    db.conn.execute_query("DELETE FROM support_categories")
     yield
     db.conn.execute_query("DELETE FROM support_tickets")
     db.conn.execute_query("DELETE FROM support_category_assignees")
+    db.conn.execute_query("DELETE FROM support_categories")
     for name in ("anna", "boris", "clara"):
         db.update_user(users.ids[name], {"enabledTools": []})
 
@@ -27,7 +29,15 @@ def staff(users, clean_support):
     return users.ids
 
 
-def test_access_and_meta(client, admin, clara, staff):
+def support_notices(user_client, uid, ticket_id):
+    chat = user_client.get(f"/api/chats/notifications/{uid}").json()
+    messages = user_client.get(f"/api/chats/{chat['id']}/messages").json()
+    if isinstance(messages, dict):
+        messages = messages["messages"]
+    return [m for m in messages if (m.get("metadata") or {}).get("linkedSupportTicketId") == str(ticket_id)]
+
+
+def test_access_meta_and_admin_only_settings(client, users, admin, anna, clara, staff):
     assert client.get("/api/support/tickets").status_code == 401
     assert clara.get("/api/support/meta").status_code == 403
     assert clara.get("/api/support/tickets").status_code == 403
@@ -37,74 +47,136 @@ def test_access_and_meta(client, admin, clara, staff):
     r = admin.get("/api/support/meta")
     assert r.status_code == 200, r.text
     meta = r.json()
-    assert meta["ready"] is True
-    assert [c["id"] for c in meta["categories"]] == ["auth", "interface", "availability"]
-    assert [c["label"] for c in meta["categories"]] == ["Авторизация", "Интерфейс", "Доступность сайта"]
+    assert meta["ready"] is True and meta["canManage"] is True
+    assert [(c["id"], c["label"], c["builtin"]) for c in meta["categories"]] == [
+        ("auth", "Авторизация", True),
+        ("interface", "Интерфейс", True),
+        ("availability", "Доступность сайта", True),
+    ]
     assert meta["problems"] == ["Не могу купить", "Не могу войти", "Не могу оформить", "Рейт-лимит"]
     assert [p["id"] for p in meta["priorities"]] == ["low", "normal", "high", "urgent"]
-    assert [s["id"] for s in meta["statuses"]] == ["new", "in_progress", "resolved", "closed"]
+    # Обращение сразу в работе — статуса «Новое» и шага «Взять в работу» нет.
+    assert [s["id"] for s in meta["statuses"]] == ["in_progress", "resolved", "closed"]
     allowed = {u["id"] for u in meta["users"]}
     assert staff["anna"] in allowed and staff["boris"] in allowed and staff["clara"] not in allowed
 
+    # Менеджер пользуется модулем, но настройки категорий и передач — только у админа.
+    assert anna.get("/api/support/meta").json()["canManage"] is False
+    assert anna.post("/api/support/categories", json={"label": "Оплата"}).status_code == 403
+    assert anna.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"]}}).status_code == 403
+    assert clara.post("/api/support/categories", json={"label": "Оплата"}).status_code == 403
 
-def test_ticket_claim_assignee_and_statuses(users, anna, boris, clara, staff):
-    # Обращение создаёт менеджер; создатель сразу становится менеджером (клейм — создатель).
+    # Админ задаёт свою категорию; она попадает в справочник после встроенных.
+    r = admin.post("/api/support/categories", json={"label": "Оплата"})
+    assert r.status_code == 200, r.text
+    custom = r.json()["categories"][-1]
+    assert custom["label"] == "Оплата" and custom["builtin"] is False
+    assert admin.post("/api/support/categories", json={"label": "оплата"}).status_code == 400
+    assert admin.post("/api/support/categories", json={"label": "   "}).status_code == 400
+    labels = [c["label"] for c in anna.get("/api/support/meta").json()["categories"]]
+    assert labels == ["Авторизация", "Интерфейс", "Доступность сайта", "Оплата"]
+
+
+def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, clara, staff):
+    # Менеджер создаёт обращение во время звонка — оно уже в работе, создатель становится менеджером.
     r = anna.post("/api/support/tickets", json={
         "category": "auth", "problem": "Не могу войти", "priority": "high",
-        "touristName": "Ольга", "touristContact": "+7 900 000-00-00", "description": "Не приходит код",
+        "touristName": "Ольга", "touristContact": "+7 900 000-00-00",
+        "description": "Турист не может войти в личный кабинет, не приходит код",
     })
     assert r.status_code == 200, r.text
     ticket = r.json()["ticket"]
     tid = ticket["id"]
-    assert ticket["status"] == "new" and ticket["statusLabel"] == "Новое"
+    assert ticket["status"] == "in_progress" and ticket["statusLabel"] == "В работе"
     assert ticket["priority"] == "high" and ticket["priorityLabel"] == "Высокий"
     assert ticket["managerId"] == users.ids["anna"] and ticket["managerName"] == "Anna"
     assert ticket["assigneeId"] is None and ticket["assigneeName"] == ""
     assert ticket["categoryLabel"] == "Авторизация"
 
-    # Менеджер сам назначает исполнителя категории; открытые обращения категории переназначаются.
-    r = anna.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"]}})
+    # Первое сообщение менеджера уже в переписке обращения.
+    detail = anna.get(f"/api/support/tickets/{tid}").json()
+    assert [(m["authorId"], m["text"]) for m in detail["messages"]] == [
+        (users.ids["anna"], "Турист не может войти в личный кабинет, не приходит код"),
+    ]
+
+    # Админ назначает технического специалиста на категорию; открытое обращение переназначается,
+    # специалист получает отбивку в уведомления.
+    r = admin.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"]}})
     assert r.status_code == 200, r.text
     auth = next(c for c in r.json()["categories"] if c["id"] == "auth")
     assert auth["assigneeId"] == users.ids["boris"] and auth["assigneeName"] == "Boris"
-
     listed = anna.get("/api/support/tickets").json()
     found = next(item for item in listed["tickets"] if item["id"] == tid)
     assert found["assigneeId"] == users.ids["boris"] and found["assigneeName"] == "Boris"
-    assert listed["counts"]["new"] == 1 and listed["counts"]["all"] == 1
+    assert listed["counts"]["in_progress"] == 1 and listed["counts"]["all"] == 1
+    assert len(support_notices(boris, users.ids["boris"], tid)) == 1
 
     # Исполнителем может быть только сотрудник с доступом к техподдержке.
-    r = anna.put("/api/support/assignees", json={"assignees": {"auth": users.ids["clara"]}})
-    assert r.status_code == 400
-    r = anna.put("/api/support/assignees", json={"assignees": {"unknown": users.ids["boris"]}})
-    assert r.status_code == 400
+    assert admin.put("/api/support/assignees", json={"assignees": {"auth": users.ids["clara"]}}).status_code == 400
+    assert admin.put("/api/support/assignees", json={"assignees": {"unknown": users.ids["boris"]}}).status_code == 400
 
-    # Новое обращение категории сразу получает исполнителя по категории.
+    # Новое обращение категории сразу уходит специалисту категории и тоже даёт ему отбивку.
     r = boris.post("/api/support/tickets", json={"category": "auth", "problem": "Рейт-лимит", "priority": "urgent"})
     assert r.status_code == 200, r.text
     second = r.json()["ticket"]
-    assert second["assigneeId"] == users.ids["boris"]
+    assert second["assigneeId"] == users.ids["boris"] and second["managerId"] == users.ids["boris"]
 
-    # Смена категории пересчитывает исполнителя (для «Интерфейса» пока никто не назначен).
-    r = anna.patch(f"/api/support/tickets/{tid}", json={"category": "interface"})
+    # Специалист отвечает менеджеру (уточнение), менеджер получает уведомление.
+    r = boris.post(f"/api/support/tickets/{tid}/messages", json={"text": "Уточните, какой браузер и устройство?"})
+    assert r.status_code == 200, r.text
+    reply = r.json()["message"]
+    assert reply["authorId"] == users.ids["boris"] and "браузер" in reply["text"]
+    detail = anna.get(f"/api/support/tickets/{tid}").json()
+    assert [(m["authorId"], m["text"]) for m in detail["messages"]][-1] == (users.ids["boris"], reply["text"])
+    assert len(support_notices(anna, users.ids["anna"], tid)) == 1
+    assert len(support_notices(boris, users.ids["boris"], tid)) == 1  # только первичная передача
+
+    # Менеджер пишет специалисту — отбивка снова уходит специалисту.
+    r = anna.post(f"/api/support/tickets/{tid}/messages", json={"text": "Safari на iPhone, ошибка после кода"})
+    assert r.status_code == 200, r.text
+    assert len(support_notices(boris, users.ids["boris"], tid)) == 2
+
+    # Передачу (категорию и кому передано) меняет только админ.
+    assert anna.patch(f"/api/support/tickets/{tid}", json={"category": "interface"}).status_code == 403
+    assert anna.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["clara"]}).status_code == 403
+    assert anna.patch(f"/api/support/tickets/{tid}", json={"assigneeId": None}).status_code == 403
+
+    # Смена категории админом пересчитывает исполнителя (для «Интерфейса» пока никто не назначен).
+    r = admin.patch(f"/api/support/tickets/{tid}", json={"category": "interface"})
     assert r.status_code == 200, r.text
     assert r.json()["ticket"]["category"] == "interface" and r.json()["ticket"]["assigneeId"] is None
 
-    # Статусы: в работу → решено → закрыто → снова в работу; менеджер остаётся создателем.
-    r = boris.patch(f"/api/support/tickets/{tid}", json={"take": True})
-    assert r.status_code == 200 and r.json()["ticket"]["status"] == "in_progress"
-    r = boris.patch(f"/api/support/tickets/{tid}", json={"status": "resolved", "priority": "low"})
+    # Админ может передать обращение конкретному сотруднику вручную и снять передачу.
+    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["boris"]})
+    assert r.status_code == 200 and r.json()["ticket"]["assigneeId"] == users.ids["boris"]
+    assert len(support_notices(boris, users.ids["boris"], tid)) == 3
+    assert admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["clara"]}).status_code == 400
+    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": None})
+    assert r.status_code == 200 and r.json()["ticket"]["assigneeId"] is None
+
+    # Статусы и приоритеты менеджер меняет сам; создатель остаётся прежним.
+    r = anna.patch(f"/api/support/tickets/{tid}", json={"status": "resolved", "priority": "low"})
     body = r.json()["ticket"]
     assert body["status"] == "resolved" and body["resolvedAt"] and body["priorityLabel"] == "Низкий"
-    r = boris.patch(f"/api/support/tickets/{tid}", json={"status": "closed"})
+    r = anna.patch(f"/api/support/tickets/{tid}", json={"status": "closed"})
     assert r.json()["ticket"]["status"] == "closed"
-    r = boris.patch(f"/api/support/tickets/{tid}", json={"status": "in_progress"})
+    r = anna.patch(f"/api/support/tickets/{tid}", json={"status": "in_progress"})
     body = r.json()["ticket"]
     assert body["status"] == "in_progress" and body["resolvedAt"] is None
     assert body["managerId"] == users.ids["anna"]
+    # Старый статус new (до обновления) понимается как «в работе».
+    r = anna.patch(f"/api/support/tickets/{tid}", json={"status": "new"})
+    assert r.status_code == 200 and r.json()["ticket"]["status"] == "in_progress"
 
-    # Счётчик ожидающих — только новые обращения.
-    assert anna.get("/api/support/waiting").json()["total"] == 1
+    # Счётчик «ждут ответа»: специалисту — сообщения менеджера, менеджеру — ответ специалиста.
+    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["boris"]})
+    assert r.status_code == 200
+    assert boris.get("/api/support/waiting").json()["total"] == 1  # последнее сообщение — менеджера Анны
+    assert anna.get("/api/support/waiting").json()["total"] == 0
+    r = boris.post(f"/api/support/tickets/{tid}/messages", json={"text": "Починили вход, попробуйте снова"})
+    assert r.status_code == 200
+    assert boris.get("/api/support/waiting").json()["total"] == 0
+    assert anna.get("/api/support/waiting").json()["total"] == 1  # пришёл ответ специалиста
 
     # Поиск и фильтры.
     search = anna.get("/api/support/tickets", params={"q": "ольга"}).json()["tickets"]
@@ -113,8 +185,8 @@ def test_ticket_claim_assignee_and_statuses(users, anna, boris, clara, staff):
     assert [item["id"] for item in urgent] == [second["id"]]
     mine_anna = anna.get("/api/support/tickets", params={"scope": "mine"}).json()["tickets"]
     assert [item["id"] for item in mine_anna] == [tid]
-    mine_boris = boris.get("/api/support/tickets", params={"scope": "mine"}).json()["tickets"]
-    assert [item["id"] for item in mine_boris] == [second["id"]]
+    unassigned = anna.get("/api/support/tickets", params={"scope": "unassigned"}).json()["tickets"]
+    assert all(item["assigneeId"] is None for item in unassigned)
 
     # Ошибки валидации.
     assert anna.post("/api/support/tickets", json={"category": "auth", "problem": ""}).status_code == 400
@@ -122,3 +194,43 @@ def test_ticket_claim_assignee_and_statuses(users, anna, boris, clara, staff):
     assert anna.post("/api/support/tickets", json={"category": "auth", "problem": "Сбой", "priority": "bad"}).status_code == 400
     assert anna.patch(f"/api/support/tickets/{tid}", json={"status": "bad"}).status_code == 400
     assert anna.patch("/api/support/tickets/99999999", json={"status": "closed"}).status_code == 404
+    assert anna.post(f"/api/support/tickets/{tid}/messages", json={"text": "   "}).status_code == 400
+    assert anna.post("/api/support/tickets/99999999/messages", json={"text": "привет"}).status_code == 404
+
+
+def test_custom_category_on_ticket(users, admin, anna, boris, staff):
+    # «Другое»: менеджер задаёт своё название категории прямо в обращении.
+    r = anna.post("/api/support/tickets", json={
+        "category": "", "customCategory": "Оплата", "problem": "Не проходит платёж", "priority": "normal",
+    })
+    assert r.status_code == 200, r.text
+    first = r.json()["ticket"]
+    custom_id = first["category"]
+    assert custom_id.startswith("custom_") and first["categoryLabel"] == "Оплата"
+    assert first["assigneeId"] is None and first["status"] == "in_progress"
+
+    # Повтор того же названия в другом регистре переиспользует категорию, а не плодит дубли.
+    r = boris.post("/api/support/tickets", json={"category": "", "customCategory": "  оплата ", "problem": "Чек не пришёл"})
+    assert r.status_code == 200, r.text
+    second = r.json()["ticket"]
+    assert second["category"] == custom_id
+
+    # Название встроенной категории не создаёт дубль.
+    r = anna.post("/api/support/tickets", json={"category": "", "customCategory": "Авторизация", "problem": "Вход"})
+    assert r.status_code == 200 and r.json()["ticket"]["category"] == "auth"
+
+    meta = anna.get("/api/support/meta").json()
+    custom = [c for c in meta["categories"] if c["id"] == custom_id]
+    assert len(custom) == 1 and custom[0]["label"] == "Оплата" and custom[0]["builtin"] is False
+
+    # Админ назначает исполнителя своей категории — открытые обращения категории переназначаются.
+    r = admin.put("/api/support/assignees", json={"assignees": {custom_id: users.ids["boris"]}})
+    assert r.status_code == 200, r.text
+    assert next(c for c in r.json()["categories"] if c["id"] == custom_id)["assigneeName"] == "Boris"
+    listed = anna.get("/api/support/tickets", params={"category": custom_id}).json()["tickets"]
+    assert {item["id"] for item in listed} == {first["id"], second["id"]}
+    assert all(item["assigneeId"] == users.ids["boris"] for item in listed)
+
+    # Новая категория без названия или слишком длинная — ошибка.
+    assert anna.post("/api/support/tickets", json={"category": "", "customCategory": "   ", "problem": "Сбой"}).status_code == 400
+    assert anna.post("/api/support/tickets", json={"category": "", "customCategory": "я" * 81, "problem": "Сбой"}).status_code == 400

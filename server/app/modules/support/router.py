@@ -2,13 +2,19 @@
 
 Модуль для менеджеров (инструмент `support` в enabled_tools; админ видит всегда).
 
-  * Обращение создаёт менеджер, отвечающий на звонок. Создатель сразу становится
+  * Менеджер отвечает на звонок туриста и сразу создаёт обращение — оно уже в
+    работе (менеджер слушает туриста и пишет в переписку). Создатель становится
     менеджером обращения (клейм задачи — создатель), поле не переписывается.
-  * Категория определяет исполнителя: «Авторизация», «Интерфейс», «Доступность сайта».
-    Назначение исполнителя на категорию настраивают сами менеджеры; при смене
-    исполнителя открытые обращения категории переназначаются автоматически.
-  * Статусы: новое → в работе → решено → закрыто; приоритеты: низкий, обычный,
-    высокий, срочный. Новые обращения считаются в счётчике инструмента.
+  * Категории можно задавать свои: в форме всегда есть «Другое» со свободным
+    названием, а администратор может добавлять категории в справочник.
+  * Категория определяет технического специалиста, которому передано обращение.
+    Назначать исполнителей на категории и менять передачу обращения может только
+    админ; открытые обращения категории следуют за сменой исполнителя.
+  * Специалист получает уведомление (отбивку) о переданном обращении и о новых
+    сообщениях менеджера; менеджер получает уведомление об ответе специалиста.
+    Переписка живёт в support_messages, ответ может быть уточнением или решением.
+  * Статусы: в работе → решено → закрыто; приоритеты: низкий, обычный, высокий,
+    срочный. Счётчик инструмента — обращения, где ждут ответа именно вас.
 
 Таблицы регистрируются через schema.register (IF NOT EXISTS). На проде схема
 применяется отдельным шагом выпуска; без таблиц модуль отвечает ready=false.
@@ -17,6 +23,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -24,7 +31,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from app.core import schema
 from app.core.db import db
 from app.core.realtime import sse_manager
-from app.core.security import Identity, current_identity
+from app.core.security import Identity, current_identity, require_admin
 from app.modules.workspace.store import table_ready
 
 router = APIRouter()
@@ -32,13 +39,13 @@ log = logging.getLogger("shar.support")
 
 TOOL = "support"
 
+# Встроенные категории. Свои категории живут в support_categories и идут после них.
 CATEGORIES = (
     ("auth", "Авторизация"),
     ("interface", "Интерфейс"),
     ("availability", "Доступность сайта"),
 )
 STATUSES = (
-    ("new", "Новое"),
     ("in_progress", "В работе"),
     ("resolved", "Решено"),
     ("closed", "Закрыто"),
@@ -53,16 +60,19 @@ PROBLEMS = ("Не могу купить", "Не могу войти", "Не мо
 
 CATEGORY_IDS = {key for key, _ in CATEGORIES}
 STATUS_IDS = {key for key, _ in STATUSES}
+STATUS_ALIASES = {"new": "in_progress"}
 PRIORITY_IDS = {key for key, _ in PRIORITIES}
-CATEGORY_LABEL = dict(CATEGORIES)
 STATUS_LABEL = dict(STATUSES)
 PRIORITY_LABEL = dict(PRIORITIES)
-OPEN_STATUSES = ("new", "in_progress")
+# В работе — и новые, и старые строки со статусом new (до обновления схемы).
+OPEN_STATUSES = ("in_progress", "new")
 
 MAX_PROBLEM = 160
 MAX_DESCRIPTION = 4000
 MAX_NAME = 120
 MAX_CONTACT = 160
+MAX_CATEGORY = 80
+MAX_MESSAGE = 4000
 
 schema.register("support_tickets", """
 CREATE TABLE IF NOT EXISTS support_tickets (
@@ -73,7 +83,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     tourist_name TEXT NOT NULL DEFAULT '',
     tourist_contact TEXT NOT NULL DEFAULT '',
     priority TEXT NOT NULL DEFAULT 'normal',
-    status TEXT NOT NULL DEFAULT 'new',
+    status TEXT NOT NULL DEFAULT 'in_progress',
     manager_id TEXT NOT NULL,
     assignee_id TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -83,6 +93,17 @@ CREATE TABLE IF NOT EXISTS support_tickets (
 CREATE INDEX IF NOT EXISTS idx_support_tickets_created ON support_tickets (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets (status);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_category ON support_tickets (category);
+UPDATE support_tickets SET status = 'in_progress', updated_at = NOW() WHERE status = 'new';
+""")
+
+schema.register("support_categories", """
+CREATE TABLE IF NOT EXISTS support_categories (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_support_categories_label ON support_categories (lower(label));
 """)
 
 schema.register("support_category_assignees", """
@@ -92,6 +113,22 @@ CREATE TABLE IF NOT EXISTS support_category_assignees (
     updated_by TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+""")
+
+schema.register("support_messages", """
+CREATE TABLE IF NOT EXISTS support_messages (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    author_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages (ticket_id, created_at, id);
+INSERT INTO support_messages (ticket_id, author_id, text, created_at)
+SELECT t.id, t.manager_id, t.description, t.created_at
+FROM support_tickets t
+WHERE t.description <> ''
+  AND NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.ticket_id = t.id);
 """)
 
 
@@ -127,6 +164,78 @@ def _require_ready() -> None:
         raise HTTPException(503, "Техподдержка ещё не включена на сервере — нужна миграция схемы")
 
 
+def _categories_ready() -> bool:
+    return table_ready("support_categories")
+
+
+def _messages_ready() -> bool:
+    return table_ready("support_messages")
+
+
+def _require_messages_ready() -> None:
+    if not _messages_ready():
+        raise HTTPException(503, "Переписка по обращениям ещё не включена на сервере — нужна миграция схемы")
+
+
+def _normalize_status(status: Any) -> str:
+    value = str(status or "")
+    return STATUS_ALIASES.get(value, value)
+
+
+def _normalize_filter_status(status: str) -> str:
+    value = _normalize_status(status)
+    if value not in STATUS_IDS:
+        raise HTTPException(400, "Неизвестный статус")
+    return value
+
+
+def _all_categories() -> Dict[str, str]:
+    """id → название: сначала встроенные, затем свои из support_categories."""
+    categories = dict(CATEGORIES)
+    if _categories_ready():
+        rows = db.conn.fetch_all("SELECT id, label FROM support_categories ORDER BY created_at, id") or []
+        for row in rows:
+            cid = str(row.get("id") or "")
+            label = str(row.get("label") or "")
+            if cid and label and cid not in categories:
+                categories[cid] = label
+    return categories
+
+
+def _find_category_by_label(label: str, categories: Optional[Dict[str, str]] = None) -> Optional[str]:
+    wanted = label.strip().casefold().replace("ё", "е")
+    for cid, existing in (categories if categories is not None else _all_categories()).items():
+        if existing.strip().casefold().replace("ё", "е") == wanted:
+            return cid
+    return None
+
+
+def _new_category(label: str, created_by: str) -> str:
+    if not _categories_ready():
+        raise HTTPException(503, "Свои категории станут доступны после обновления схемы базы")
+    cid = f"custom_{uuid.uuid4().hex[:10]}"
+    db.conn.execute_query(
+        "INSERT INTO support_categories (id, label, created_by) VALUES (%s, %s, %s) "
+        "ON CONFLICT (id) DO NOTHING",
+        (cid, label, created_by),
+    )
+    return cid
+
+
+def _resolve_category_for_create(body: Dict[str, Any], me: Identity) -> str:
+    custom = _clean_text(body.get("customCategory"), MAX_CATEGORY, "Своя категория")
+    categories = _all_categories()
+    if custom:
+        existing = _find_category_by_label(custom, categories)
+        if existing:
+            return existing
+        return _new_category(custom, me.user_id)
+    category = str(body.get("category") or "").strip()
+    if category not in categories:
+        raise HTTPException(400, "Выберите категорию обращения")
+    return category
+
+
 def _users_map() -> Dict[str, Dict[str, Any]]:
     return {str(u["id"]): u for u in (db.get_users() or []) if u and u.get("id")}
 
@@ -158,18 +267,19 @@ def _dt(value: Any) -> Optional[str]:
     return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
 
 
-def _ticket_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+def _ticket_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]], categories: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     manager_id = str(row.get("manager_id") or "")
     assignee_id = str(row["assignee_id"]) if row.get("assignee_id") else None
     manager = users.get(manager_id)
     assignee = users.get(assignee_id) if assignee_id else None
     category = str(row.get("category") or "")
-    status = str(row.get("status") or "")
+    category_map = categories if categories is not None else _all_categories()
+    status = _normalize_status(row.get("status"))
     priority = str(row.get("priority") or "")
     return {
         "id": int(row["id"]),
         "category": category,
-        "categoryLabel": CATEGORY_LABEL.get(category, category),
+        "categoryLabel": category_map.get(category, category),
         "problem": row.get("problem") or "",
         "description": row.get("description") or "",
         "touristName": row.get("tourist_name") or "",
@@ -188,11 +298,74 @@ def _ticket_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]]) -> Dict[
     }
 
 
+def _message_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    author_id = str(row.get("author_id") or "")
+    return {
+        "id": int(row["id"]),
+        "ticketId": int(row["ticket_id"]),
+        "authorId": author_id,
+        "authorName": _display_name(users.get(author_id), "Недоступный сотрудник"),
+        "text": row.get("text") or "",
+        "createdAt": _dt(row.get("created_at")),
+    }
+
+
+def _ticket_messages(ticket_id: int, users: Optional[Dict[str, Dict[str, Any]]] = None) -> list[dict]:
+    if not _messages_ready():
+        return []
+    people = users if users is not None else _users_map()
+    rows = db.conn.fetch_all(
+        "SELECT * FROM support_messages WHERE ticket_id = %s ORDER BY created_at, id",
+        (ticket_id,),
+    ) or []
+    return [_message_view(row, people) for row in rows]
+
+
 def _clean_text(value: Any, limit: int, label: str) -> str:
     text = str(value or "").strip()
     if len(text) > limit:
         raise HTTPException(400, f"{label}: не длиннее {limit} символов")
     return text
+
+
+def _notify_user(user_id: Optional[str], text: str, ticket_id: int) -> None:
+    """Отбивка в чат уведомлений Шара (колокольчик + пуш, если окно закрыто)."""
+    if not user_id:
+        return
+    try:
+        from app.modules.chats.chat_notifications import send_notification_message  # поздний импорт: тянет чаты
+
+        send_notification_message(user_id, {
+            "content": text,
+            "notificationType": "support",
+            "metadata": {"linkedSupportTicketId": str(ticket_id)},
+        })
+    except Exception:  # noqa: BLE001 — уведомление не должно ронять само обращение
+        log.warning("support ticket %s: notification to %s failed", ticket_id, user_id, exc_info=True)
+
+
+def _notify_assigned(row: Dict[str, Any], users: Dict[str, Dict[str, Any]], categories: Dict[str, str], assignee_id: Optional[str], *, reassigned: bool = False) -> None:
+    if not assignee_id:
+        return
+    manager_id = str(row.get("manager_id") or "")
+    if assignee_id == manager_id:
+        return
+    ticket_id = int(row["id"])
+    category_label = categories.get(str(row.get("category") or ""), "")
+    problem = str(row.get("problem") or "обращение")
+    prefix = "Обращение переназначено вам" if reassigned else "Вам передано обращение"
+    text = f"Техподдержка: {prefix} #{ticket_id} — {problem}"
+    if category_label:
+        text += f" ({category_label})"
+    manager = users.get(manager_id)
+    manager_name = _display_name(manager)
+    if manager_name:
+        text += f". Менеджер: {manager_name}"
+    if row.get("tourist_name"):
+        text += f", турист: {row['tourist_name']}"
+    if row.get("tourist_contact"):
+        text += f" ({row['tourist_contact']})"
+    _notify_user(assignee_id, text, ticket_id)
 
 
 def _notify_changed() -> None:
@@ -210,10 +383,10 @@ def _counts() -> Dict[str, int]:
     counts = {"all": 0, **{key: 0 for key, _ in STATUSES}}
     rows = db.conn.fetch_all("SELECT status, count(*) AS n FROM support_tickets GROUP BY status") or []
     for row in rows:
-        status = str(row.get("status") or "")
+        status = _normalize_status(row.get("status"))
         n = int(row.get("n") or 0)
         if status in counts:
-            counts[status] = n
+            counts[status] += n
         counts["all"] += n
     return counts
 
@@ -227,16 +400,20 @@ def support_meta(me: Identity = Depends(require_support)):
     current = users.get(me.user_id)
     assignees = _assignees() if ready else {}
     categories = []
-    for key, label in CATEGORIES:
-        uid = assignees.get(key)
-        user = users.get(uid) if uid else None
-        categories.append({
-            "id": key, "label": label,
-            "assigneeId": uid if user else None,
-            "assigneeName": _display_name(user) if user else "",
-        })
+    if ready:
+        for cid, label in _all_categories().items():
+            uid = assignees.get(cid)
+            user = users.get(uid) if uid else None
+            categories.append({
+                "id": cid,
+                "label": label,
+                "builtin": cid in CATEGORY_IDS,
+                "assigneeId": uid if user else None,
+                "assigneeName": _display_name(user) if user else "",
+            })
     return {
         "ready": ready,
+        "canManage": me.is_admin,
         "categories": categories,
         "statuses": [{"id": key, "label": label} for key, label in STATUSES],
         "priorities": [{"id": key, "label": label} for key, label in PRIORITIES],
@@ -246,17 +423,33 @@ def support_meta(me: Identity = Depends(require_support)):
     }
 
 
+@router.post("/api/support/categories")
+def add_category(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_admin)):
+    """Добавить свою категорию (только администратор)."""
+    _require_ready()
+    label = _clean_text(body.get("label"), MAX_CATEGORY, "Название категории")
+    if not label:
+        raise HTTPException(400, "Укажите название категории")
+    existing = _find_category_by_label(label)
+    if existing:
+        raise HTTPException(400, "Такая категория уже есть")
+    _new_category(label, me.user_id)
+    _notify_changed()
+    return support_meta(me)
+
+
 @router.put("/api/support/assignees")
-def set_assignees(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_support)):
-    """Назначить исполнителя на категорию. Открытые обращения категории следуют за настройкой."""
+def set_assignees(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_admin)):
+    """Назначить исполнителя на категорию (только администратор). Открытые обращения категории следуют за настройкой."""
     _require_ready()
     raw = body.get("assignees")
     if not isinstance(raw, dict):
         raise HTTPException(400, "Неверный список исполнителей")
     users = _users_map()
+    categories = _all_categories()
     normalized: Dict[str, Optional[str]] = {}
     for category, value in raw.items():
-        if category not in CATEGORY_IDS:
+        if category not in categories:
             raise HTTPException(400, "Неизвестная категория обращения")
         if value is None or value == "":
             normalized[category] = None
@@ -277,15 +470,19 @@ def set_assignees(body: Dict[str, Any] = Body(...), me: Identity = Depends(requi
                 "VALUES (%s, %s, %s, NOW())",
                 (category, uid, me.user_id),
             )
-    for category in CATEGORY_IDS:
+    for category in categories:
         if category not in normalized:
             continue
         uid = normalized[category]
-        db.conn.execute_query(
+        changed = db.conn.fetch_all(
             "UPDATE support_tickets SET assignee_id = %s, updated_at = NOW() "
-            "WHERE category = %s AND status = ANY(%s) AND assignee_id IS DISTINCT FROM %s",
+            "WHERE category = %s AND status = ANY(%s) AND assignee_id IS DISTINCT FROM %s "
+            "RETURNING *",
             (uid, category, list(OPEN_STATUSES), uid),
-        )
+        ) or []
+        if uid:
+            for row in changed:
+                _notify_assigned(row, users, categories, uid, reassigned=True)
     _notify_changed()
     return support_meta(me)
 
@@ -294,10 +491,37 @@ def set_assignees(body: Dict[str, Any] = Body(...), me: Identity = Depends(requi
 
 @router.get("/api/support/waiting")
 def support_waiting(me: Identity = Depends(require_support)):
+    """Сколько обращений ждут ответа именно этого человека (специалиста или менеджера)."""
     if not _tables_ready():
         return {"total": 0}
-    row = db.conn.fetch_one("SELECT count(*) AS n FROM support_tickets WHERE status = 'new'") or {}
-    return {"total": int(row.get("n") or 0)}
+    rows = db.conn.fetch_all(
+        "SELECT id, manager_id, assignee_id FROM support_tickets "
+        "WHERE status = ANY(%s) AND (manager_id = %s OR assignee_id = %s)",
+        (list(OPEN_STATUSES), me.user_id, me.user_id),
+    ) or []
+    if not rows:
+        return {"total": 0}
+    ids = [int(row["id"]) for row in rows]
+    last_author: Dict[int, str] = {}
+    if _messages_ready():
+        for msg in db.conn.fetch_all(
+            "SELECT DISTINCT ON (ticket_id) ticket_id, author_id FROM support_messages "
+            "WHERE ticket_id = ANY(%s) ORDER BY ticket_id, created_at DESC, id DESC",
+            (ids,),
+        ) or []:
+            last_author[int(msg["ticket_id"])] = str(msg["author_id"])
+    total = 0
+    for row in rows:
+        tid = int(row["id"])
+        manager_id = str(row.get("manager_id") or "")
+        assignee_id = str(row.get("assignee_id") or "")
+        author = last_author.get(tid, manager_id)
+        if me.user_id == assignee_id:
+            if author != me.user_id:
+                total += 1
+        elif me.user_id == manager_id and assignee_id and author == assignee_id and author != me.user_id:
+            total += 1
+    return {"total": total}
 
 
 @router.get("/api/support/tickets")
@@ -310,15 +534,19 @@ def list_tickets(
     me: Identity = Depends(require_support),
 ):
     _require_ready()
+    categories = _all_categories()
     where: list[str] = []
     params: list[Any] = []
     if status:
-        if status not in STATUS_IDS:
-            raise HTTPException(400, "Неизвестный статус")
-        where.append("status = %s")
-        params.append(status)
+        normalized = _normalize_filter_status(status)
+        if normalized == "in_progress":
+            where.append("status = ANY(%s)")
+            params.append(list(OPEN_STATUSES))
+        else:
+            where.append("status = %s")
+            params.append(normalized)
     if category:
-        if category not in CATEGORY_IDS:
+        if category not in categories:
             raise HTTPException(400, "Неизвестная категория")
         where.append("category = %s")
         params.append(category)
@@ -341,7 +569,7 @@ def list_tickets(
     params.append(["resolved", "closed"])
     rows = db.conn.fetch_all(sql, tuple(params)) or []
     users = _users_map()
-    tickets = [_ticket_view(row, users) for row in rows]
+    tickets = [_ticket_view(row, users, categories) for row in rows]
 
     term = q.strip().casefold()
     if term:
@@ -355,16 +583,32 @@ def list_tickets(
     return {"tickets": tickets, "counts": _counts(), "ready": True}
 
 
+def _get_ticket_row(ticket_id: int) -> Dict[str, Any]:
+    row = db.conn.fetch_one("SELECT * FROM support_tickets WHERE id = %s", (ticket_id,))
+    if not row:
+        raise HTTPException(404, "Обращение не найдено")
+    return row
+
+
+@router.get("/api/support/tickets/{ticket_id}")
+def get_ticket(ticket_id: int, me: Identity = Depends(require_support)):
+    _require_ready()
+    row = _get_ticket_row(ticket_id)
+    users = _users_map()
+    return {
+        "ticket": _ticket_view(row, users, _all_categories()),
+        "messages": _ticket_messages(ticket_id, users),
+    }
+
+
 @router.post("/api/support/tickets")
 def create_ticket(body: Dict[str, Any] = Body(...), me: Identity = Depends(require_support)):
     _require_ready()
-    category = str(body.get("category") or "").strip()
-    if category not in CATEGORY_IDS:
-        raise HTTPException(400, "Выберите категорию обращения")
+    category = _resolve_category_for_create(body, me)
     problem = _clean_text(body.get("problem"), MAX_PROBLEM, "Проблема")
     if not problem:
         raise HTTPException(400, "Укажите проблему")
-    description = _clean_text(body.get("description"), MAX_DESCRIPTION, "Описание")
+    description = _clean_text(body.get("description"), MAX_DESCRIPTION, "Сообщение")
     tourist_name = _clean_text(body.get("touristName"), MAX_NAME, "Имя туриста")
     tourist_contact = _clean_text(body.get("touristContact"), MAX_CONTACT, "Контакт туриста")
     priority = str(body.get("priority") or "normal").strip()
@@ -372,34 +616,74 @@ def create_ticket(body: Dict[str, Any] = Body(...), me: Identity = Depends(requi
         raise HTTPException(400, "Неизвестный приоритет")
 
     users = _users_map()
+    categories = _all_categories()
     assignee_id = _assignees().get(category)
     if assignee_id and assignee_id not in users:
         assignee_id = None
 
+    # Обращение создаётся сразу «в работе»: менеджер уже слушает туриста и пишет сюда.
     row = db.conn.fetch_one(
         "INSERT INTO support_tickets "
         "(category, problem, description, tourist_name, tourist_contact, priority, status, manager_id, assignee_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, 'new', %s, %s) RETURNING *",
+        "VALUES (%s, %s, %s, %s, %s, %s, 'in_progress', %s, %s) RETURNING *",
         (category, problem, description, tourist_name, tourist_contact, priority, me.user_id, assignee_id),
     )
     if not row:
         raise HTTPException(500, "Не удалось сохранить обращение")
+    if description and _messages_ready():
+        db.conn.execute_query(
+            "INSERT INTO support_messages (ticket_id, author_id, text) VALUES (%s, %s, %s)",
+            (int(row["id"]), me.user_id, description),
+        )
+    _notify_assigned(row, users, categories, assignee_id)
     _notify_changed()
-    return {"ticket": _ticket_view(row, users)}
+    return {"ticket": _ticket_view(row, users, categories)}
+
+
+@router.post("/api/support/tickets/{ticket_id}/messages")
+def add_message(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity = Depends(require_support)):
+    """Сообщение в переписке обращения: менеджер пишет специалисту, специалист отвечает менеджеру."""
+    _require_ready()
+    _require_messages_ready()
+    row = _get_ticket_row(ticket_id)
+    text = _clean_text(body.get("text"), MAX_MESSAGE, "Сообщение")
+    if not text:
+        raise HTTPException(400, "Напишите сообщение")
+    msg = db.conn.fetch_one(
+        "INSERT INTO support_messages (ticket_id, author_id, text) VALUES (%s, %s, %s) RETURNING *",
+        (ticket_id, me.user_id, text),
+    )
+    if not msg:
+        raise HTTPException(500, "Не удалось сохранить сообщение")
+    db.conn.execute_query("UPDATE support_tickets SET updated_at = NOW() WHERE id = %s", (ticket_id,))
+
+    users = _users_map()
+    author_name = _display_name(users.get(me.user_id), me.display_name)
+    manager_id = str(row.get("manager_id") or "")
+    assignee_id = str(row.get("assignee_id") or "")
+    recipients = {uid for uid in (manager_id, assignee_id) if uid and uid != me.user_id}
+    preview = text if len(text) <= 220 else f"{text[:217]}…"
+    for uid in recipients:
+        _notify_user(uid, f"Техподдержка · обращение #{ticket_id}: {author_name}: {preview}", ticket_id)
+    _notify_changed()
+    return {"message": _message_view(msg, users)}
 
 
 @router.patch("/api/support/tickets/{ticket_id}")
 def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity = Depends(require_support)):
     _require_ready()
-    existing = db.conn.fetch_one("SELECT * FROM support_tickets WHERE id = %s", (ticket_id,))
-    if not existing:
-        raise HTTPException(404, "Обращение не найдено")
+    existing = _get_ticket_row(ticket_id)
+
+    if ("category" in body or "assigneeId" in body) and not me.is_admin:
+        raise HTTPException(403, "Передачу обращения может менять только администратор")
 
     updates: Dict[str, Any] = {}
+    users = _users_map()
+    categories = _all_categories()
     if body.get("take") is True and "status" not in body:
         body = {**body, "status": "in_progress"}
     if "status" in body:
-        status = str(body.get("status") or "").strip()
+        status = _normalize_status(body.get("status"))
         if status not in STATUS_IDS:
             raise HTTPException(400, "Неизвестный статус")
         updates["status"] = status
@@ -411,19 +695,31 @@ def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity
         updates["priority"] = priority
     if "category" in body:
         category = str(body.get("category") or "").strip()
-        if category not in CATEGORY_IDS:
+        if category not in categories:
             raise HTTPException(400, "Неизвестная категория обращения")
         updates["category"] = category
-        users = _users_map()
         assignee_id = _assignees().get(category)
-        updates["assignee_id"] = assignee_id if assignee_id in users else None
+        target = users.get(assignee_id) if assignee_id else None
+        updates["assignee_id"] = assignee_id if target and _can_access(target) else None
+    if "assigneeId" in body:
+        raw_assignee = body.get("assigneeId")
+        if raw_assignee in (None, ""):
+            updates["assignee_id"] = None
+        else:
+            uid = str(raw_assignee)
+            user = users.get(uid)
+            if not user:
+                raise HTTPException(400, "Сотрудник не найден")
+            if not _can_access(user):
+                raise HTTPException(400, "У выбранного сотрудника нет доступа к техподдержке")
+            updates["assignee_id"] = uid
     if "problem" in body:
         problem = _clean_text(body.get("problem"), MAX_PROBLEM, "Проблема")
         if not problem:
             raise HTTPException(400, "Укажите проблему")
         updates["problem"] = problem
     if "description" in body:
-        updates["description"] = _clean_text(body.get("description"), MAX_DESCRIPTION, "Описание")
+        updates["description"] = _clean_text(body.get("description"), MAX_DESCRIPTION, "Сообщение")
     if "touristName" in body:
         updates["tourist_name"] = _clean_text(body.get("touristName"), MAX_NAME, "Имя туриста")
     if "touristContact" in body:
@@ -448,5 +744,10 @@ def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity
     )
     if not row:
         raise HTTPException(404, "Обращение не найдено")
+
+    old_assignee = str(existing["assignee_id"]) if existing.get("assignee_id") else None
+    new_assignee = str(row["assignee_id"]) if row.get("assignee_id") else None
+    if new_assignee and new_assignee != old_assignee:
+        _notify_assigned(row, users, categories, new_assignee, reassigned=bool(old_assignee))
     _notify_changed()
-    return {"ticket": _ticket_view(row, _users_map())}
+    return {"ticket": _ticket_view(row, users, categories)}

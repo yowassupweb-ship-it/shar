@@ -36,6 +36,7 @@ export const links = {
   chat: (chatId: string) => `${paths.chats}${q('chat', chatId)}`,
   task: (taskId: string) => `${paths.tasks}${q('task', taskId)}`,
   lead: (leadId: string) => `${paths.leads}${q('lead', leadId)}`,
+  supportTicket: (ticketId: string) => `${paths.support}${q('ticket', ticketId)}`,
   file: (fileId: string) => `${paths.files}${q('file', fileId)}`,
   folder: (folderId: string) => `${paths.files}${q('folder', folderId)}`,
   contact: (userId: string) => `${paths.contacts}${q('user', userId)}`,

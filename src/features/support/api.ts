@@ -1,11 +1,12 @@
 export type SupportCategoryId = 'auth' | 'interface' | 'availability';
-export type SupportStatus = 'new' | 'in_progress' | 'resolved' | 'closed';
+export type SupportStatus = 'in_progress' | 'resolved' | 'closed';
 export type SupportPriority = 'low' | 'normal' | 'high' | 'urgent';
 export type SupportScope = '' | 'mine' | 'unassigned';
 
 export interface SupportCategoryMeta {
-  id: SupportCategoryId;
+  id: string;
   label: string;
+  builtin: boolean;
   assigneeId: string | null;
   assigneeName: string;
 }
@@ -23,6 +24,7 @@ export interface SupportUser {
 
 export interface SupportMeta {
   ready: boolean;
+  canManage: boolean;
   categories: SupportCategoryMeta[];
   statuses: SupportOption<SupportStatus>[];
   priorities: SupportOption<SupportPriority>[];
@@ -33,7 +35,7 @@ export interface SupportMeta {
 
 export interface SupportTicket {
   id: number;
-  category: SupportCategoryId;
+  category: string;
   categoryLabel: string;
   problem: string;
   description: string;
@@ -54,7 +56,6 @@ export interface SupportTicket {
 
 export interface SupportCounts {
   all: number;
-  new: number;
   in_progress: number;
   resolved: number;
   closed: number;
@@ -66,16 +67,31 @@ export interface SupportList {
   ready: boolean;
 }
 
+export interface SupportMessage {
+  id: number;
+  ticketId: number;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface SupportTicketDetail {
+  ticket: SupportTicket;
+  messages: SupportMessage[];
+}
+
 export interface SupportFilters {
   status?: SupportStatus | '';
-  category?: SupportCategoryId | '';
+  category?: string;
   priority?: SupportPriority | '';
   scope?: SupportScope;
   q?: string;
 }
 
 export interface NewSupportTicket {
-  category: SupportCategoryId;
+  category?: string;
+  customCategory?: string;
   problem: string;
   priority: SupportPriority;
   touristName?: string;
@@ -85,7 +101,7 @@ export interface NewSupportTicket {
 
 export type SupportTicketChange = Partial<Pick<SupportTicket,
   'status' | 'priority' | 'category' | 'problem' | 'description' | 'touristName' | 'touristContact'
->> & { take?: boolean };
+>> & { assigneeId?: string | null; take?: boolean };
 
 export const formatTicketDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
@@ -128,8 +144,17 @@ export function listSupportTickets(filters: SupportFilters, signal?: AbortSignal
 export const createSupportTicket = (body: NewSupportTicket) =>
   call<{ ticket: SupportTicket }>('/api/support/tickets', 'POST', body);
 
+export const getSupportTicket = (id: number, signal?: AbortSignal) =>
+  call<SupportTicketDetail>(`/api/support/tickets/${id}`, 'GET', undefined, signal);
+
+export const sendSupportMessage = (id: number, text: string) =>
+  call<{ message: SupportMessage }>(`/api/support/tickets/${id}/messages`, 'POST', { text });
+
 export const updateSupportTicket = (id: number, change: SupportTicketChange) =>
   call<{ ticket: SupportTicket }>(`/api/support/tickets/${id}`, 'PATCH', change);
 
-export const saveSupportAssignees = (assignees: Partial<Record<SupportCategoryId, string | null>>) =>
+export const saveSupportAssignees = (assignees: Record<string, string | null>) =>
   call<SupportMeta>('/api/support/assignees', 'PUT', { assignees });
+
+export const addSupportCategory = (label: string) =>
+  call<SupportMeta>('/api/support/categories', 'POST', { label });
