@@ -654,8 +654,8 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
   width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--text-main);
 }
 .nf-view .nf-tools-round .nf-rbtn-wide { width: auto; padding: 0 8px; gap: 4px; }
-.nf-view .nf-tools-round .nf-rbtn[data-primary] { background: transparent; color: var(--accent-color); }
-.nf-view .nf-tools-round .nf-rbtn[data-on] { color: var(--accent-color); }
+.nf-view .nf-tools-round .nf-rbtn[data-primary] { background: transparent; color: var(--accent-fill); }
+.nf-view .nf-tools-round .nf-rbtn[data-on] { color: var(--accent-fill); }
 @media (hover: hover) {
   .nf-view .nf-tools-round .nf-rbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
   .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }

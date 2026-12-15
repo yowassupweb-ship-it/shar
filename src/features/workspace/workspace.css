@@ -1334,7 +1334,7 @@ section.univer-popup .univerjs-icon { --univer-primary-600: currentColor; }
 }
 .nws-tools-island .nws-head-btn > svg,
 .nws-tools-island .nws-density > svg { width: 20px; height: 20px; }
-.nws-tools-island .nx-primary.nws-head-btn { color: var(--accent-color); background: transparent; }
+.nws-tools-island .nx-primary.nws-head-btn { color: var(--accent-fill); background: transparent; }
 .nws-tools-island .nws-density[aria-pressed="true"] { color: var(--accent-color); background: transparent; }
 @media (hover: hover) {
   .nws-tools-island .nws-head-btn:hover:not(:disabled),

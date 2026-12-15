@@ -852,11 +852,11 @@ export default function OfficeScreen() {
               <button type="button" className="nx-ghost nws-import nws-head-btn" disabled={importing} title={`${importRule.label}: ${importRule.hint}`} aria-label={importRule.label} onClick={() => fileInput.current?.click()}>
                 <Upload size={20} aria-hidden="true" />
               </button>
-              <button type="button" className="nx-primary nws-head-btn" title="Создать" aria-label="Создать" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy) && !importing} onClick={(e) => setCreate({ element: e.currentTarget, align: 'end' })}>
-                <Plus size={20} aria-hidden="true" />
-              </button>
               <button type="button" className="nx-ghost nws-density" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
                 <ListTree size={20} aria-hidden="true" />
+              </button>
+              <button type="button" className="nx-primary nws-head-btn" title="Создать" aria-label="Создать" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy) && !importing} onClick={(e) => setCreate({ element: e.currentTarget, align: 'end' })}>
+                <Plus size={20} aria-hidden="true" />
               </button>
             </div>
           ) : densityButton}

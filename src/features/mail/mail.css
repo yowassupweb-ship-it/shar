@@ -469,7 +469,7 @@
     width: 42px; height: 42px; min-height: 0; padding: 0; background: transparent; box-shadow: none;
   }
   .nmail[data-narrow="true"] .nml-tools-island .nml-refresh { color: var(--text-main); }
-  .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round { color: var(--accent-color); }
+  .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round { color: var(--accent-fill); }
   .nmail[data-narrow="true"] .nml-tools-island .nml-refresh svg,
   .nmail[data-narrow="true"] .nml-tools-island .nx-primary-round svg { width: 20px; height: 20px; }
   @media (hover: hover) {

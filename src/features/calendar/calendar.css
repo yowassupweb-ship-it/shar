@@ -592,7 +592,7 @@ button.ncal-line { cursor: pointer; }
   .ncal-bar-title b { overflow: hidden; text-overflow: ellipsis; }
   /* На телефоне листаем свайпом — стрелки не нужны и мешают заголовку; «Сегодня» и «+» без подложек. */
   .ncal-today { border: 0; background: transparent; padding: 0 8px; font-weight: var(--weight-medium); }
-  .ncal-bar .nx-primary-round { width: 38px; height: 38px; background: transparent; box-shadow: none; color: var(--accent-color); }
+  .ncal-bar .nx-primary-round { width: 38px; height: 38px; background: transparent; box-shadow: none; color: var(--accent-fill); }
 }
 @media (max-width: 480px) {
   .ncal-nav .nx-icon-btn { display: none; }

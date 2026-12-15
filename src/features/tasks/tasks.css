@@ -849,7 +849,7 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
   }
   .ntl-tool-island .ntl-tool { width: 36px; height: 36px; border-radius: 50%; }
   .ntl-tool-island .ntl-tool[aria-pressed="true"] { background: transparent; color: var(--accent-color); }
-  .ntl-tool-island .ntl-tool-new { color: var(--accent-color); }
+  .ntl-tool-island .ntl-tool-new { color: var(--accent-fill); }
 }
 
 /* Поиск в панели задач — без капсулы и на ПК, и на телефоне. */
