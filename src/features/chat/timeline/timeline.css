@@ -1727,11 +1727,11 @@ button.cxm-status { cursor: pointer; }
   margin: 0 var(--space-3) var(--space-2);
   min-height: 42px;
   height: 42px;
-  border: 1px solid var(--glass-brd, var(--border-color));
+  border: 0;
   background: transparent;
+  box-shadow: none;
 }
 .cxf .cxf-search:focus-within {
-  border-color: color-mix(in srgb, var(--accent-fill) 55%, var(--border-color));
   background: transparent;
   box-shadow: none;
 }
@@ -2004,6 +2004,13 @@ button.cxm-status { cursor: pointer; }
   .cxh-back { display: grid; }
   .cxh-row > .cxh-spacer,
   .cxh-row > .cxh-request { display: none; }
+  /* Закреп — второй строкой во всю ширину сетки, а не в узкой колонке. */
+  .cxh-row > .cxh-pin {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    order: 5;
+    width: 100%;
+  }
   .cxh-row > .cxh-id {
     justify-self: center;
     flex: none;
