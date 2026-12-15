@@ -29,7 +29,7 @@ const BASE_CSS = `
   p.MsoNormal, li.MsoNormal, div.MsoNormal { margin: 0; } /* так их рисует сам Outlook */
   blockquote[type="cite"], .gmail_quote > blockquote { margin: 8px 0 8px 4px; padding-left: 12px; border-left: 3px solid #d0d7de; color: #57606a; }
   a { overflow-wrap: anywhere; }
-  @media (max-width: 480px) { #shar-mail { padding: 14px; } }
+  @media (max-width: 480px) { #shar-mail { padding: 16px; font-size: 15px; } }
   #shar-mail.bare { padding: 0; }
 `;
 

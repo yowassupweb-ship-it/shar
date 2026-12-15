@@ -59,9 +59,10 @@ function useFaceByEmail(): (email?: string, fallbackName?: string) => Face {
   ), [byEmail]);
 }
 
-const Row = memo(function Row({ m, active, sentView, faceOf, onOpen, onMenu }: {
+const Row = memo(function Row({ m, active, sentView, faceOf, faceSize, onOpen, onMenu, onPrefetch }: {
   m: MailRow; active: boolean; sentView: boolean; faceOf: (email?: string, name?: string) => Face;
-  onOpen: (id: string) => void; onMenu: (m: MailRow, at: MenuAnchor) => void;
+  faceSize: number; onOpen: (id: string) => void; onMenu: (m: MailRow, at: MenuAnchor) => void;
+  onPrefetch: (id: string) => void;
 }) {
   const who = sentView
     ? (m.toAddrs || []).map((a) => a.name || a.addr).join(', ') || 'Без получателя'
@@ -76,10 +77,13 @@ const Row = memo(function Row({ m, active, sentView, faceOf, onOpen, onMenu }: {
       aria-current={active ? 'true' : undefined}
       data-unread={!m.isRead ? 'true' : undefined}
       onClick={() => onOpen(m.id)}
+      onPointerDown={() => onPrefetch(m.id)}
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') onPrefetch(m.id); }}
+      onFocus={() => onPrefetch(m.id)}
       onContextMenu={(e) => { e.preventDefault(); onMenu(m, { x: e.clientX, y: e.clientY }); }}
     >
       <span className="nml-face">
-        <Avatar name={face.name || addr?.name || addr?.addr || '?'} seed={face.seed} src={face.src} size={40} />
+        <Avatar name={face.name || addr?.name || addr?.addr || '?'} seed={face.seed} src={face.src} size={faceSize} />
         {!m.isRead && <span className="nml-dot" aria-label="Не прочитано" />}
       </span>
       <span className="nml-text">
@@ -98,8 +102,8 @@ const Row = memo(function Row({ m, active, sentView, faceOf, onOpen, onMenu }: {
   );
 });
 
-function Reader({ msg, onCompose, onBack, dark, face }: {
-  msg: MailFull; onCompose: (m: ComposeMode) => void; onBack?: () => void; dark: boolean; face: Face;
+function Reader({ msg, onCompose, onBack, dark, face, faceSize }: {
+  msg: MailFull; onCompose: (m: ComposeMode) => void; onBack?: () => void; dark: boolean; face: Face; faceSize: number;
 }) {
   const images = (msg.attachments || []).filter((a) => /^image\//.test(a.contentType || a.content_type || ''));
   const files = (msg.attachments || []).filter((a) => !/^image\//.test(a.contentType || a.content_type || ''));
@@ -122,7 +126,7 @@ function Reader({ msg, onCompose, onBack, dark, face }: {
       <div className="nmr-scroll nx-scroll-y">
         <h1 className="nmr-subject">{msg.subject || 'Без темы'}</h1>
         <header className="nmr-head">
-          <Avatar name={face.name || msg.fromName || msg.fromAddr || '?'} seed={face.seed} src={face.src} size={40} />
+          <Avatar name={face.name || msg.fromName || msg.fromAddr || '?'} seed={face.seed} src={face.src} size={faceSize} />
           <div className="nmr-who">
             <span className="nmr-from"><b>{msg.fromName || msg.fromAddr}</b>{msg.fromName && <span>{msg.fromAddr}</span>}</span>
             <span className="nmr-to">Кому: {(msg.toAddrs || []).map((a) => a.name || a.addr).join(', ') || '—'}</span>
@@ -170,6 +174,29 @@ function MailAttachment({ att, image }: { att: MailAttachmentData; image?: boole
       )}
       {menu.node}
     </>
+  );
+}
+
+/** Скелет письма на месте будущего текста: панель действий, тема, строка отправителя и лист —
+ *  open переключает панель сразу, и вместо спиннера по центру экран не прыгает. */
+function ReaderSkeleton() {
+  return (
+    <div className="nmr-skel" aria-busy="true" aria-label="Открываю письмо">
+      <div className="nmr-skel-bar">
+        {Array.from({ length: 7 }, (_, i) => <span key={i} className="nx-skel nmr-skel-btn" />)}
+      </div>
+      <div className="nmr-skel-scroll">
+        <span className="nx-skel nmr-skel-subject" />
+        <div className="nmr-skel-head">
+          <span className="nx-skel nmr-skel-face" />
+          <div className="nmr-skel-lines">
+            <span className="nx-skel" style={{ width: '42%', height: 12 }} />
+            <span className="nx-skel" style={{ width: '28%', height: 10 }} />
+          </div>
+        </div>
+        <span className="nx-skel nmr-skel-paper" />
+      </div>
+    </div>
   );
 }
 
@@ -282,7 +309,9 @@ export default function MailScreen() {
 
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const openIdRef = useRef<string | null>(null);
   const open = useCallback(async (id: string) => {
+    openIdRef.current = id;
     setOpenId(id);
     setPane('reader');
     // Соседи — заранее: листают стрелками и подряд по списку.
@@ -294,11 +323,14 @@ export default function MailScreen() {
     setMsg(null);
     setMsgPhase('loading');
     const full = await openMessage(id);
+    // Пока грузилось, открыли другое письмо — старое не подменяет его задним числом.
+    if (openIdRef.current !== id) return;
     if (full) { setMsg(full); setMsgPhase('idle'); } else setMsgPhase('error');
   }, []);
 
   // Стабильные обработчики — иначе memo у строк не срабатывал и на каждое письмо перерисовывался весь список.
   const openMenu = useCallback((m: MailRow, anchor: MenuAnchor) => setMenu({ m, anchor }), []);
+  const prefetch = useCallback((id: string) => prefetchMessages([id]), []);
 
   // Письмо из ссылки: переключаем ящик и папку, потом открываем само письмо — один раз.
   useEffect(() => {
@@ -320,6 +352,7 @@ export default function MailScreen() {
   const pickFolder = (f: string) => {
     openFolder(f);
     setQuery('');
+    openIdRef.current = null;
     setOpenId(null);
     setMsg(null);
     setPane('list');
@@ -443,19 +476,25 @@ export default function MailScreen() {
         </div>
         <div className="nml-search-row">
           <SearchField value={query} onChange={setQuery} placeholder="Поиск по письмам" label="Поиск по письмам" />
-          <button type="button" className="nx-icon-btn nml-refresh" onClick={() => void syncFolder(folder)} aria-label="Проверить почту" title="Проверить почту" data-busy={syncing ? 'true' : undefined}>
-            <RotateCw size={15} />
-          </button>
-          {narrow && <button type="button" className="nx-primary-round" onClick={() => setCompose({ kind: 'new' })} aria-label="Новое письмо"><PenSquare size={16} /></button>}
+          <div className="nml-tools-island">
+            <button type="button" className="nx-icon-btn nml-refresh" onClick={() => void syncFolder(folder)} aria-label="Проверить почту" title="Проверить почту" data-busy={syncing ? 'true' : undefined}>
+              <RotateCw size={15} />
+            </button>
+            {narrow && <button type="button" className="nx-primary-round" onClick={() => setCompose({ kind: 'new' })} aria-label="Новое письмо"><PenSquare size={16} /></button>}
+          </div>
         </div>
       </div>
       <div ref={listRef} className="nml-list nx-scroll-y">
         {phase === 'loading' && !rows.length ? (
           Array.from({ length: 7 }, (_, i) => (
-            <div key={i} className="nx-skel-row nml-skel"><span className="nx-skel-lines">
-              <span className="nx-skel nx-skel-line" style={{ '--w': `${40 + ((i * 17) % 40)}%` } as CSSProperties} />
-              <span className="nx-skel nx-skel-line" style={{ '--w': `${60 + ((i * 11) % 30)}%` } as CSSProperties} />
-            </span></div>
+            <div key={i} className="nml-row nml-skel" aria-hidden="true">
+              <span className="nx-skel nml-skel-face" />
+              <span className="nml-skel-lines">
+                <span className="nx-skel" style={{ width: `${36 + ((i * 13) % 22)}%`, height: 13 }} />
+                <span className="nx-skel" style={{ width: `${55 + ((i * 17) % 28)}%`, height: 12 }} />
+                <span className="nx-skel" style={{ width: `${68 + ((i * 11) % 24)}%`, height: 11 }} />
+              </span>
+            </div>
           ))
         ) : phase === 'error' && !rows.length ? (
           <div className="nx-state" data-tone="danger" role="alert">
@@ -466,7 +505,7 @@ export default function MailScreen() {
         ) : !rows.length ? (
           <div className="nx-state"><MailOpen size={26} aria-hidden="true" /><p>{query ? 'Ничего не нашлось.' : 'Писем нет.'}</p></div>
         ) : (
-          rows.map((m) => <Row key={m.id} m={m} active={m.id === openId} sentView={sentView} faceOf={faceOf} onOpen={open} onMenu={openMenu} />)
+          rows.map((m) => <Row key={m.id} m={m} active={m.id === openId} sentView={sentView} faceOf={faceOf} faceSize={narrow ? 48 : 44} onOpen={open} onMenu={openMenu} onPrefetch={prefetch} />)
         )}
       </div>
     </section>
@@ -475,9 +514,9 @@ export default function MailScreen() {
   const readerPane = (
     <section className="nmr" aria-label="Письмо">
       {shown ? (
-        <Reader msg={shown} dark={theme === 'dark'} face={faceOf(shown.fromAddr, shown.fromName)} onCompose={setCompose} onBack={narrow ? () => setPane('list') : undefined} />
+        <Reader msg={shown} dark={theme === 'dark'} face={faceOf(shown.fromAddr, shown.fromName)} faceSize={narrow ? 48 : 44} onCompose={setCompose} onBack={narrow ? () => setPane('list') : undefined} />
       ) : msgPhase === 'loading' ? (
-        <div className="nx-state"><Spinner size={22} label="Открываю письмо" /></div>
+        <ReaderSkeleton />
       ) : msgPhase === 'error' ? (
         <div className="nx-state" data-tone="danger"><AlertCircle size={24} aria-hidden="true" /><p>Письмо не открылось.</p></div>
       ) : (

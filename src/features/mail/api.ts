@@ -232,32 +232,39 @@ export function openFolder(folder: string) {
   void loadFolder(folder).then(() => syncFolder(folder));
 }
 
+/** Один запрос письма на всех: наведение/касание строки, соседи открытого и само открытие
+ *  ждут один и тот же запрос, а не шлют дубли и не мигают спиннером. */
+const pendingFull = new Map<string, Promise<MailFull | null>>();
+function fetchFull(id: string): Promise<MailFull | null> {
+  const cached = get().full[id];
+  if (cached) return Promise.resolve(cached);
+  const running = pendingFull.get(id);
+  if (running) return running;
+  const req = call<MailFull>(`/api/mail/messages/${encodeURIComponent(id)}`)
+    .then((full) => {
+      set((s) => (s.full[id] ? s : { full: { ...s.full, [id]: full } }));
+      return full;
+    })
+    .catch(() => null)
+    .finally(() => { pendingFull.delete(id); });
+  pendingFull.set(id, req);
+  return req;
+}
+
 export async function openMessage(id: string): Promise<MailFull | null> {
-  let full = get().full[id];
-  if (!full) {
-    try {
-      full = await call<MailFull>(`/api/mail/messages/${encodeURIComponent(id)}`);
-      set((s) => ({ full: { ...s.full, [id]: full! } }));
-    } catch {
-      return null;
-    }
-  }
+  const full = await fetchFull(id);
+  if (!full) return null;
   // Отметка «прочитано» откатится сама, если сервер не ответил; открытие письма от неё не зависит.
   if (!full.isRead) setFlags(id, { isRead: true }).catch(() => {});
   return full;
 }
 
-/** Подгрузить письма заранее (соседей открытого) — без отметки «прочитано»: при листании
- *  следующее письмо уже на месте и открывается без ожидания сервера. */
-const prefetching = new Set<string>();
+/** Подгрузить письма заранее (наведение/касание строки, соседи открытого) — без отметки
+ *  «прочитано»: при открытии письмо уже на месте или догружается тем же запросом. */
 export function prefetchMessages(ids: string[]): void {
   for (const id of ids) {
-    if (!id || get().full[id] || prefetching.has(id)) continue;
-    prefetching.add(id);
-    call<MailFull>(`/api/mail/messages/${encodeURIComponent(id)}`)
-      .then((full) => set((s) => (s.full[id] ? s : { full: { ...s.full, [id]: full } })))
-      .catch(() => { /* откроется обычным путём */ })
-      .finally(() => prefetching.delete(id));
+    if (!id || get().full[id] || pendingFull.has(id)) continue;
+    void fetchFull(id);
   }
 }
 
