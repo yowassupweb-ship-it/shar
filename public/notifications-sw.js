@@ -190,6 +190,7 @@ self.addEventListener('fetch', (event) => {
 function getNotifKind(payload) {
   const tag = String(payload.tag || '');
   const url = String(payload.url || '');
+  if (payload.kind === 'call' || tag.startsWith('call-')) return 'call';
   if (tag.startsWith('chat-') || url.includes('tab=messages')) return 'message';
   if (tag.startsWith('task-') || url.includes('tab=tasks')) return 'task';
   if (tag.startsWith('event-') || url.includes('tab=calendar')) return 'calendar';
@@ -400,17 +401,20 @@ self.addEventListener('push', (event) => {
       // стояло false, и на Android оно пропадало само через несколько секунд —
       // сообщение можно было пропустить, просто не посмотрев на экран вовремя.
       requireInteraction: true,
-      data: { url: payload.url || '/' },
+      ...(kind === 'call' ? { vibrate: [500, 200, 500, 200, 500] } : {}),
+      data: { url: payload.url || '/', kind },
     };
   } else {
     const vibrateByKind = {
       message: [300, 100, 300, 100, 300],
+      call: [500, 200, 500, 200, 500],
       task: [200, 80, 200],
       calendar: [150, 100, 150],
       system: [100],
     };
     const actionsByKind = {
       message: [{ action: 'open', title: 'Открыть' }, { action: 'dismiss', title: 'Закрыть' }],
+      call: [{ action: 'open', title: 'Открыть' }, { action: 'dismiss', title: 'Закрыть' }],
       task: [{ action: 'open', title: 'Открыть задачу' }, { action: 'dismiss', title: 'Закрыть' }],
       calendar: [{ action: 'open', title: 'Открыть' }, { action: 'dismiss', title: 'Закрыть' }],
       system: [{ action: 'open', title: 'Открыть' }],
@@ -473,16 +477,17 @@ self.addEventListener('push', (event) => {
     if (hasVisibleClient) return skip();
 
     // Skip if the user muted this chat — UNLESS the message is marked important with
-    // a leading '!', which must reach everyone regardless of mute.
+    // a leading '!', which must reach everyone regardless of mute. Звонки не
+    // глушатся мьютом переписки: у них свой сценарий входящего вызова.
     const isImportant = String(payload.body || '').trimStart().startsWith('!');
-    if (chatId && !isImportant && isChatMutedForAnyUser(chatId)) return skip();
+    if (kind === 'message' && chatId && !isImportant && isChatMutedForAnyUser(chatId)) return skip();
 
     // Same 3s grace period as the bottom-nav badge's own "appearing" rule — if a
     // close-notifications message for this chat arrives before the wait is up (the
     // user read it via another device, or the badge-clearing tab-visibility race
     // resolves in that window), skip showing entirely instead of popping up a
-    // notification for something already read.
-    if (chatId) {
+    // notification for something already read. Для входящего звонка ждать нельзя.
+    if (chatId && kind !== 'call') {
       pendingPushCancel[chatId] = false;
       await new Promise((resolve) => setTimeout(resolve, 3000));
       const cancelled = pendingPushCancel[chatId];

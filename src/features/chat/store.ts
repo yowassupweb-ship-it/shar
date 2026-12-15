@@ -1406,6 +1406,17 @@ function onEvent(e: RealtimeEvent) {
       flushOutbox();
       return;
     }
+    case 'chat_muted': {
+      const uid = String(e.userId || me.id);
+      const muted = e.muted === true;
+      if (!chatId) return;
+      patchChat(chatId, (c) => ({ ...c, mutedByUser: { ...(c.mutedByUser || {}), [uid]: muted } }));
+      try { localStorage.setItem(`chat_muted:${chatId}:${uid}`, String(muted)); } catch { /* ignore */ }
+      navigator.serviceWorker?.ready
+        .then((reg) => reg.active?.postMessage({ type: 'mute-chat', userId: uid, chatId, muted }))
+        .catch(() => {});
+      return;
+    }
     case 'new_message': {
       const msg = normalizeLast(e.message);
       const messageChatId = chatId || msg?.chatId || '';

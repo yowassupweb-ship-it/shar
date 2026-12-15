@@ -1231,9 +1231,15 @@ function showNativeNotification(data, mainWindow) {
 // Карточка из заглушённого чата не показывается — кроме сообщений с «!» в начале:
 // они по правилам Шара доходят до всех.
 function isMutedMessageCard(data) {
-  if (String(data?.kind || '').toLowerCase() !== 'message') return false;
+  const kind = String(data?.kind || '').toLowerCase();
+  const url = String(data?.url || '');
   let chatId = String(data?.chatId || '').trim();
   try { chatId = decodeURIComponent(chatId); } catch {}
+  if (!chatId && /[?&]chat=/.test(url)) {
+    try { chatId = decodeURIComponent(new URL(url, 'https://shar.local').searchParams.get('chat') || ''); } catch {}
+  }
+  const isMessage = kind === 'message' || (!!chatId && /[?&]chat=/.test(url) && kind !== 'task' && kind !== 'event');
+  if (!isMessage) return false;
   if (!chatId || !mutedChatIds.has(chatId)) return false;
   return !String(data?.message || '').trimStart().startsWith('!');
 }

@@ -490,9 +490,11 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .cxm-voters-link:hover { text-decoration: underline; }
 @media (max-width: 759.98px) {
   .cxm-line { flex-wrap: wrap; }
-  .cxm-row .cxm-reactions { width: 100%; padding-left: 36px; }
-  .cxm-row[data-mine="true"] .cxm-reactions { justify-content: flex-end; padding-left: 0; }
-  .cxm-row[data-no-avatar] .cxm-reactions { padding-left: 0; }
+  /* Только реакции снаружи пузыря (прямые дети строки): реакции внутри .cxm-foot
+     не должны получать отступ аватарки и растягиваться на всю ширину. */
+  .cxm-row .cxm-line > .cxm-reactions { width: 100%; padding-left: 36px; }
+  .cxm-row[data-mine="true"] .cxm-line > .cxm-reactions { justify-content: flex-end; padding-left: 0; }
+  .cxm-row[data-no-avatar] .cxm-line > .cxm-reactions { padding-left: 0; }
   .cxm-reaction { height: 28px; }
   .cxm-reaction > img { width: 18px; height: 18px; }
 }
@@ -902,7 +904,7 @@ button.cxm-status { cursor: pointer; }
   margin-top: 4px;
 }
 .cxm-foot .cxm-meta { margin-left: auto; padding-bottom: 2px; }
-.cxm-foot .cxm-reactions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; width: auto; padding: 0; }
+.cxm-foot .cxm-reactions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-start; min-width: 0; width: auto; padding: 0; }
 /* Фото/видео без подписи: реакции — под снимком, а не сбоку. Иначе широкий снимок
    выталкивал их за пузырь, и пилюли наезжали на время и край ленты. */
 .cxm-row[data-media="true"] .cxm-line { flex-wrap: wrap; }

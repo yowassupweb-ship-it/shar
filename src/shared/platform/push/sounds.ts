@@ -87,6 +87,26 @@ export function setMessageSoundsEnabled(on: boolean): void {
   localStorage.setItem(LS_MSG_SOUNDS, on ? 'on' : 'off');
 }
 
+/** Кто сейчас в системе — чтобы проверять личный мьют чата (`chat_muted:<chatId>:<uid>`). */
+let _soundsUserId: string | null = null;
+export function setSoundsUserId(userId: string | null): void {
+  _soundsUserId = userId ? String(userId) : null;
+}
+
+/** Уведомления чата выключены? Важные сообщения с «!» в начале звучат всегда. */
+export function isChatMutedForSound(chatId?: string | null, important = false): boolean {
+  if (!chatId || important || typeof window === 'undefined') return false;
+  try {
+    if (_soundsUserId) return localStorage.getItem(`chat_muted:${chatId}:${_soundsUserId}`) === 'true';
+    const prefix = `chat_muted:${chatId}:`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix) && localStorage.getItem(key) === 'true') return true;
+    }
+  } catch { /* нет хранилища — не глушим */ }
+  return false;
+}
+
 // ── Message and notification sounds ──────────────────────────────────────────
 
 let _lastNotifyAt = 0;
@@ -102,8 +122,9 @@ function playNotification(volume: number): void {
 }
 
 /** Один звук на все уведомления: колокол → бас (500 мс). */
-export function playMessageSound(dir: 'in' | 'out'): void {
+export function playMessageSound(dir: 'in' | 'out', opts?: { chatId?: string | null; important?: boolean }): void {
   if (!messageSoundsEnabled()) return;
+  if (isChatMutedForSound(opts?.chatId, opts?.important)) return;
   const volume = getNotificationVolume();
   if (volume <= 0.01) return;
   // Sent is deliberately quieter: it confirms an action the user just took.
@@ -113,8 +134,9 @@ export function playMessageSound(dir: 'in' | 'out'): void {
 }
 
 /** Push/mention bell — the same single notification sound, via the shared debounce. */
-export function playBellStrike(): void {
+export function playBellStrike(opts?: { chatId?: string | null; important?: boolean }): void {
   if (!messageSoundsEnabled()) return;
+  if (isChatMutedForSound(opts?.chatId, opts?.important)) return;
   const volume = getNotificationVolume();
   if (volume <= 0.01) return;
   playNotification(0.65 * volume);

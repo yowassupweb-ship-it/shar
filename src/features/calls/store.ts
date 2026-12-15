@@ -1064,13 +1064,58 @@ function peerOf(chatId: string, peerId: string, fallbackName?: string): CallPeer
   return { id: String(peerId), name, avatar: user?.avatar };
 }
 
+let incomingPollTimer = 0;
+let incomingPollBusy = false;
+const INCOMING_POLL_MS = 5000;
+
+/**
+ * Опрос /api/calls/incoming — страховка на случай, когда WS-событие call_join
+ * не дошло (сокет переподключался, вкладка/приложение только что открылись по
+ * пущу). Возвращает звонок в состояние incoming тем же путём, что и сокет.
+ */
+async function pollIncomingRing(): Promise<void> {
+  if (incomingPollBusy) return;
+  if (useCallStore.getState().phase !== 'idle') return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  incomingPollBusy = true;
+  try {
+    const ring = await callsApi.incoming();
+    if (!ring?.ringing || !ring.callId || !ring.chatId || !ring.fromUserId) return;
+    if (useCallStore.getState().phase !== 'idle') return;
+    useCallStore.getState().handleEvent({
+      type: 'call_join',
+      callId: ring.callId,
+      chatId: ring.chatId,
+      fromUserId: ring.fromUserId,
+      fromUserName: ring.fromUserName,
+      callType: ring.callType || 'voice',
+      isGroup: Boolean(ring.isGroup),
+    });
+  } catch { /* сети нет — следующий тик повторит */ } finally {
+    incomingPollBusy = false;
+  }
+}
+
+function onCallWake() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  void pollIncomingRing();
+}
+
 /** Подписка на сигнализацию. Вызывается один раз при входе в приложение. */
 export function startCallEvents() {
   if (unsubscribe) return;
   unsubscribe = realtime.subscribe((event) => {
+    if (String((event as { type?: string }).type || '') === 'resync') void pollIncomingRing();
     useCallStore.getState().handleEvent(event as CallEvent);
   });
   window.addEventListener('online', handleNetworkOnline);
+  window.addEventListener('online', onCallWake);
+  window.addEventListener('focus', onCallWake);
+  document.addEventListener('visibilitychange', onCallWake);
+  incomingPollTimer = window.setInterval(() => {
+    if (useCallStore.getState().phase === 'idle') void pollIncomingRing();
+  }, INCOMING_POLL_MS);
+  void pollIncomingRing();
   const desk = callDesktop();
   if (!desk) return;
   // Действия из отдельного окна звонка (ответ, сброс, микрофон) и его островок.
@@ -1084,6 +1129,12 @@ export function stopCallEvents() {
   unsubscribe?.();
   unsubscribe = null;
   window.removeEventListener('online', handleNetworkOnline);
+  window.removeEventListener('online', onCallWake);
+  window.removeEventListener('focus', onCallWake);
+  document.removeEventListener('visibilitychange', onCallWake);
+  window.clearInterval(incomingPollTimer);
+  incomingPollTimer = 0;
+  incomingPollBusy = false;
   desktopOff.forEach((off) => { try { off(); } catch { /* уже отписан */ } });
   desktopOff = [];
   reset();

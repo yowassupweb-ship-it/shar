@@ -1,4 +1,4 @@
-import { playBellStrike } from '@/shared/platform/push/sounds';
+import { playBellStrike, setSoundsUserId } from '@/shared/platform/push/sounds';
 import { dicebearUrl } from '@/shared/ui/Avatar';
 import { isUserAttending } from '@/shared/platform/push/userAttention';
 import { realtime } from '@/shared/realtime/realtime';
@@ -164,6 +164,7 @@ export class BrowserPushService {
 
     this.stop();
     this.userId = options.userId;
+    setSoundsUserId(this.userId);
     this.userName = options.userName ? String(options.userName) : null;
     this.getContext = options.getContext || null;
     const startToken = this.startToken;
@@ -250,6 +251,8 @@ export class BrowserPushService {
     this.running = false;
     this.isPrimed = false;
     this.inFlight = false;
+    this.userId = null;
+    setSoundsUserId(null);
     this.userName = null;
     this.mainRealtimeHandlesMessages = false;
     void window.sharDesktop?.realtime?.unregister?.();
@@ -293,6 +296,19 @@ export class BrowserPushService {
     if (data.type === 'resync') { void this.poll(false); return; }
     const type = String(data?.type || '');
     if (!type || type === 'ping' || type === 'hello' || type === 'ack' || type === 'nack') return;
+    // Мьют чата синхронизируется между устройствами: обновляем локальный кэш
+    // сразу, чтобы следующий WS-звук/уведомление уже знали о нём.
+    if (type === 'chat_muted' && data.chatId) {
+      const chatId = String(data.chatId);
+      const muted = data.muted === true;
+      const uid = String(data.userId || this.userId || '');
+      const display = this.chatDisplayCache.get(chatId);
+      if (display) this.chatDisplayCache.set(chatId, { ...display, mutedByServer: muted });
+      if (uid && this.userId && uid === String(this.userId)) {
+        try { localStorage.setItem(`chat_muted:${chatId}:${uid}`, String(muted)); } catch { /* ignore */ }
+      }
+      return;
+    }
     // Instant in-app bell for a live «Колокольчик» notification (foreground only —
     // hidden tab is covered by the OS/web push). Done here, off the raw WS event,
     // rather than waiting on the debounced poll whose guards can drop it; the bell's
@@ -304,7 +320,9 @@ export class BrowserPushService {
       // a second bell from the renderer would double-strike it.
       const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
       if (String(meta.source || '') === 'manager' && !cardOwnsSound) {
-        try { playBellStrike(); } catch { /* audio unavailable */ }
+        const chatId = String(data.chatId || '');
+        const important = String(msg.content || '').trimStart().startsWith('!');
+        try { playBellStrike({ chatId, important }); } catch { /* audio unavailable */ }
       }
     }
     // Backend self-pushes this to all of *my* connected devices/tabs when a chat
@@ -1080,7 +1098,7 @@ export class BrowserPushService {
       // In-app bell for «Колокольчик» notifications while the tab is focused (we've
       // already skipped the hidden-tab case above, which the SW push covers).
       const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
-      if (isNotifChat && !cardOwnsSound) { try { playBellStrike(); } catch { /* audio unavailable */ } }
+      if (isNotifChat && !cardOwnsSound) { try { playBellStrike({ chatId, important: isImportantMsg }); } catch { /* audio unavailable */ } }
 
       const notifTitle = isNotifChat ? '🔔 Колокольчик' : (isGroupChat && title ? `${authorName} → ${title}` : authorName);
       const notifBody = isGroupChat ? snippet : snippet;
@@ -1575,11 +1593,12 @@ export class BrowserPushService {
 
     if (electronRuntime && hasElectronBridge) {
       try {
+        const chatIdParam = options.url.includes('chat=') ? options.url.split('chat=')[1]?.split('&')[0] : undefined;
         const kind = options.url.includes('tab=tasks')
           ? 'task'
           : options.url.includes('tab=calendar')
             ? 'event'
-            : options.url.includes('tab=messages')
+            : (options.key.startsWith('msg:') || chatIdParam)
               ? 'message'
               : 'system';
 
@@ -1592,7 +1611,7 @@ export class BrowserPushService {
           avatar: options.avatar,
           timestamp: Date.now(),
           badge: options.badge,
-          chatId: options.url.includes('chat=') ? options.url.split('chat=')[1]?.split('&')[0] : undefined,
+          chatId: chatIdParam,
           messageId: options.messageId,
           url: options.url,
           kind,

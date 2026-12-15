@@ -93,6 +93,10 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
     # though they were long gone and it showed up nowhere in their UI. Auto-
     # leaving instead enforces the same invariant without ever getting stuck.
     other_leave_broadcasts: List[tuple] = []  # (call_id, chat_id, call_type, is_group, remaining, mode)
+    # Кого будить web-push'ем при создании «звонковой» комнаты (mode='ring').
+    # Заполняется только в ветке создания новой сессии — повторный join уже
+    # принявшего звонок или переподключившегося инициатора не должен звонить заново.
+    ring_push_targets: List[str] = []
 
     if signal_type in ("join", "leave", "participant_joined", "participant_left"):
         with _call_state_lock():
@@ -199,6 +203,8 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
                         "ringTargets": targets,
                     }
                     room_mode = sessions[call_id]["mode"]
+                    if room_mode == "ring":
+                        ring_push_targets = list(targets)
             elif signal_type == "leave":
                 session = sessions.get(call_id)
                 # One participant leaving only drops them from the roster —
@@ -222,6 +228,12 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
                     remaining = [uid for uid in before if uid != str(body.fromUserId)]
                     authoritative_targets = remaining
                     session["participantIds"] = remaining
+                    # Отклонивший звонок (или его устройство) выходит и из списка
+                    # ringTargets, иначе /api/calls/incoming продолжил бы звонить
+                    # ему после сброса локального состояния.
+                    ring_targets = [str(t) for t in (session.get("ringTargets") or [])]
+                    if str(body.fromUserId) in ring_targets:
+                        session["ringTargets"] = [t for t in ring_targets if t != str(body.fromUserId)]
                     session["lastActivityAt"] = now
                     if not session["participantIds"]:
                         sessions.pop(call_id, None)
@@ -303,19 +315,23 @@ def post_call_signal(body: CallSignalBody, me: Identity = Depends(current_identi
         except Exception as e:
             logger.warning(f"[calls] signal push failed for user {uid}: {e}")
 
-    # A 'Вызов' (ring) also sends an OS-level Web Push to the callee(s) so a
+    # A ring call also sends an OS-level Web Push to the callee(s) so a
     # backgrounded / closed PWA still surfaces the incoming call, not just an
-    # in-page ring that only fires while the tab is open. Same fire-and-forget
-    # dispatch to the Next.js push route that new messages use. Only 'ring'
-    # gets this — accept/reject/cancel are in-session and never need to wake a
-    # sleeping device. Best-effort: any failure is swallowed (the live WS ring
-    # above is the primary path whenever the app is actually open).
-    if signal_type == "ring" and targets:
+    # in-page ring that only fires while the tab is open. Joining a fresh
+    # mode='ring' room is what creates the ring (the client sends 'join', not
+    # a separate 'ring' signal), so fire it exactly there — once per room,
+    # with no 'online' filter: the call must ring every callee device at once
+    # (desktop + phone + tablet), and the service worker itself suppresses the
+    # duplicate OS card when that device is actually looking at the app.
+    push_targets = list(ring_push_targets)
+    if signal_type == "ring":
+        push_targets = list(targets)
+    if push_targets:
         try:
             caller_name = me.display_name
             call_word = "видеозвонок" if (body.callType == "video") else "звонок"
             _push_pool.submit(
-                push_service.notify, targets,
+                push_service.notify, push_targets,
                 title=f"Входящий {call_word}",
                 body=f"{caller_name} звонит вам…",
                 url=f"/account?tab=messages&chat={body.chatId}",

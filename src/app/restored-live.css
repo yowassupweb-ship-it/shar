@@ -66,7 +66,7 @@ html[data-theme=black] .nx,html[data-theme=black] [data-u-comp=rect-popup],html[
 .cxm-rtip-person{align-items:center;gap:var(--space-2);min-width:0;color:var(--text-main);font-size:var(--text-sm);display:flex}
 .cxm-rtip-person>span{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .cxm-rtip-more{color:var(--text-muted);font-size:var(--text-xs)}
-@media(max-width:759.98px){.cxm-line{flex-wrap:wrap}.cxm-row .cxm-reactions{width:100%;padding-left:36px}.cxm-row[data-mine=true] .cxm-reactions{justify-content:flex-end;padding-left:0}.cxm-row[data-no-avatar] .cxm-reactions{padding-left:0}.cxm-reaction{height:28px}.cxm-reaction>img{width:18px;height:18px}}
+@media(max-width:759.98px){.cxm-line{flex-wrap:wrap}.cxm-row .cxm-line>.cxm-reactions{width:100%;padding-left:36px}.cxm-row[data-mine=true] .cxm-line>.cxm-reactions{justify-content:flex-end;padding-left:0}.cxm-row[data-no-avatar] .cxm-line>.cxm-reactions{padding-left:0}.cxm-reaction{height:28px}.cxm-reaction>img{width:18px;height:18px}}
 .cxn-scroll:not([data-scrolling]) .cxm-day[data-stuck] span{opacity:0;transition-duration:.4s}
 .cxm-row[data-no-avatar] .cxm-edited{padding-left:0}
 .cxm-daygroup{position:relative}

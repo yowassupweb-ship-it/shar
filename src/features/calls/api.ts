@@ -48,8 +48,19 @@ export interface JoinResult {
   mode?: 'ring' | 'room';
 }
 
+export interface IncomingRing {
+  ringing: boolean;
+  callId?: string;
+  chatId?: string;
+  callType?: CallKind;
+  isGroup?: boolean;
+  fromUserId?: string;
+  fromUserName?: string;
+}
+
 export const callsApi = {
   ice: () => request<IceConfig>('/api/calls/ice', {}, 8000),
+  incoming: () => request<IncomingRing>('/api/calls/incoming', {}, 8000),
   signal: (body: SignalBody) => request<JoinResult>('/api/calls/signal', json(body), 10000),
   log: (body: { callId: string; chatId: string; authorId: string; callType: CallKind; duration: number; remoteUserId?: string }) =>
     request<{ ok: boolean }>('/api/calls/log', json(body), 8000),

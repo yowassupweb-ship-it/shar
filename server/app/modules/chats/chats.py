@@ -13,7 +13,7 @@ from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity
 from app.modules.chats import list_cache as chat_list_cache
 from app.modules.chats.access import is_creator, require_member
-from app.modules.chats.cache import _invalidate_chat_cache
+from app.modules.chats.cache import _invalidate_chat_cache, _update_chat_cache_field
 from app.modules.chats.schemas import ChatCreate
 
 router = APIRouter()
@@ -452,6 +452,21 @@ def mute_chat(chat_id: str, data_payload: dict = Body(...), me: Identity = Depen
     updated = db.merge_user_map(chat_id, 'muted_by_user', user_id, True, remove=not is_muted)
     if not updated:
         raise HTTPException(status_code=500, detail="Failed to update mute state")
+
+    # Кэш чата живёт 30 с и используется отправкой сообщений/карточек для фильтра
+    # web-push. Без немедленного обновления поля замьюченный чат ещё полминуты
+    # присылал бы пуши со звуком. Заодно будим остальные устройства владельца.
+    _update_chat_cache_field(chat_id, 'muted_by_user', muted_by_user)
+    try:
+        sse_manager.push(user_id, {
+            "type": "chat_muted",
+            "chatId": chat_id,
+            "userId": user_id,
+            "muted": is_muted,
+            "mutedByUser": muted_by_user,
+        })
+    except Exception:
+        pass
 
     return {
         "success": True,

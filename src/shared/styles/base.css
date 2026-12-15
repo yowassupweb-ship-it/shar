@@ -660,8 +660,10 @@ html.nx-locked body {
 }
 .nx-state h2 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--text-main); }
 .nx-state p { margin: 0 0 var(--space-2); max-width: 320px; }
-.nx-state svg { color: var(--text-muted); }
-.nx-state[data-tone="danger"] svg { color: var(--state-danger); }
+/* Цвет непрозрачный, а приглушённость — общей прозрачностью группы: иначе на стыках
+   пересекающихся штрихов полупрозрачный currentColor даёт видимые швы. */
+.nx-state svg { color: var(--text-main); opacity: .52; }
+.nx-state[data-tone="danger"] svg { color: var(--state-danger); opacity: 1; }
 
 .nx-skel-row {
   display: grid;

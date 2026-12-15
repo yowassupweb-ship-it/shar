@@ -180,6 +180,42 @@ def test_markers_do_not_overwrite_each_other(users, anna, boris, private_chat):
     assert mid
 
 
+def test_muted_chat_skips_web_push_immediately(users, anna, boris, private_chat, monkeypatch):
+    """Мьют чата сразу (без ожидания TTL кэша чата) убирает получателя из web-push,
+    кроме важных сообщений с «!» в начале."""
+    import app.modules.chats.messages as messages
+
+    pushes = []
+
+    def fake_notify(recipients, **kwargs):
+        pushes.append((list(recipients), kwargs))
+        return {"sent": 1, "failed": 0}
+
+    monkeypatch.setattr(messages.push_service, "notify", fake_notify)
+    monkeypatch.setattr(messages, "_call_presence_count", lambda uid: 0)
+    monkeypatch.setattr(messages.push_activity, "is_active", lambda uid: False)
+    monkeypatch.setattr(messages.push_activity, "mark_pushed", lambda *a, **k: None)
+
+    # Личный чат переиспользуется между тестами — снимаем возможные мьюты.
+    anna.post(f"/api/chats/{private_chat}/mute", json={"muted": False})
+    boris.post(f"/api/chats/{private_chat}/mute", json={"muted": False})
+
+    # Прогреваем кэш чата (require_member кэширует чат на 30 с).
+    assert send(anna, private_chat, "до мьюта").status_code == 200
+    assert pushes and users.ids["boris"] in pushes[-1][0]
+    pushes.clear()
+
+    assert anna.post(f"/api/chats/{private_chat}/mute", json={"muted": True}).status_code == 200
+    assert send(boris, private_chat, "после мьюта").status_code == 200
+    assert pushes == []
+
+    # Важное сообщение пробивает мьют.
+    assert send(boris, private_chat, "!важное").status_code == 200
+    assert len(pushes) == 1 and users.ids["anna"] in pushes[0][0]
+    # Возвращаем чат в исходное состояние для остальных тестов.
+    anna.post(f"/api/chats/{private_chat}/mute", json={"muted": False})
+
+
 def test_system_message_not_exposed(users, anna, private_chat):
     assert anna.post(f"/api/chats/{private_chat}/system-message", json={"content": "Система: вы уволены"}).status_code in (404, 405)
 
