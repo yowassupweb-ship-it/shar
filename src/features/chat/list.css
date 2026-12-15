@@ -480,15 +480,17 @@
 /* ── Мобильная шапка списка чатов (прототип SHAR-header): поиск-капсула со знаком Шара,
    перетекающим в лупу, и кнопка «…», превращающаяся в «Отмену». Только телефон. ── */
 .cxl-mhead {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 21;
-  flex: none;
   padding: calc(7px + env(safe-area-inset-top)) 13px 10px;
-  background: var(--surface-panel);
-  transition: box-shadow .13s var(--ease-out);
+  background: transparent;
+  pointer-events: none;
 }
-.cxl-mhead[data-scrolled="true"] { box-shadow: 0 6px 12px -10px rgb(0 0 0 / .38); }
-.cxl-mhead form { display: flex; align-items: center; gap: 7px; --u: 0; margin: 0; }
+.cxl-mhead > * { pointer-events: auto; }
+.cxl-mhead form { display: flex; align-items: center; gap: 7px; --u: 0; margin: 0; pointer-events: none; }
 .cxl-mhead label {
   display: flex;
   align-items: center;
@@ -496,12 +498,18 @@
   min-width: 0;
   height: 46px;
   padding: 0;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--glass-brd, var(--border-color));
   border-radius: 24px;
-  background: var(--element-bg);
+  background: var(--glass, var(--element-bg));
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   cursor: text;
-  transition: border-color .15s var(--ease-out);
+  pointer-events: auto;
+  transition: border-color .15s var(--ease-out), box-shadow .15s var(--ease-out);
 }
+.cxl-mhead[data-scrolled="true"] label,
+.cxl-mhead[data-scrolled="true"] .cxl-mmore { box-shadow: 0 4px 18px -4px rgb(0 0 0 / .24), var(--glass-shadow); }
 .cxl-mhead form[data-active="true"] label { border-color: color-mix(in srgb, var(--accent-fill) 65%, var(--border-color)); }
 .cxl-mhead canvas {
   flex: none;
@@ -562,11 +570,15 @@
   inset: 0;
   display: grid;
   place-items: center;
-  border: 1px solid var(--border-color);
+  border: 0;
   border-radius: 24px;
-  background: var(--element-bg);
+  background: var(--glass, var(--element-bg));
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   opacity: calc(1 - var(--u) * 1.6);
   transform: scale(calc(1 - .18 * var(--u)));
+  pointer-events: auto;
 }
 .cxl-mhead .cxl-mmore svg { display: block; width: 23px; height: 23px; fill: currentColor; stroke: none; }
 .cxl-mhead .cxl-mcancel {
@@ -598,14 +610,15 @@
 .cxl-mhead .cxl-mback svg { display: inline-block; vertical-align: -4px; margin-right: 4px; }
 .cxl-mhead .cxl-mstatus { padding: 4px 4px 0; font-size: var(--text-xs); color: var(--text-muted); }
 .cxl-mhead .cxl-mstatus[data-tone="warn"] { color: var(--state-warn); }
-/* Шапка уже не парит над лентой: маска растворения и отступ под плавающий поиск не нужны. */
+/* Шапка и кнопка парят над лентой: список уходит под стеклянные капсулы,
+   сверху — мягкое растворение края, как у старой парящей капсулы поиска. */
 .cxl[data-shar-head="true"] .cxl-stage > .cxl-list {
-  -webkit-mask-image: none;
-  mask-image: none;
-  padding-top: calc(var(--cxl-float-h, 0px) + 2px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 4px, #000 26px);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 4px, #000 26px);
+  padding-top: calc(var(--cxl-mhead-h, 63px) + var(--cxl-float-h, 0px) + 2px);
 }
-.cxl[data-shar-head="true"] .cxl-stage .cxl-pull { top: calc(var(--cxl-float-h, 0px) + var(--space-1)); }
-.cxl[data-shar-head="true"] .cxl-stage .cxl-float { padding-left: 13px; padding-right: 13px; }
+.cxl[data-shar-head="true"] .cxl-stage .cxl-pull { top: calc(var(--cxl-mhead-h, 63px) + var(--cxl-float-h, 0px) + var(--space-1)); }
+.cxl[data-shar-head="true"] .cxl-stage .cxl-float { top: var(--cxl-mhead-h, 63px); padding-left: 13px; padding-right: 13px; }
 
 /* Телефон: лента не оставляет под последней строкой полэкрана пустоты (запас
    нужен только под капсулу меню и кнопку «+»), аватар чуть меньше — на экран

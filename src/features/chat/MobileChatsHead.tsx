@@ -55,7 +55,7 @@ function orbit(ctx: CanvasRenderingContext2D, logo: HTMLImageElement, cx: number
   ctx.restore();
 }
 
-export default function MobileChatsHead({ query, onQuery, archiveView, onArchiveBack, toolsAnchor, onToolsAnchor, status, scrolled, inputRef }: {
+export default function MobileChatsHead({ query, onQuery, archiveView, onArchiveBack, toolsAnchor, onToolsAnchor, status, scrolled, inputRef, headRef }: {
   query: string;
   onQuery: (value: string) => void;
   archiveView: boolean;
@@ -65,6 +65,7 @@ export default function MobileChatsHead({ query, onQuery, archiveView, onArchive
   status: string;
   scrolled: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
+  headRef: RefObject<HTMLElement | null>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -125,7 +126,7 @@ export default function MobileChatsHead({ query, onQuery, archiveView, onArchive
   const placeholder = archiveView ? 'Поиск в архиве' : 'Поиск по чатам';
 
   return (
-    <header className="cxl-mhead" data-scrolled={scrolled ? 'true' : undefined}>
+    <header ref={headRef} className="cxl-mhead" data-scrolled={scrolled ? 'true' : undefined}>
       <form
         ref={formRef}
         role="search"

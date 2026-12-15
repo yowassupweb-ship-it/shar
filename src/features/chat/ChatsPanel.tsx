@@ -119,6 +119,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const mobile = useCompactLayout();
   const [scrolled, setScrolled] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const headRef = useRef<HTMLElement>(null);
 
   useEffect(() => { setNotif(notificationState()); }, []);
   // Короткий оборот знака при запуске — «приложение проснулось».
@@ -166,15 +167,22 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const shown = useRowWindow(listRef, rowsRef, list.length);
   const stageRef = useRef<HTMLDivElement>(null);
   const floatRef = useRef<HTMLDivElement>(null);
-  // Высота парящей капсулы (с полосой архива) → отступ списка сверху.
+  // Высота парящих шапки и капсулы (с полосой архива) → отступ списка сверху.
   useEffect(() => {
     const stage = stageRef.current;
     const float = floatRef.current;
     if (!stage || !float) return undefined;
-    const ro = new ResizeObserver(() => stage.style.setProperty('--cxl-float-h', `${Math.ceil(float.offsetHeight)}px`));
+    const head = headRef.current;
+    const sync = () => {
+      stage.style.setProperty('--cxl-float-h', `${Math.ceil(float.offsetHeight)}px`);
+      stage.style.setProperty('--cxl-mhead-h', `${head ? Math.ceil(head.offsetHeight) : 0}px`);
+    };
+    const ro = new ResizeObserver(sync);
     ro.observe(float);
+    if (head) ro.observe(head);
+    sync();
     return () => ro.disconnect();
-  }, []);
+  }, [mobile, archiveView]);
   const pillRef = useRef<HTMLDivElement>(null);
   const pull = useRef({ startY: 0, active: false, dist: 0, lastY: 0, lastT: 0, vel: 0 });
   const [pullStage, setPullStage] = useState<PullStage>('idle');
@@ -276,6 +284,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           status={status}
           scrolled={scrolled}
           inputRef={searchRef}
+          headRef={headRef}
         />
       ) : (
       <header className="cxl-head">

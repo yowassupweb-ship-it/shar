@@ -32,6 +32,9 @@
   top: 0;
   left: 0;
   z-index: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   pointer-events: none;
   width: 0;
   height: 0;
@@ -39,7 +42,8 @@
   background: var(--surface-selected);
   opacity: 0;
   will-change: transform, width, height;
-  transition: transform .38s cubic-bezier(.3, 1.18, .35, 1), width .38s cubic-bezier(.3, 1.18, .35, 1), height .38s cubic-bezier(.3, 1.18, .35, 1), opacity .18s var(--ease-out);
+  /* Без перелёта за границы: пружина с overshoot выносила подложку за капсулу. */
+  transition: transform .34s cubic-bezier(.25, .9, .3, 1), width .34s cubic-bezier(.25, .9, .3, 1), height .34s cubic-bezier(.25, .9, .3, 1), opacity .18s var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) { .nx-nav-ind { transition: none; } }
 

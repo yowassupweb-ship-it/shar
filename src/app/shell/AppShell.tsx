@@ -132,7 +132,7 @@ function railAnchor(el: HTMLElement, rail: boolean): MenuAnchor {
 const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, agent, navSide, navLabels }: Omit<AppShellProps, 'children' | 'navHidden' | 'side'> & { navSide: boolean; navLabels: boolean }) {
   const listRef = useRef<HTMLUListElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  const indRef = useRef<HTMLSpanElement>(null);
+  const indRef = useRef<HTMLLIElement>(null);
   // Тревога у скрытого раздела иначе пропала бы — переносим её на «Ещё», откуда он открывается.
   const alerts = useMemo(() => {
     if (!rawAlerts) return rawAlerts;
@@ -243,10 +243,13 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
     const place = () => {
       const active = list.querySelector<HTMLElement>('.nx-nav-item[aria-current="page"]');
       if (!active) { ind.style.opacity = '0'; return; }
-      const nr = nav.getBoundingClientRect();
+      // Индикатор живёт внутри прокручиваемого списка и считается в координатах
+      // его содержимого: при горизонтальной прокрутке (телефон) и вертикальной
+      // (боковая полоса) он едет вместе с пунктом и не вылезает за капсулу.
+      const lr = list.getBoundingClientRect();
       const ar = active.getBoundingClientRect();
-      const x = ar.left - nr.left - nav.clientLeft;
-      const y = ar.top - nr.top - nav.clientTop;
+      const x = ar.left - lr.left + list.scrollLeft;
+      const y = ar.top - lr.top + list.scrollTop;
       if (first) {
         ind.style.transition = 'none';
         ind.style.transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -265,18 +268,15 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
       ind.style.height = `${ar.height}px`;
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
-    const onScroll = () => { if (first) place(); else schedule(); };
+    const onResize = () => { if (first) place(); else schedule(); };
     place();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onScroll) : null;
-    ro?.observe(nav);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
     ro?.observe(list);
-    for (const item of Array.from(list.children)) ro?.observe(item);
-    list.addEventListener('scroll', onScroll, { passive: true });
+    for (const item of Array.from(list.children)) if (item !== ind) ro?.observe(item);
     window.addEventListener('resize', schedule);
     return () => {
       cancelAnimationFrame(frame);
       ro?.disconnect();
-      list.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', schedule);
     };
   }, [section, compact, visibleTabs, navTools, navSide, navLabels, pathname, account]);
@@ -297,8 +297,8 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
         if (id && onNavToolDrop) { e.preventDefault(); onNavToolDrop(id); }
       }}
     >
-      <span ref={indRef} className="nx-nav-ind" aria-hidden="true" />
       <ul ref={listRef} className="nx-nav-list">
+        <li ref={indRef} className="nx-nav-ind" aria-hidden="true" />
         {/* «Ещё» всегда последним: инструменты, закреплённые в меню, встают до него — это добивка к разделам,
             а «Ещё» закрывает список. Открытый сейчас раздел виден, даже если скрыт, — иначе не понять, где ты. */}
         {SECTIONS.filter((s) => s.id !== 'more' && (s.id === section || isTabVisible(visibleTabs, s.id))).map((s) => {
