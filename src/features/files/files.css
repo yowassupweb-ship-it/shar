@@ -637,3 +637,50 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
   .nf-rseg button[aria-pressed="true"] { display: none; }
   .nf-rseg button { width: 34px; height: 34px; border-color: var(--border-color); background: var(--surface-panel, var(--bg-color)); color: var(--text-main); }
 }
+
+/* ── Шапка «Файлов»: один островок кнопок (без отдельных круглых подложек), поиск без капсулы ──
+   Селекторы с .nf-view — чтобы быть сильнее старых мобильных правил из restored-live.css. */
+.nf-view .nf-bar .nf-section { border: 0; background: transparent; box-shadow: none; padding: 0 4px 0 0; gap: 2px; color: var(--text-main); font-size: var(--text-lg); }
+.nf-view .nf-bar .nf-section:hover { background: transparent; color: var(--accent-color); }
+.nf-view .nf-search.nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
+.nf-view .nf-search.nx-search:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+.nf-view .nf-tools-round {
+  display: inline-flex; align-items: center; gap: 0; flex: none; padding: 2px; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+.nf-view .nf-tools-round .nf-rbtn {
+  width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; color: var(--text-main);
+}
+.nf-view .nf-tools-round .nf-rbtn-wide { width: auto; padding: 0 8px; gap: 4px; }
+.nf-view .nf-tools-round .nf-rbtn[data-primary] { background: transparent; color: var(--accent-color); }
+.nf-view .nf-tools-round .nf-rbtn[data-on] { color: var(--accent-color); }
+@media (hover: hover) {
+  .nf-view .nf-tools-round .nf-rbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+  .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+}
+.nf-view .nf-tools-round .nf-rbtn svg { width: 20px; height: 20px; }
+@media (max-width: 759.98px) {
+  .nf-view .nf-bar {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);
+    padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
+    border-bottom: 0;
+  }
+  .nf-view .nf-bar > .nf-left { display: flex; grid-column: 1 / -1; grid-row: 1; align-items: center; gap: var(--space-2); min-width: 0; }
+  .nf-view .nf-bar > .nf-search { display: flex; grid-column: 1; grid-row: 2; width: 100%; min-width: 0; flex: none; justify-self: stretch; min-height: 44px; }
+  .nf-view .nf-bar > .nf-tools {
+    display: flex; grid-column: 2; grid-row: 2; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 6px;
+    min-width: 0; max-width: 62vw; overflow-x: auto; scrollbar-width: none;
+  }
+  .nf-view .nf-bar > .nf-tools::-webkit-scrollbar { display: none; }
+  .nf-view .nf-crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+  .nf-view .nf-crumb { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+  .nf-view .nf-crumb-wrap:not(:last-child) .nf-crumb,
+  .nf-view .nf-crumbs > .nf-crumb:not([aria-current]) { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+  .nf-view .nf-bar .nf-section { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+  .nf-view .nf-tools-round .nf-rbtn { width: 40px; height: 40px; }
+  .nf-view .nf-tools-round .nf-rbtn-wide { width: 40px; padding: 0; }
+  .nf-view .nf-tools-round .nf-rbtn-wide .nf-rbtn-label,
+  .nf-view .nf-tools-round .nf-rbtn-wide svg:last-child { display: none; }
+}

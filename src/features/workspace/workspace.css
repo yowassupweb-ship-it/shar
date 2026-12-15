@@ -1312,3 +1312,41 @@ section.univer-popup .univerjs-icon { --univer-primary-600: currentColor; }
 .nws-cm-msg-reply:hover { color: var(--accent-color); }
 .nws-cm-msg-reply svg { flex: none; }
 @media (hover: none) { .nws-cm-msg-reply { opacity: 1; } }
+
+/* ── Панели «Офиса»: без «подкладок» под кнопками и поиском, кнопки в одном островке ── */
+.nws > .nws-list { padding-top: calc(var(--space-2) + env(safe-area-inset-top)); }
+.nws-kinds button[aria-pressed="true"] { background: transparent; border-color: transparent; }
+.nws-search-row > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
+.nws-search-row > .nx-search:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+.nws-search-row > .nws-density { border: 0; background: transparent; box-shadow: none; color: var(--text-2); }
+.nws-list-head .nws-import.nx-ghost { border: 0; background: transparent; box-shadow: none; color: var(--text-2); }
+.nws-list-head .nx-primary.nws-head-btn { background: transparent; color: var(--accent-color); box-shadow: none; }
+.nws-tools-island {
+  display: inline-flex; align-items: center; gap: 0; flex: none; padding: 2px; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+.nws-tools-island .nws-head-btn,
+.nws-tools-island .nws-density {
+  display: inline-grid; place-items: center; width: 40px; height: 40px; min-width: 0; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--text-main); gap: 0;
+}
+.nws-tools-island .nws-head-btn > svg,
+.nws-tools-island .nws-density > svg { width: 20px; height: 20px; }
+.nws-tools-island .nx-primary.nws-head-btn { color: var(--accent-color); background: transparent; }
+.nws-tools-island .nws-density[aria-pressed="true"] { color: var(--accent-color); background: transparent; }
+@media (hover: hover) {
+  .nws-tools-island .nws-head-btn:hover:not(:disabled),
+  .nws-tools-island .nws-density:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+}
+@media (max-width: 759.98px) {
+  .nws > .nws-list { padding-top: calc(var(--space-1) + env(safe-area-inset-top)); gap: var(--space-2); }
+  .nws-search-row { gap: var(--space-2); }
+  .nws-search-row > .nx-search { min-height: 44px; }
+  .nws-kinds button { min-height: 46px; }
+}
+/* Крупнее иконки на кнопках в шапке документа (история, комментарии, печать, скачать, ещё, назад). */
+.nws-item .nws-head .nx-icon-btn > svg { width: 20px; height: 20px; }
+.nws-item .nws-head .nws-star > svg { width: 18px; height: 18px; }
+.nws-item .nws-head .nws-share-btn > svg { width: 16px; height: 16px; }

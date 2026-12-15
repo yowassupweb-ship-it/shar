@@ -283,9 +283,11 @@ export default function ContactsScreen() {
                 }}
               />
               {mine && personal.ready && (
-                <button type="button" className="nx-primary ctl-add" onClick={() => setEditor({ contact: null })} aria-label="Новый контакт" title="Новый контакт">
-                  <Plus size={16} aria-hidden="true" />
-                </button>
+                <div className="ctl-tools-island">
+                  <button type="button" className="nx-primary ctl-add" onClick={() => setEditor({ contact: null })} aria-label="Новый контакт" title="Новый контакт">
+                    <Plus size={20} aria-hidden="true" />
+                  </button>
+                </div>
               )}
             </div>
             {!mine && (

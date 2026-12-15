@@ -375,3 +375,24 @@
 .pc-person-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-color); text-decoration: none; overflow-wrap: anywhere; }
 @media (hover: hover) { .pc-person-links a:hover { text-decoration: underline; text-underline-offset: 2px; } }
 .pc-person-note { margin: 0; font-size: var(--text-sm); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ── Панель «Контактов»: без «подкладок» под поиском и кнопками; счётчик на телефоне скрыт ── */
+.ctl-search-row > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
+.ctl-search-row > .nx-search:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+.ctl-tools-island {
+  display: inline-flex; align-items: center; flex: none; padding: 2px; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+.ctl-tools-island .ctl-add {
+  width: 40px; height: 40px; min-height: 0; border: 0; background: transparent; box-shadow: none; color: var(--accent-color);
+}
+@media (hover: hover) { .ctl-tools-island .ctl-add:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); } }
+.ctl-filters .ctl-dept-btn { border: 0; background: transparent; box-shadow: none; }
+.ctl-filters .ctl-dept-btn[data-active="true"] { color: var(--accent-color); }
+@media (max-width: 759.98px) {
+  .ctl-total { display: none; }
+  .ctl-search-row > .nx-search { min-height: 44px; }
+  .ctl-head { gap: var(--space-2); }
+}

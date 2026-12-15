@@ -798,6 +798,11 @@ export default function OfficeScreen() {
       <Plus size={15} aria-hidden="true" /><span className="nws-head-label">Создать</span>
     </button>
   );
+  const densityButton = (
+    <button type="button" className="nx-ghost nws-density" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
+      <ListTree size={16} aria-hidden="true" />
+    </button>
+  );
 
   return (
     <div className="nws" ref={layoutRef} data-open={openId ? 'true' : undefined} data-list={folded ? 'folded' : undefined}>
@@ -841,11 +846,20 @@ export default function OfficeScreen() {
         </div>
 
         <div className="nws-search-row">
-          {narrow && <>{importButton}{createButton}</>}
-          <SearchField value={query} onChange={setQuery} placeholder="Найти по названию и тексту" />
-          <button type="button" className="nx-ghost nws-density" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
-            <ListTree size={16} aria-hidden="true" />
-          </button>
+          <SearchField value={query} onChange={setQuery} placeholder={narrow ? 'Поиск' : 'Найти по названию и тексту'} />
+          {narrow ? (
+            <div className="nws-tools-island">
+              <button type="button" className="nx-ghost nws-import nws-head-btn" disabled={importing} title={`${importRule.label}: ${importRule.hint}`} aria-label={importRule.label} onClick={() => fileInput.current?.click()}>
+                <Upload size={20} aria-hidden="true" />
+              </button>
+              <button type="button" className="nx-primary nws-head-btn" title="Создать" aria-label="Создать" aria-haspopup="menu" aria-expanded={Boolean(create)} disabled={Boolean(busy) && !importing} onClick={(e) => setCreate({ element: e.currentTarget, align: 'end' })}>
+                <Plus size={20} aria-hidden="true" />
+              </button>
+              <button type="button" className="nx-ghost nws-density" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
+                <ListTree size={20} aria-hidden="true" />
+              </button>
+            </div>
+          ) : densityButton}
         </div>
         {importing && <p className="nws-hint" role="status">{busy.includes('/') ? `Читаю PDF: ${busy.split(':')[1]}` : 'Импортирую…'}</p>}
 
