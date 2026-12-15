@@ -9,6 +9,11 @@ import { showToast } from '@/shared/ui/Toast';
 import { meetingApi, meetingLink, MeetingError, type MeetingInfo, type MeetingJoin, type MeetingParticipant } from './meetingApi';
 import { MeetingConnection, type MeetingStatusTone } from './meetingRoom';
 import MeetingInviteDialog from './MeetingInviteDialog';
+import {
+  applySink, applySinkToAll, canSelectSink, getAudioOutputsInfo, isIOSDevice, nudgeIOSReceiverRoute,
+  primeIOSAudioCompanion, refreshAudioOutputs, registerAudioMedia, resetAudioRoute, routeTargetForSpeaker,
+  withIOSPlaybackStream, type AudioOutputsInfo,
+} from './audioRoute';
 import './meeting.css';
 
 /**
@@ -63,6 +68,8 @@ export default function MeetingPage() {
       setError('Введите имя, чтобы войти');
       return;
     }
+    // Жест нажатия ещё активен: готовим тихий трек для маршрута звука на iOS.
+    primeIOSAudioCompanion();
     setJoining(true);
     setError('');
     try {
@@ -170,6 +177,8 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
   const connection = useRef<MeetingConnection | null>(null);
   const leaveTimer = useRef(0);
   const startTimer = useRef(0);
+  const speakerState = useRef(speakerOn);
+  speakerState.current = speakerOn;
 
   const setStream = useCallback((setter: typeof setAudio) => (participantId: string, stream: MediaStream | null) => {
     setter((previous) => {
@@ -222,6 +231,37 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
     window.clearTimeout(startTimer.current);
   }, []);
 
+  // Устройства вывода и маршрут звука встречи (как в обычном звонке).
+  useEffect(() => {
+    void refreshAudioOutputs();
+    const onDevices = () => { void refreshAudioOutputs(); };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDevices);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDevices);
+      resetAudioRoute();
+    };
+  }, []);
+
+  // На iPhone setSinkId работает только внутри жеста: если аудио участников
+  // появилось позже первого касания, донастраиваем ушной динамик при следующем.
+  useEffect(() => {
+    if (!isIOSDevice()) return undefined;
+    const retry = () => {
+      if (speakerOn || !canSelectSink()) return;
+      const info = getAudioOutputsInfo();
+      if (!info.outputs.length) return;
+      const target = routeTargetForSpeaker(false, info);
+      if (outputId !== target.outputId) setOutputId(target.outputId);
+      void applySinkToAll(target.sinkId, true);
+    };
+    window.addEventListener('pointerdown', retry, true);
+    window.addEventListener('keydown', retry, true);
+    return () => {
+      window.removeEventListener('pointerdown', retry, true);
+      window.removeEventListener('keydown', retry, true);
+    };
+  }, [speakerOn, outputId]);
+
   useEffect(() => {
     const onUnload = () => {
       void meetingApi.leave(token, session.participant.id, session.participant.secret, true);
@@ -256,27 +296,27 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
   const toggleSpeaker = async () => {
     const next = !speakerOn;
     setSpeakerOn(next);
-    if (!next) {
-      setOutputId(null);
-      const audioSession = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-      if (audioSession) {
-        try { audioSession.type = 'play-and-record'; } catch { /* старый браузер */ }
-      }
+    if (!canSelectSink()) {
+      if (!next) setOutputId(null);
       return;
     }
-    if (typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype) {
-      try {
-        const outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput');
-        const real = outputs.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications');
-        const speaker = real.find((d) => /speaker|динамик|громк|loud/i.test(d.label) && !/earpiece|headset|наушник/i.test(d.label))
-          || real.find((d) => !/earpiece|headset|наушник|bluetooth/i.test(d.label));
-        if (speaker) setOutputId(speaker.deviceId);
-      } catch { /* разрешение на список не обязательно */ }
-      return;
-    }
-    const audioSession = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-    if (audioSession) {
-      try { audioSession.type = 'playback'; } catch { /* ignore */ }
+    const apply = (info: AudioOutputsInfo) => {
+      if (speakerState.current !== next) return;
+      const target = routeTargetForSpeaker(next, info);
+      setOutputId(target.outputId);
+      void applySinkToAll(target.sinkId, false);
+    };
+    const info = getAudioOutputsInfo();
+    if (info.outputs.length) {
+      const before = routeTargetForSpeaker(next, info).sinkId;
+      apply(info);
+      void refreshAudioOutputs().then((fresh) => {
+        if (!fresh.outputs.length || speakerState.current !== next) return;
+        const target = routeTargetForSpeaker(next, fresh);
+        if (target.sinkId !== before) apply(fresh);
+      });
+    } else {
+      void refreshAudioOutputs().then(apply);
     }
   };
 
@@ -291,8 +331,7 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
     list.sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : a.name.localeCompare(b.name, 'ru')));
     return list;
   }, [participants, meId]);
-  const forceVideoSink = speakerOn && !(typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype)
-    && !(navigator as Navigator & { audioSession?: unknown }).audioSession;
+  const forceVideoSink = speakerOn && !canSelectSink();
 
   return (
     <div className="mcall mcall-room">
@@ -410,16 +449,23 @@ function MeetingAudio({ stream, outputId, forceVideo }: { stream: MediaStream; o
 
   useEffect(() => {
     if (!element) return undefined;
-    element.srcObject = stream;
+    return registerAudioMedia(element);
+  }, [element]);
+
+  useEffect(() => {
+    if (!element) return;
+    void applySink(element, outputId || '', true);
+  }, [element, outputId]);
+
+  useEffect(() => {
+    if (!element) return undefined;
+    const playStream = withIOSPlaybackStream(stream);
+    element.srcObject = playStream;
     element.muted = false;
     element.volume = 1;
-    const sinkable = element as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
-    const apply = async () => {
-      if (typeof sinkable.setSinkId !== 'function') return;
-      try { await sinkable.setSinkId(outputId || ''); } catch { /* устройство исчезло */ }
-    };
     const start = () => { void element.play?.().catch(() => undefined); };
-    void apply().then(start, start);
+    start();
+    nudgeIOSReceiverRoute();
     // Автоплей после асинхронного входа может быть заблокирован — включаем
     // звук после первого касания/клавиши, как в обычном звонке.
     const retry = () => start();
@@ -429,9 +475,9 @@ function MeetingAudio({ stream, outputId, forceVideo }: { stream: MediaStream; o
       window.removeEventListener('pointerdown', retry);
       window.removeEventListener('keydown', retry);
       try { element.pause(); } catch { /* ignore */ }
-      if (element.srcObject === stream) element.srcObject = null;
+      if (element.srcObject === playStream) element.srcObject = null;
     };
-  }, [element, stream, outputId]);
+  }, [element, stream]);
 
   if (forceVideo) return <video ref={(node) => setElement(node)} className="mcall-audio" autoPlay playsInline />;
   return <audio ref={(node) => setElement(node)} className="mcall-audio" autoPlay playsInline />;

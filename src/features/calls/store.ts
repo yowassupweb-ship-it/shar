@@ -5,6 +5,10 @@ import { initials } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
 import { useChatStore } from '@/features/chat/store';
 import { callsApi } from './api';
+import {
+  applySinkToAll, canSelectSink, ensureAudioHost, getAudioOutputsInfo, isIOSDevice, primeIOSAudioCompanion,
+  refreshAudioOutputs, resetAudioRoute, routeTargetForSpeaker, type AudioOutputsInfo,
+} from './audioRoute';
 import { absoluteUrl, callDesktop, type DesktopCallAction, type DesktopIslandState } from './desktop';
 import { playCallEvent, playConnectChime, startRingtone, stopRingtone } from './ringtone';
 import type { CallConnection, CallEvent, CallKind, CallPeer, CallPhase, CallQuality } from './types';
@@ -65,6 +69,8 @@ interface CallActions {
   setAudioInput: (deviceId: string | null) => Promise<void>;
   setAudioOutput: (deviceId: string | null) => void;
   setSpeakerOn: (on: boolean) => Promise<void>;
+  /** Донастроить маршрут звука по текущему speakerOn (жест уже активен). */
+  retrySpeakerRoute: () => void;
   handleEvent: (event: CallEvent) => void;
 }
 
@@ -93,33 +99,6 @@ function rememberDevice(key: string, id: string | null) {
 const LOOPBACK_RE = /stereo\s*mix|what\s*u\s*hear|loopback|monitor|cable\s*output|voicemeeter|virtual\s*audio|vb-audio|blackhole|soundflower|aggregate/i;
 export function isLoopbackLabel(label: string | undefined | null): boolean {
   return LOOPBACK_RE.test(String(label || ''));
-}
-
-/** Устройство вывода, похожее на динамик, а не на ушной динамик/гарнитуру. */
-function looksLikeSpeaker(label: string | undefined | null): boolean {
-  const text = String(label || '');
-  if (!text || /earpiece|receiver|headset|headphone|наушник|гарнитур|bluetooth|airpods|hands[- ]free/i.test(text)) return false;
-  return /speaker|loudspeaker|динамик|громк|speakers/i.test(text);
-}
-
-type SinkableMedia = HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
-type AudioSessionLike = { type: string };
-
-function canSelectOutput(): boolean {
-  if (typeof HTMLMediaElement === 'undefined') return false;
-  return typeof (HTMLMediaElement.prototype as SinkableMedia).setSinkId === 'function';
-}
-
-function audioSession(): AudioSessionLike | null {
-  return (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession || null;
-}
-
-/** Выход по умолчанию — это не «динамик», а ушной динамик/гарнитура на телефоне. */
-function speakerDevice(outputs: MediaDeviceInfo[]): MediaDeviceInfo | null {
-  const real = outputs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
-  return real.find((d) => looksLikeSpeaker(d.label))
-    || real.find((d) => !/earpiece|receiver|headset|headphone|наушник|гарнитур|bluetooth|airpods|hands[- ]free/i.test(d.label))
-    || null;
 }
 
 function audioConstraints(deviceId: string | null): MediaTrackConstraints {
@@ -185,6 +164,17 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     const peer = peerOf(chatId, peerId);
     if (!peer) return;
 
+    // На iPhone сразу запоминаем маршрут до первого await: дальше жест
+    // пользователя теряется, а setSinkId без него отклоняется.
+    const ios = isIOSDevice();
+    const initialSpeakerOn = kind === 'video';
+    const route = ios ? routeTargetForSpeaker(initialSpeakerOn, getAudioOutputsInfo()) : null;
+    if (ios) {
+      ensureAudioHost();
+      primeIOSAudioCompanion();
+      if (route) void applySinkToAll(route.sinkId, true);
+    }
+
     let stream: MediaStream;
     try {
       stream = await getMedia(kind);
@@ -206,9 +196,14 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       localStream: stream,
       micOn: true,
       camOn: kind === 'video',
-      speakerOn: kind === 'video',
+      speakerOn: initialSpeakerOn,
+      ...(ios && route ? { audioOutputId: route.outputId } : {}),
       desktop,
       connection: 'new',
+    });
+    void refreshAudioOutputs().then(() => {
+      const cur = get();
+      if (cur.phase !== 'idle' && cur.phase !== 'ended') cur.retrySpeakerRoute();
     });
     if (desktop) openNativeCall(peer, kind, 'outgoing');
     left = false;
@@ -242,6 +237,14 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     stopRingtone();
     const peer = st.incomingFrom;
     console.info('[calls]', 'accept', JSON.stringify({ callId: st.callId, from: peer.name, kind: st.kind }));
+    const ios = isIOSDevice();
+    const initialSpeakerOn = st.kind === 'video';
+    const route = ios ? routeTargetForSpeaker(initialSpeakerOn, getAudioOutputsInfo()) : null;
+    if (ios) {
+      ensureAudioHost();
+      primeIOSAudioCompanion();
+      if (route) void applySinkToAll(route.sinkId, true);
+    }
     let stream: MediaStream;
     try {
       stream = await getMedia(st.kind);
@@ -261,9 +264,14 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
       localStream: stream,
       micOn: true,
       camOn: st.kind === 'video',
-      speakerOn: st.kind === 'video',
+      speakerOn: initialSpeakerOn,
+      ...(ios && route ? { audioOutputId: route.outputId } : {}),
       connection: 'connecting',
       minimized: false,
+    });
+    void refreshAudioOutputs().then(() => {
+      const cur = get();
+      if (cur.phase !== 'idle' && cur.phase !== 'ended') cur.retrySpeakerRoute();
     });
     try {
       // Входим в ту же комнату: после этого звонящий пришлёт offer.
@@ -363,64 +371,80 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     rememberDevice(OUT_KEY, next);
     set({ audioOutputId: next });
     console.info('[calls]', 'output-changed', JSON.stringify({ deviceId: next }));
-    if (next && !canSelectOutput()) {
+    if (next && !canSelectSink()) {
       showToast('Браузер не умеет выбирать устройство звука — используйте громкую связь', 'info');
+      return;
     }
+    if (canSelectSink()) void applySinkToAll(next || '', true);
   },
 
   /**
-   * Громкая связь. На Android/iOS у веб-звонка нет одного универсального API:
-   * сначала пробуем setSinkId (iOS 18.4+, десктоп), затем AudioSession
-   * (Safari: play-and-record — ушной динамик, playback — динамик), а если нет
-   * ни того, ни другого, интерфейс сам переключает удалённый поток на <video>
-   * (мобильные браузеры выводят его в динамик).
+   * Громкая связь.
+   *
+   * На десктопе и Android — выбор устройства вывода через setSinkId, а если
+   * его нет, удалённый поток играет <video> (мобильные браузеры выводят его
+   * в динамик). На iPhone системный маршрут звонка по умолчанию — громкая
+   * связь, поэтому «обычный» режим — это явный выбор ушного динамика (см.
+   * audioRoute.ts). Устройства берём из кэша, чтобы setSinkId вызвался
+   * синхронно внутри нажатия: без жеста iOS его отклоняет.
    */
   setSpeakerOn: async (on) => {
     set({ speakerOn: on });
     console.info('[calls]', 'speaker', JSON.stringify({ on }));
-    if (!on) {
+    const ios = isIOSDevice();
+    if (!on && !ios) {
       rememberDevice(OUT_KEY, null);
       set({ audioOutputId: null });
-      const session = audioSession();
-      if (session) {
-        try { session.type = 'play-and-record'; } catch { /* старый Safari */ }
-      }
+    }
+    if (!canSelectSink()) {
+      console.info('[calls]', 'speaker-video-sink');
       return;
     }
 
-    if (canSelectOutput()) {
-      try {
-        const all = await navigator.mediaDevices.enumerateDevices();
-        const chosen = speakerDevice(all.filter((d) => d.kind === 'audiooutput'));
-        if (chosen) {
-          rememberDevice(OUT_KEY, chosen.deviceId);
-          set({ audioOutputId: chosen.deviceId });
-          console.info('[calls]', 'speaker-device', JSON.stringify({ label: chosen.label, deviceId: chosen.deviceId }));
-          return;
-        }
-      } catch { /* нет разрешения на список — ниже попробуем сессию/видео */ }
-    }
-
-    const session = audioSession();
-    if (session) {
-      try {
-        session.type = 'playback';
-        await new Promise((resolve) => { window.setTimeout(resolve, 250); });
-        const live = localStream?.getAudioTracks()[0];
-        if (live && live.readyState !== 'live') {
-          session.type = 'play-and-record';
-          showToast('Громкая связь не включилась — микрофон остался активен', 'info');
-          return;
-        }
-        console.info('[calls]', 'speaker-audiosession', 'playback');
+    const apply = (info: AudioOutputsInfo) => {
+      if (get().speakerOn !== on) return;
+      const target = routeTargetForSpeaker(on, info);
+      if (on && !ios && !target.outputId) {
+        console.info('[calls]', 'speaker-device-missing');
         return;
-      } catch {
-        try { session.type = 'play-and-record'; } catch { /* ignore */ }
       }
-    }
+      if (!ios) {
+        if (on) rememberDevice(OUT_KEY, target.outputId);
+        else rememberDevice(OUT_KEY, null);
+      }
+      set({ audioOutputId: target.outputId });
+      void applySinkToAll(target.sinkId, false);
+      console.info('[calls]', 'speaker-route', JSON.stringify({
+        on, ios, sink: target.sinkId ? 'device' : 'default',
+        hasSpeaker: Boolean(info.speakerId), hasReceiver: Boolean(info.receiverId),
+      }));
+    };
 
-    // setSinkId и AudioSession недоступны: RemoteMedia переключится на <video>.
-    console.info('[calls]', 'speaker-video-sink');
+    const info = getAudioOutputsInfo();
+    if (info.outputs.length) {
+      const before = routeTargetForSpeaker(on, info).sinkId;
+      apply(info);
+      void refreshAudioOutputs().then((fresh) => {
+        if (get().speakerOn !== on || !fresh.outputs.length) return;
+        const target = routeTargetForSpeaker(on, fresh);
+        if (target.sinkId !== before || target.outputId !== get().audioOutputId) apply(fresh);
+      });
+    } else {
+      void refreshAudioOutputs().then((fresh) => apply(fresh));
+    }
+  },
+
+  retrySpeakerRoute: () => {
+    const st = get();
+    if (st.phase === 'idle' || st.phase === 'ended') return;
+    if (!isIOSDevice() || !canSelectSink()) return;
+    const info = getAudioOutputsInfo();
+    if (!info.outputs.length) return;
+    const target = routeTargetForSpeaker(st.speakerOn, info);
+    if (st.audioOutputId !== target.outputId) set({ audioOutputId: target.outputId });
+    // applySink пропускает элементы с уже применённым sink; повтор нужен для
+    // новых элементов (трек пришёл позже) — и всё это внутри текущего жеста.
+    void applySinkToAll(target.sinkId, true);
   },
 
   handleEvent: (event) => {
@@ -672,6 +696,7 @@ function applyIslandState(data: DesktopIslandState | null | undefined) {
 
 function reset() {
   stopRingtone();
+  resetAudioRoute();
   const current = useCallStore.getState();
   // Выгрузили страницу/приложение посреди звонка — хотя бы выходим из комнаты.
   if (!left && current.phase !== 'idle' && current.phase !== 'ended') sendLeave(current);
@@ -728,6 +753,7 @@ function finish(reason: string) {
   }
   localStream?.getTracks().forEach((t) => t.stop());
   localStream = null;
+  resetAudioRoute();
   useCallStore.setState({
     phase: 'ended',
     endedAt: Date.now(),
@@ -1044,6 +1070,9 @@ async function getMedia(kind: CallKind): Promise<MediaStream> {
       autoGainControl: s.autoGainControl,
     }));
   }
+  // После разрешения на микрофон у устройств появляются человеческие названия —
+  // запоминаем, где «Динамик», а где «Ушной динамик».
+  void refreshAudioOutputs();
   return stream;
 }
 
@@ -1101,6 +1130,13 @@ function onCallWake() {
   void pollIncomingRing();
 }
 
+function onAudioDeviceChange() {
+  void refreshAudioOutputs().then(() => {
+    const st = useCallStore.getState();
+    if (st.phase !== 'idle' && st.phase !== 'ended') st.retrySpeakerRoute();
+  });
+}
+
 /** Подписка на сигнализацию. Вызывается один раз при входе в приложение. */
 export function startCallEvents() {
   if (unsubscribe) return;
@@ -1112,6 +1148,8 @@ export function startCallEvents() {
   window.addEventListener('online', onCallWake);
   window.addEventListener('focus', onCallWake);
   document.addEventListener('visibilitychange', onCallWake);
+  void refreshAudioOutputs();
+  navigator.mediaDevices?.addEventListener?.('devicechange', onAudioDeviceChange);
   incomingPollTimer = window.setInterval(() => {
     if (useCallStore.getState().phase === 'idle') void pollIncomingRing();
   }, INCOMING_POLL_MS);
@@ -1132,6 +1170,7 @@ export function stopCallEvents() {
   window.removeEventListener('online', onCallWake);
   window.removeEventListener('focus', onCallWake);
   document.removeEventListener('visibilitychange', onCallWake);
+  navigator.mediaDevices?.removeEventListener?.('devicechange', onAudioDeviceChange);
   window.clearInterval(incomingPollTimer);
   incomingPollTimer = 0;
   incomingPollBusy = false;

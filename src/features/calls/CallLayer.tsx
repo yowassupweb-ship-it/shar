@@ -3,13 +3,13 @@ import { ChevronUp, Mic, MicOff, Minus, Phone, PhoneOff, SlidersHorizontal, Vide
 import { Avatar } from '@/shared/ui/Avatar';
 import { Menu, MenuItem } from '@/shared/ui/overlay';
 import { isLoopbackLabel, useCallStore, startCallEvents, stopCallEvents } from './store';
+import { applySink, attachAudioHostStream, canSelectSink, ensureAudioHost, isIOSDevice } from './audioRoute';
 import CallPulse from './CallPulse';
 import { callDesktop } from './desktop';
 import type { PulseMode } from './pulse';
 import type { CallPeer } from './types';
 import './calls.css';
 
-type SinkableMedia = HTMLMediaElement & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
 type CallAudioStateBridge = {
   inputId: string | null;
   outputId: string | null;
@@ -22,15 +22,6 @@ type CallAudioWindow = Window & {
   __sharCallAudioState?: () => CallAudioStateBridge;
 };
 
-function canSelectSink(): boolean {
-  return typeof HTMLMediaElement !== 'undefined'
-    && typeof (HTMLMediaElement.prototype as SinkableMedia).setSinkId === 'function';
-}
-
-function hasAudioSession(): boolean {
-  return !!(navigator as Navigator & { audioSession?: unknown }).audioSession;
-}
-
 /**
  * Окно звонка поверх любого раздела. Три состояния, как в Telegram:
  * входящий вызов, окно разговора и свёрнутая полоска. Ничего не блокирует
@@ -41,12 +32,47 @@ export default function CallLayer() {
   const desktop = useCallStore((s) => s.desktop);
   const minimized = useCallStore((s) => s.minimized);
   const remoteStream = useCallStore((s) => s.remoteStream);
+  const outputId = useCallStore((s) => s.audioOutputId);
   const speakerOn = useCallStore((s) => s.speakerOn);
+  // Без setSinkId (Android/старый Safari) громкую связь включает только
+  // воспроизведение потока через <video>: звук тогда идёт из скрытого видео.
+  const forceVideoSink = speakerOn && !canSelectSink();
 
   useEffect(() => {
     startCallEvents();
     return () => stopCallEvents();
   }, []);
+
+  // Звук удалённого собеседника (и голосового, и видеозвонка) играет один
+  // скрытый <audio>, созданный заранее: его sink можно сменить прямо в
+  // обработчике нажатия, пока на iOS активен пользовательский жест.
+  useEffect(() => {
+    if (phase === 'idle' || phase === 'ended' || !remoteStream || forceVideoSink) {
+      attachAudioHostStream(null);
+      return;
+    }
+    attachAudioHostStream(remoteStream);
+  }, [phase, remoteStream, forceVideoSink]);
+
+  useEffect(() => {
+    if (phase === 'idle' || phase === 'ended') return;
+    const host = ensureAudioHost();
+    if (host) void applySink(host, outputId || '', true);
+  }, [phase, outputId]);
+
+  // setSinkId на iOS разрешён только внутри жеста. Если при старте звонка
+  // устройства ещё не были известны (первый запрос доступа к микрофону),
+  // донастраиваем маршрут при первом же касании/клавише.
+  useEffect(() => {
+    if (!isIOSDevice() || phase === 'idle' || phase === 'ended') return undefined;
+    const retry = () => useCallStore.getState().retrySpeakerRoute();
+    window.addEventListener('pointerdown', retry, true);
+    window.addEventListener('keydown', retry, true);
+    return () => {
+      window.removeEventListener('pointerdown', retry, true);
+      window.removeEventListener('keydown', retry, true);
+    };
+  }, [phase]);
 
   // Мост для окна звонка Shar OS: оно не имеет доступа к микрофону (file://),
   // поэтому список устройств и переключение делает главное окно, а окно звонка
@@ -67,13 +93,6 @@ export default function CallLayer() {
       delete bridge.__sharCallAudioState;
     };
   }, []);
-
-  // Safari держит звонок в режиме play-and-record (ушной динамик). Для видео
-  // сразу просим динамик — как в Telegram; для голосового ждём кнопку.
-  useEffect(() => {
-    if (phase !== 'active' || !speakerOn) return;
-    void useCallStore.getState().setSpeakerOn(true);
-  }, [phase, speakerOn]);
 
   // Держим экран включённым во время разговора: как в Telegram, телефон не
   // гаснет посреди звонка. Браузер сам отпустит lock, когда вкладка уйдёт в фон.
@@ -104,45 +123,58 @@ export default function CallLayer() {
 
   if (phase === 'idle') return null;
 
-  // В Shar OS звук разговора живёт в главном окне, а карточки там нет —
-  // отдельный невидимый <audio> держит удалённый поток, иначе звонок «немой».
-  const sink = desktop && remoteStream ? <RemoteAudioSink stream={remoteStream} /> : null;
-
   // В Shar OS разговор живёт в отдельном окне. В приложении остаётся только
   // свёрнутый в островок звонок — когда окно свернули, как в Telegram.
+  // Звук при этом играет общий скрытый <audio> (см. эффект выше).
   if (desktop) {
-    if (!minimized || phase === 'ended') return sink;
+    if (!minimized || phase === 'ended') return null;
     return (
-      <>
-        {sink}
-        <div className="shcall-layer" aria-live="polite">
-          <CallIsland />
-        </div>
-      </>
+      <div className="shcall-layer" aria-live="polite">
+        <CallIsland />
+      </div>
     );
   }
 
   return (
-    <div className="shcall-layer" aria-live="polite">
-      {phase === 'incoming' ? <IncomingCall /> : <ActiveCall />}
-    </div>
+    <>
+      {forceVideoSink && remoteStream && phase !== 'incoming' && <FallbackVideoAudio stream={remoteStream} />}
+      <div className="shcall-layer" aria-live="polite">
+        {phase === 'incoming' ? <IncomingCall /> : <ActiveCall />}
+      </div>
+    </>
   );
 }
 
-function RemoteAudioSink({ stream }: { stream: MediaStream }) {
-  return <RemoteMedia stream={stream} className="shcall-audio-sink" />;
+/** Запасной путь для браузеров без setSinkId: <video> играет поток в громкую связь. */
+function FallbackVideoAudio({ stream }: { stream: MediaStream }) {
+  const [el, setEl] = useState<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (!el || !stream) return undefined;
+    el.srcObject = stream;
+    el.muted = false;
+    el.volume = 1;
+    const start = () => { void el.play?.().catch(() => undefined); };
+    start();
+    const retry = () => start();
+    window.addEventListener('pointerdown', retry, { once: true });
+    window.addEventListener('keydown', retry, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
+      try { el.pause(); } catch { /* уже остановлен */ }
+      if (el.srcObject === stream) el.srcObject = null;
+    };
+  }, [el, stream]);
+  return <video ref={(node) => setEl(node)} className="shcall-audio-sink" autoPlay playsInline />;
 }
 
 /**
- * Один и тот же удалённый поток играет либо <audio>, либо <video>. На телефоне
- * без setSinkId/AudioSession <video> — единственный способ увести звук из
- * ушного динамика в громкую связь. setSinkId применяем к любому из элементов.
+ * Удалённое видео видеозвонка. Звук играет общий скрытый <audio>
+ * (attachAudioHostStream), поэтому <video> приглушён — иначе собеседник
+ * слышался бы дважды.
  */
 function RemoteMedia({ stream, video, className }: { stream: MediaStream; video?: boolean; className?: string }) {
-  const outputId = useCallStore((s) => s.audioOutputId);
-  const speakerOn = useCallStore((s) => s.speakerOn);
   const [el, setEl] = useState<HTMLMediaElement | null>(null);
-  const forceVideo = !video && speakerOn && !canSelectSink() && !hasAudioSession();
 
   useEffect(() => {
     if (!el || !stream) return undefined;
@@ -150,68 +182,33 @@ function RemoteMedia({ stream, video, className }: { stream: MediaStream; video?
     // Ни при каких обстоятельствах не выводим свой микрофон: это и есть
     // «я слышу себя». Если поток вдруг оказался локальным — молчим.
     if (local && stream.getTracks().some((t) => local.getTracks().some((lt) => lt.id === t.id))) {
-      console.warn('[CallAudioSink]', 'local-stream-blocked');
+      console.warn('[CallVideo]', 'local-stream-blocked');
       return undefined;
     }
     el.srcObject = stream;
-    el.muted = false;
+    el.muted = true;
     el.volume = 1;
-    let cancelled = false;
-    console.info('[CallAudioSink]', 'stream', JSON.stringify({
-      tracks: stream.getTracks().map((t) => `${t.kind}:${t.readyState}`),
-      sink: outputId || 'default',
-    }));
-
     const start = () => {
-      // autoplay в Electron обычно срабатывает сам, но после сна/переключения
-      // окна или при заблокированном автоплее нужен явный повтор.
-      void el.play?.().then(() => {
-        if (!cancelled) console.info('[CallAudioSink]', 'playing', JSON.stringify({ paused: el.paused, volume: el.volume }));
-      }).catch((err: unknown) => {
-        if (!cancelled) console.warn('[CallAudioSink]', 'play failed', (err as { name?: string })?.name || String(err));
+      void el.play?.().catch((err: unknown) => {
+        console.warn('[CallVideo]', 'play failed', (err as { name?: string })?.name || String(err));
       });
     };
-    const applySink = async () => {
-      const sinkable = el as SinkableMedia;
-      if (typeof sinkable.setSinkId !== 'function') return;
-      try {
-        await sinkable.setSinkId(outputId || '');
-        if (!cancelled) console.info('[CallAudioSink]', 'sink', JSON.stringify({ sinkId: sinkable.sinkId || 'default' }));
-      } catch (err) {
-        if (!cancelled) console.warn('[CallAudioSink]', 'sink failed', (err as { name?: string })?.name || String(err));
-        // Устройство исчезло (отключили наушники) — возвращаемся к системному.
-        try { await sinkable.setSinkId(''); } catch { /* уже некуда */ }
-      }
-    };
-    const onPlaying = () => {
-      console.info('[CallAudioSink]', 'onplaying', JSON.stringify({ paused: el.paused, volume: el.volume }));
-    };
-    const onError = () => {
-      console.warn('[CallAudioSink]', 'error', JSON.stringify({ code: el.error?.code, message: el.error?.message }));
-    };
-    el.addEventListener('playing', onPlaying);
-    el.addEventListener('error', onError);
-    void applySink().then(start, start);
-    // Если браузер всё-таки заблокировал автоплей — включаем после первого жеста.
+    start();
+    // Если браузер заблокировал автоплей — включаем после первого жеста.
     const retry = () => start();
     window.addEventListener('pointerdown', retry, { once: true });
     window.addEventListener('keydown', retry, { once: true });
 
     return () => {
-      cancelled = true;
-      el.removeEventListener('playing', onPlaying);
-      el.removeEventListener('error', onError);
       window.removeEventListener('pointerdown', retry);
       window.removeEventListener('keydown', retry);
       try { el.pause(); } catch { /* уже остановлен */ }
       if (el.srcObject === stream) el.srcObject = null;
     };
-  }, [el, stream, outputId]);
+  }, [el, stream]);
 
-  if (video || forceVideo) {
-    return <video ref={(node) => setEl(node)} className={className} autoPlay playsInline />;
-  }
-  return <audio ref={(node) => setEl(node)} className={className} autoPlay playsInline />;
+  if (!video) return null;
+  return <video ref={(node) => setEl(node)} className={className} autoPlay playsInline muted />;
 }
 
 function IncomingCall() {
@@ -362,10 +359,7 @@ function CallCard() {
             <video ref={localVideo} className="shcall-local" autoPlay playsInline muted data-hidden={!st.camOn || undefined} />
           </>
         ) : (
-          <>
-            {st.remoteStream && <RemoteMedia stream={st.remoteStream} className="shcall-audio-sink" />}
-            <StagePeer peer={st.peer} mode={pulseMode} stream={st.remoteStream} />
-          </>
+          <StagePeer peer={st.peer} mode={pulseMode} stream={st.remoteStream} />
         )}
       </div>
 
@@ -473,7 +467,7 @@ function CallAudioMenu({ className = 'shcall-round', iconSize = 20 }: { classNam
               {isLoopbackLabel(d.label) && <span className="shcall-device-note">захват звука</span>}
             </MenuItem>
           ))}
-          {canSelectSink() && (
+          {canSelectSink() && !isIOSDevice() && (
             <>
               <div className="nx-menu-sep" />
               <div className="nx-menu-label">Звук</div>
