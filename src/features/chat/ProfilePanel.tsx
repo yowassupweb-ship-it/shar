@@ -25,6 +25,7 @@ import {
 import { Spinner } from '@/shared/ui/Spinner';
 import { useProgressive } from '@/shared/ui/useProgressive';
 import { MailLink } from '@/features/mail';
+import { PROFILE_PHOTO_H, useProfileCover } from './useProfileCover';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 
@@ -75,6 +76,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
   const photo = attachmentUrl(chat?.avatar || other?.avatar || '');
   const inCall = useCallStore((s) => s.phase !== 'idle');
   const startCall = useCallStore((s) => s.startCall);
+  const cover = useProfileCover();
 
   const [tab, setTab] = useState<Tab>(group ? 'members' : 'media');
   const [media, setMedia] = useState<Entry[] | null>(null);
@@ -238,37 +240,50 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
     onJump(id, createdAt ?? media?.find((item) => item.messageId === id)?.createdAt);
   };
 
+  const coverShown = cover.height > 0;
+  const avatarFade = coverShown ? Math.max(0, 1 - cover.height / 110) : 1;
+  const avatarScale = coverShown ? 1 - Math.min(0.12, (cover.height / 110) * 0.12) : 1;
+
   return (
     <aside className="cxp" aria-label="Профиль">
-      <header className="cxp-head">
-        <h2>{group ? 'Группа' : 'Профиль'}</h2>
-        <button type="button" className="nx-icon-btn" onClick={() => setPanel(null)} aria-label="Закрыть панель"><X size={16} /></button>
-      </header>
-      <div className="cxp-body nx-scroll-y cxf">
-        {/* Круглое фото по центру, как в «Контактах» iOS: не зависит от ширины
-            панели — ничего не обрезается и не растягивается. Нажатие — фото целиком. */}
-        <div className="cxf-photo" data-kind={kind}>
-          <span className="cxf-photo-frame">
-            {/* Тот же Avatar, что в шапке и списке: фото → рисованный аватар →
-                инициалы. Раньше здесь грузилась картинка напрямую, и при битом фото
-                профиль показывал инициалы, а шапка — рисованный аватар. */}
-            <button
-              type="button"
-              className="cxf-photo-btn"
-              disabled={!photo}
-              onClick={() => { if (photo) setViewer({ items: [{ url: photo, author: title }], start: 0 }); }}
-              aria-label={photo ? 'Открыть фото' : title}
-            >
-              <Avatar name={title} seed={chatId} src={chat?.avatar || other?.avatar} person={Boolean(chat && !group && !kind)} kind={kind} size={128} />
-            </button>
-            {canManage && (
-              <label className="cxf-photo-edit" title="Сменить фото группы">
-                {busy === 'photo' ? <Spinner size={16} /> : <Camera size={16} />}
-                <span className="nx-sr">Сменить фото группы</span>
-                <input type="file" accept="image/*" hidden disabled={busy === 'photo'} onChange={(e) => void changePhoto(e)} />
-              </label>
-            )}
-          </span>
+      <button type="button" className="cxf-float cxf-float-close" onClick={() => setPanel(null)} aria-label="Закрыть панель"><X size={20} /></button>
+      <div ref={cover.bodyRef} className="cxp-body nx-scroll-y cxf" data-cover-dragging={cover.dragging || undefined}>
+        <div className="cxf-top" style={{ height: Math.max(PROFILE_PHOTO_H, cover.height) }}>
+          <div className="cxf-cover" aria-hidden="true" data-fallback={!photo || undefined} style={{ height: cover.height }}>
+            {photo
+              ? <img src={photo} alt="" draggable={false} />
+              : <Avatar name={title} seed={chatId} person={Boolean(chat && !group && !kind)} kind={kind} size={168} />}
+          </div>
+          {/* Круглое фото по центру, как в «Контактах» iOS: не зависит от ширины
+              панели — ничего не обрезается и не растягивается. Нажатие — фото целиком.
+              Потянули вниз — поверх раскрывается полная фотография (useProfileCover). */}
+          <div
+            className="cxf-photo"
+            data-kind={kind}
+            style={{ opacity: avatarFade, transform: `scale(${avatarScale})`, pointerEvents: cover.height > 50 ? 'none' : undefined }}
+          >
+            <span className="cxf-photo-frame">
+              {/* Тот же Avatar, что в шапке и списке: фото → рисованный аватар →
+                  инициалы. Раньше здесь грузилась картинка напрямую, и при битом фото
+                  профиль показывал инициалы, а шапка — рисованный аватар. */}
+              <button
+                type="button"
+                className="cxf-photo-btn"
+                disabled={!photo}
+                onClick={() => { if (photo) setViewer({ items: [{ url: photo, author: title }], start: 0 }); }}
+                aria-label={photo ? 'Открыть фото' : title}
+              >
+                <Avatar name={title} seed={chatId} src={chat?.avatar || other?.avatar} person={Boolean(chat && !group && !kind)} kind={kind} size={128} />
+              </button>
+              {canManage && (
+                <label className="cxf-photo-edit" title="Сменить фото группы">
+                  {busy === 'photo' ? <Spinner size={16} /> : <Camera size={16} />}
+                  <span className="nx-sr">Сменить фото группы</span>
+                  <input type="file" accept="image/*" hidden disabled={busy === 'photo'} onChange={(e) => void changePhoto(e)} />
+                </label>
+              )}
+            </span>
+          </div>
         </div>
 
         <div className="cxf-hero">
@@ -288,7 +303,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
 
         <div className="cxf-actions">
           <button type="button" className="cxf-action" onClick={onSearch}>
-            <span className="cxf-action-icon"><SearchIcon size={18} /></span><span>Поиск</span>
+            <span className="cxf-action-icon"><SearchIcon size={22} /></span><span>Поиск</span>
           </button>
           {other && !favorites && !group && (
             <>
@@ -299,7 +314,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
                 title={inCall ? 'Вы уже в звонке' : 'Позвонить'}
                 onClick={() => void startCall(chatId, String(other.id), 'voice')}
               >
-                <span className="cxf-action-icon"><Phone size={18} /></span><span>Звонок</span>
+                <span className="cxf-action-icon"><Phone size={22} /></span><span>Звонок</span>
               </button>
               <button
                 type="button"
@@ -308,13 +323,13 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
                 title={inCall ? 'Вы уже в звонке' : 'Видеозвонок'}
                 onClick={() => void startCall(chatId, String(other.id), 'video')}
               >
-                <span className="cxf-action-icon"><Video size={18} /></span><span>Видео</span>
+                <span className="cxf-action-icon"><Video size={22} /></span><span>Видео</span>
               </button>
             </>
           )}
           {!favorites && (
             <button type="button" className="cxf-action" aria-pressed={muted} onClick={() => void toggleMute(chatId)} aria-label={muted ? 'Включить звук' : 'Выключить звук'}>
-              <span className="cxf-action-icon">{muted ? <BellOff size={18} /> : <Bell size={18} />}</span><span>{muted ? 'Без звука' : 'Звук'}</span>
+              <span className="cxf-action-icon">{muted ? <BellOff size={22} /> : <Bell size={22} />}</span><span>{muted ? 'Без звука' : 'Звук'}</span>
             </button>
           )}
         </div>

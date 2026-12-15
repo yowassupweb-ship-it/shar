@@ -934,13 +934,56 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nxv-strip:hover .nxv-thumb img, .nxv-strip:focus-within .nxv-thumb img { opacity: 1; }
 .nxv-strip:hover .nxv-thumb[aria-current="true"], .nxv-strip:focus-within .nxv-thumb[aria-current="true"] { opacity: 1; box-shadow: 0 0 0 2px #fff; }
 @media (hover: hover) { .nxv-strip .nxv-thumb:hover { opacity: .9; } }
-/* Мышь стоит — шапка и стрелки уходят (ImageViewer: data-idle). */
-.nxv-bar, .nxv-nav { transition: opacity var(--duration-base) var(--ease-out); }
-.nxv[data-idle] .nxv-bar, .nxv[data-idle] .nxv-nav { opacity: 0; pointer-events: none; }
+/* Панель масштаба и поворота — видна всегда (на ПК и на телефоне), пока не скрыта тапом/простоем. */
+.nxv-tools {
+  position: absolute;
+  left: 50%;
+  bottom: calc(60px + var(--nx-safe-bottom, 0px));
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: rgb(24 24 26 / .76);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 12px 34px rgb(0 0 0 / .4);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+  opacity: var(--viewer-bg);
+  animation: nx-fade var(--duration-base) var(--ease-out);
+}
+.nxv-tool {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--on-media);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  --btn-transition: background var(--duration-fast) var(--ease-out);
+}
+.nxv-tool-pct { width: auto; min-width: 54px; padding: 0 8px; }
+@media (hover: hover) { .nxv-tool:hover { background: rgb(255 255 255 / .14); } }
+.nxv-tool:active { background: rgb(255 255 255 / .22); }
+.nxv-tool:disabled { opacity: .35; pointer-events: none; }
+.nxv-tool-sep { width: 1px; height: 20px; margin: 0 3px; background: rgb(255 255 255 / .18); }
+
+/* Мышь стоит — шапка, панель и стрелки уходят (ImageViewer: data-idle). */
+.nxv-bar, .nxv-nav, .nxv-tools, .nxv-strip { transition: opacity var(--duration-base) var(--ease-out); }
+.nxv[data-idle] .nxv-bar, .nxv[data-idle] .nxv-nav, .nxv[data-idle] .nxv-tools, .nxv[data-idle] .nxv-strip { opacity: 0; pointer-events: none; }
 .nxv[data-idle] { cursor: none; }
-@media (prefers-reduced-motion: reduce) { .nxv-thumb, .nxv-thumb img, .nxv-bar, .nxv-nav { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .nxv-thumb, .nxv-thumb img, .nxv-bar, .nxv-nav, .nxv-tools, .nxv-strip { transition: none; } .nxv-tools { animation: none; } }
 @media (pointer: coarse) {
   .nxv-nav { display: none; }
+  .nxv-tool { width: 40px; height: 40px; }
+  .nxv-tools { bottom: calc(62px + var(--nx-safe-bottom, 0px)); }
 }
 
 /* ── Раздел внутри каркаса (NxRoot) ───────────────────────────────────────
@@ -992,7 +1035,10 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nx-search input { font-size: var(--text-sm); appearance: none; -webkit-appearance: none; }
 .nx-search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 .nx-search-clear { flex: none; width: 22px; height: 22px; margin-right: -6px; }
-@media (max-width: 759.98px) { .nx-search { min-height: 44px; } }
+@media (max-width: 759.98px) {
+  .nx-search { min-height: 44px; }
+  .nx-search > svg { flex: none; width: 20px; height: 20px; }
+}
 
 /* Подпись группы в меню (как «Статус» в контекстном меню macOS). */
 .nx-menu-label { padding: 6px 12px 2px; font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--text-muted); letter-spacing: 0.02em; }
@@ -1065,4 +1111,5 @@ html[data-platform="electron"][data-theme="black"]:has(.nx) #shar-titlebar {
 .nx-menu-item > span:has(> .nx-menu-kbd) { display: flex; flex: 1; align-items: center; min-width: 0; }
 .nx-menu-kbd { margin-left: auto; padding-left: 18px; color: var(--text-muted); font: inherit; font-size: var(--text-xs); white-space: nowrap; }
 
-/* Знак DeepSeek (кит из брендбука) — маской: цвет берётся из текста, синего квадрата нет. */.brand-glyph { display: inline-block; flex: none; background: currentColor; -webkit-mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; }
+/* Знак DeepSeek (кит из брендбука) — маской: цвет берётся из текста, синего квадрата нет. */
+.brand-glyph { display: inline-block; flex: none; background: currentColor; -webkit-mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; mask: url(/icons/brand-deepseek.svg) center / contain no-repeat; }

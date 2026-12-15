@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, MessageCircle, MessageSquareText, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MessageCircle, MessageSquareText, RotateCcw, RotateCw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { thumbUrl } from './media';
 import { downloadFile } from '@/shared/platform/download';
 import './imageViewerComments.css';
@@ -16,10 +16,11 @@ import './imageViewerComments.css';
  * Жесты пишут transform прямо в DOM — без перерисовки React на каждый кадр.
  *
  * Открывается в натуральном размере: маленькое фото не растягивается, большое вписывается в экран (не крупнее).
- * Кнопок масштаба нет: колесо, щипок, двойной клик, +/− и 1 (100%) / 0 (по экрану); проценты коротко всплывают
- * по центру. R — повернуть, Home/End — первое и последнее фото.
+ * На ПК внизу видна панель масштаба и поворота (−, %, +, поворот, сброс); колесо, щипок, двойной клик, +/− и
+ * 1 (100%) / 0 (по экрану) тоже работают. R — повернуть, Home/End — первое и последнее фото.
  *
- * Не мешает смотреть: шапка и стрелки прячутся, пока мышь стоит; лента внизу — тонкие полоски, миниатюрами
+ * Не мешает смотреть: на ПК шапка, панель и стрелки прячутся, пока мышь стоит (но не пока курсор над ними);
+ * на телефоне тап по фото включает и выключает значки с подписью. Лента внизу — тонкие полоски, миниатюрами
  * раскрывается при наведении.
  */
 
@@ -86,17 +87,34 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
   const rotationRef = useRef(0);
   rotationRef.current = rotation;
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
-  // Мышь стоит — шапка и стрелки уходят, фото на весь экран; любое движение или клавиша — возвращаются.
+  const [zoomPct, setZoomPct] = useState(100);
+  // Мышь стоит — шапка, панель и стрелки уходят, фото на весь экран; любое движение или клавиша — возвращаются.
+  // Пока курсор над самими панелями (шапка, инструменты, лента), не прячем: иначе кнопки уезжали из-под мыши.
+  // На телефоне мыши нет: тап по фото включает и выключает значки с подписью.
   const [idle, setIdle] = useState(false);
   const idleTimer = useRef(0);
+  const holdChrome = useRef(false);
+  const tapTimer = useRef(0);
   const wake = useCallback(() => {
+    // На телефоне тап по фото включает и выключает значки с подписью.
+    if (window.matchMedia('(pointer: coarse)').matches) return;
     setIdle(false);
     window.clearTimeout(idleTimer.current);
-    // На телефоне мыши нет — шапку (и крестик) не прячем: иначе выйти из просмотра было бы нечем.
-    if (window.matchMedia('(pointer: coarse)').matches) return;
-    idleTimer.current = window.setTimeout(() => setIdle(true), IDLE_MS);
+    idleTimer.current = window.setTimeout(() => { if (!holdChrome.current) setIdle(true); }, IDLE_MS);
   }, []);
+  useEffect(() => () => { window.clearTimeout(tapTimer.current); window.clearTimeout(idleTimer.current); }, []);
   useEffect(() => { wake(); return () => window.clearTimeout(idleTimer.current); }, [wake]);
+  const hold = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    holdChrome.current = true;
+    setIdle(false);
+    window.clearTimeout(idleTimer.current);
+  }, []);
+  const release = useCallback((e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') return;
+    holdChrome.current = false;
+    wake();
+  }, [wake]);
   const zoomAtRef = useRef<(next: number, cx: number, cy: number, animate?: boolean) => void>(() => undefined);
   const item = items[index];
   const photoRef = useRef<HTMLDivElement>(null);
@@ -173,6 +191,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
   const reset = useCallback((animate = true) => {
     view.current = { scale: 1, x: 0, y: 0 };
+    setZoomPct(Math.round(base.current * 100));
     apply(animate);
   }, [apply]);
 
@@ -298,6 +317,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     const whole = fullRef.current || (asked > 0 && nw < asked);
     const k = whole ? Math.min(1, fitK) : fitK;
     base.current = k;
+    setZoomPct(Math.round(view.current.scale * k * 100));
     img.style.width = `${Math.floor(nw * k)}px`;
     img.style.height = `${Math.floor(nh * k)}px`;
   }, []);
@@ -349,12 +369,14 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     // Не больше экрана — картинка по центру, двигать её незачем.
     if (s <= 1) { v.x = 0; v.y = 0; }
     apply(animate);
+    setZoomPct(Math.round(s * base.current * 100));
     say(`${Math.round(s * base.current * 100)}%`, 900);
   }, [apply, say]);
   zoomAtRef.current = zoomAt;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      setIdle(false);
       wake();
       const field = (e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]');
       if (field) return;
@@ -387,7 +409,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
   // ── Указатели: перетаскивание, щипок, свайпы ──────────────────────────────
   const pts = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef({ sx: 0, sy: 0, vx: 0, vy: 0, mode: 'none' as 'none' | 'pan' | 'swipe' | 'pinch', pinchD: 0, pinchS: 1, t: 0, tapAt: 0 });
+  const gesture = useRef({ sx: 0, sy: 0, vx: 0, vy: 0, mode: 'none' as 'none' | 'pan' | 'swipe' | 'pinch', pinchD: 0, pinchS: 1, t: 0, tapAt: 0, tapOnPhoto: false });
 
   // После перетаскивания браузер присылает click — он не должен закрывать просмотр.
   const suppressClick = useRef(false);
@@ -406,6 +428,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
       return;
     }
     g.sx = e.clientX; g.sy = e.clientY; g.vx = view.current.x; g.vy = view.current.y; g.t = performance.now();
+    g.tapOnPhoto = Boolean((e.target as HTMLElement).closest('.nxv-photo'));
     g.mode = view.current.scale > 1 ? 'pan' : 'swipe';
   };
 
@@ -453,13 +476,22 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     const moved = Math.hypot(dx, dy) > 8;
     suppressClick.current = moved;
     if (!moved) {
-      // Тап: двойной — зум к точке / сброс.
+      // Тап: двойной — зум к точке / сброс. На телефоне одиночный тап по фото
+      // переключает значки и подпись (с короткой паузой, чтобы не мешать двойному).
       const now = performance.now();
       if (now - g.tapAt < 300) {
         g.tapAt = 0;
+        window.clearTimeout(tapTimer.current);
         if (view.current.scale !== 1) reset(); else zoomAt(base.current < 0.98 ? 1 / base.current : 2.5, e.clientX, e.clientY, true);
       } else {
         g.tapAt = now;
+        if (g.tapOnPhoto && window.matchMedia('(pointer: coarse)').matches) {
+          window.clearTimeout(tapTimer.current);
+          tapTimer.current = window.setTimeout(() => {
+            tapTimer.current = 0;
+            setIdle((v) => !v);
+          }, 240);
+        }
       }
       g.mode = 'none';
       return;
@@ -479,6 +511,16 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
   useLayoutEffect(() => { apply(); }, [apply, index]);
 
+  const zoomCenter = (k: number) => {
+    const r = stageRef.current?.getBoundingClientRect();
+    if (r) zoomAt(view.current.scale * k, r.left + r.width / 2, r.top + r.height / 2, true);
+  };
+  const resetAll = () => {
+    setRotation(0);
+    rotationRef.current = 0;
+    reset(true);
+  };
+
   if (!item || typeof document === 'undefined') return null;
   const root = document.querySelector('.nx') || document.body;
   const preview = thumbUrl(item.url, 640);
@@ -486,7 +528,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
   return createPortal(
     <div ref={rootRef} className="nxv" role="dialog" aria-modal="true" aria-label="Просмотр фото" data-idle={idle || undefined}
       onPointerMove={wake} onPointerDown={wake}>
-      <header className="nxv-bar">
+      <header className="nxv-bar" onPointerEnter={hold} onPointerLeave={release}>
         <div className="nxv-meta">
           {(item.name || item.author) && <b title={item.name || item.author}>{item.name || item.author}</b>}
           <span>{[item.name ? item.author : '', item.date, natural ? `${natural.w}×${natural.h}` : '', items.length > 1 ? `${index + 1} из ${items.length}` : ''].filter(Boolean).join(' · ')}</span>
@@ -581,6 +623,17 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
         </div>
       </div>
 
+      <div className="nxv-tools" role="toolbar" aria-label="Масштаб и поворот" onPointerEnter={hold} onPointerLeave={release}>
+        <button type="button" className="nxv-tool" onClick={() => zoomCenter(1 / 1.4)} aria-label="Уменьшить" title="Уменьшить (−)"><ZoomOut size={18} /></button>
+        <button type="button" className="nxv-tool nxv-tool-pct" onClick={() => reset(true)} aria-label={`Масштаб ${zoomPct}%, вписать в экран`} title="Вписать в экран (0)">{zoomPct}%</button>
+        <button type="button" className="nxv-tool" onClick={() => zoomCenter(1.4)} aria-label="Увеличить" title="Увеличить (+)"><ZoomIn size={18} /></button>
+        <span className="nxv-tool-sep" aria-hidden="true" />
+        <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 270) % 360)} aria-label="Повернуть влево" title="Повернуть влево (R)"><RotateCcw size={18} /></button>
+        <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 90) % 360)} aria-label="Повернуть вправо" title="Повернуть вправо"><RotateCw size={18} /></button>
+        <span className="nxv-tool-sep" aria-hidden="true" />
+        <button type="button" className="nxv-tool" onClick={resetAll} aria-label="Сбросить масштаб и поворот" title="Сбросить всё"><Maximize2 size={18} /></button>
+      </div>
+
       {commentsOpen && (
         <aside className="nxv-cp" aria-label="Комментарии к фото">
           <header className="nxv-cp-head">
@@ -617,10 +670,10 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
       {items.length > 1 && (
         <>
-          <button type="button" className="nxv-nav" data-dir="prev" disabled={index === 0} onClick={() => go(-1)} aria-label="Предыдущее фото"><ChevronLeft size={26} /></button>
-          <button type="button" className="nxv-nav" data-dir="next" disabled={index === items.length - 1} onClick={() => go(1)} aria-label="Следующее фото"><ChevronRight size={26} /></button>
+          <button type="button" className="nxv-nav" data-dir="prev" disabled={index === 0} onPointerEnter={hold} onPointerLeave={release} onClick={() => go(-1)} aria-label="Предыдущее фото"><ChevronLeft size={26} /></button>
+          <button type="button" className="nxv-nav" data-dir="next" disabled={index === items.length - 1} onPointerEnter={hold} onPointerLeave={release} onClick={() => go(1)} aria-label="Следующее фото"><ChevronRight size={26} /></button>
           {/* Лента — полоски (текущее фото — длиннее); наведение раскрывает миниатюры. */}
-          <div ref={stripRef} className="nxv-strip" role="tablist" aria-label="Все фото">
+          <div ref={stripRef} className="nxv-strip" role="tablist" aria-label="Все фото" onPointerEnter={hold} onPointerLeave={release}>
             {items.map((it, i) => (
               <button
                 key={`${it.url}-${i}`}

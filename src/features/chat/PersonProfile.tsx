@@ -4,12 +4,13 @@ import type { User } from '@/shared/types/chat';
 import { showToast } from '@/shared/ui/Toast';
 import { getDepartmentColor, getDepartmentName } from '@/shared/lib/departmentColors';
 import { Avatar } from '@/shared/ui/Avatar';
-import { lastSeenText } from '@/shared/ui/format';
+import { attachmentUrl, lastSeenText } from '@/shared/ui/format';
 import { SectionIcon } from '@/shared/ui/SectionIcon';
 import { createChat } from './actions';
 import { displayName, openChat, setPanel, useChatStore } from './store';
 import { Spinner } from '@/shared/ui/Spinner';
 import { MailLink } from '@/features/mail';
+import { PROFILE_PHOTO_H, useProfileCover } from './useProfileCover';
 
 /**
  * Профиль человека внутри боковой панели — открывается нажатием на его
@@ -25,9 +26,11 @@ export default function PersonProfile({ userId, onBack }: { userId: string; onBa
   const u = useChatStore((s) => s.users[userId]) as Person | undefined;
   const me = useChatStore((s) => s.me);
   const [busy, setBusy] = useState(false);
+  const cover = useProfileCover();
   const name = displayName(u) || 'Сотрудник';
   const mine = String(me?.id ?? '') === userId;
   const deptColor = u?.department ? getDepartmentColor(u.department) : undefined;
+  const photo = attachmentUrl(u?.avatar || '');
 
   const write = async () => {
     setBusy(true);
@@ -41,21 +44,29 @@ export default function PersonProfile({ userId, onBack }: { userId: string; onBa
     openChat(id);
   };
 
+  const coverShown = cover.height > 0;
+  const avatarFade = coverShown ? Math.max(0, 1 - cover.height / 110) : 1;
+  const avatarScale = coverShown ? 1 - Math.min(0.12, (cover.height / 110) * 0.12) : 1;
+
   return (
     <aside className="cxp" aria-label={`Профиль: ${name}`}>
-      <header className="cxp-head">
-        <button type="button" className="nx-icon-btn" onClick={onBack} aria-label="Назад к профилю чата"><ArrowLeft size={18} /></button>
-        <h2>Профиль</h2>
-        <button type="button" className="nx-icon-btn" onClick={() => setPanel(null)} aria-label="Закрыть панель"><X size={16} /></button>
-      </header>
-      <div className="cxp-body nx-scroll-y cxf">
-        <div className="cxf-photo">
-          <span className="cxf-photo-frame">
-            {/* Тот же Avatar, что в шапке и списке — одинаковая картинка везде. */}
-            <span className="cxf-photo-btn cxf-photo-static">
-              <Avatar name={name} seed={userId} src={u?.avatar} person size={128} />
+      <button type="button" className="cxf-float cxf-float-back" onClick={onBack} aria-label="Назад к профилю чата"><ArrowLeft size={20} /></button>
+      <button type="button" className="cxf-float cxf-float-close" onClick={() => setPanel(null)} aria-label="Закрыть панель"><X size={20} /></button>
+      <div ref={cover.bodyRef} className="cxp-body nx-scroll-y cxf" data-cover-dragging={cover.dragging || undefined}>
+        <div className="cxf-top" style={{ height: Math.max(PROFILE_PHOTO_H, cover.height) }}>
+          <div className="cxf-cover" aria-hidden="true" data-fallback={!photo || undefined} style={{ height: cover.height }}>
+            {photo
+              ? <img src={photo} alt="" draggable={false} />
+              : <Avatar name={name} seed={userId} person size={168} />}
+          </div>
+          <div className="cxf-photo" style={{ opacity: avatarFade, transform: `scale(${avatarScale})`, pointerEvents: cover.height > 50 ? 'none' : undefined }}>
+            <span className="cxf-photo-frame">
+              {/* Тот же Avatar, что в шапке и списке — одинаковая картинка везде. */}
+              <span className="cxf-photo-btn cxf-photo-static">
+                <Avatar name={name} seed={userId} src={u?.avatar} person size={128} />
+              </span>
             </span>
-          </span>
+          </div>
         </div>
 
         <div className="cxf-hero">
@@ -69,12 +80,12 @@ export default function PersonProfile({ userId, onBack }: { userId: string; onBa
 
         <div className="cxf-actions">
           <button type="button" className="cxf-action" onClick={() => void write()} disabled={busy} aria-busy={busy || undefined}>
-            <span className="cxf-action-icon">{busy ? <Spinner size={18} /> : <SectionIcon name="chats" size={22} />}</span>
+            <span className="cxf-action-icon">{busy ? <Spinner size={22} /> : <SectionIcon name="chats" size={26} />}</span>
             <span>{mine ? 'Избранное' : 'Написать'}</span>
           </button>
           {u?.phone && (
             <a className="cxf-action" href={`tel:${u.phone.replace(/[^\d+]/g, '')}`}>
-              <span className="cxf-action-icon"><Phone size={18} /></span><span>Позвонить</span>
+              <span className="cxf-action-icon"><Phone size={22} /></span><span>Позвонить</span>
             </a>
           )}
         </div>
