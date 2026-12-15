@@ -1,6 +1,9 @@
 """Техподдержка: обращения туристов с техническими проблемами сайта.
 
-Модуль для менеджеров (инструмент `support` в enabled_tools; админ видит всегда).
+Доступ к модулю — у всех, кому открыты «Заявки» (site-leads / manage-leads, админ
+видит всегда): все они видят все обращения и могут отвечать. Уведомления при этом
+приходят только по своим категориям (исполнителю категории) и по своим обращениям
+(менеджеру — ответ специалиста).
 
   * Менеджер отвечает на звонок туриста и сразу создаёт обращение — оно уже в
     работе (менеджер слушает туриста и пишет в переписку). Создатель становится
@@ -32,12 +35,11 @@ from app.core import schema
 from app.core.db import db
 from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity, require_admin
+from app.modules.leads.routing import can_work as can_work_leads
 from app.modules.workspace.store import table_ready
 
 router = APIRouter()
 log = logging.getLogger("shar.support")
-
-TOOL = "support"
 
 # Встроенные категории. Свои категории живут в support_categories и идут после них.
 CATEGORIES = (
@@ -134,14 +136,11 @@ WHERE t.description <> ''
 
 # ─── Доступ ──────────────────────────────────────────────────────────────────
 
-def _tools(user: Dict[str, Any]) -> list:
-    return user.get("enabled_tools") or user.get("enabledTools") or []
-
-
 def _can_access(user: Optional[Dict[str, Any]]) -> bool:
+    """Доступ к техподдержке — тот же, что к «Заявкам» (site-leads / manage-leads, админ)."""
     if not user:
         return False
-    return user.get("role") == "admin" or TOOL in _tools(user)
+    return can_work_leads(user)
 
 
 def require_support(me: Identity = Depends(current_identity)) -> Identity:
@@ -673,6 +672,7 @@ def add_message(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity =
 def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity = Depends(require_support)):
     _require_ready()
     existing = _get_ticket_row(ticket_id)
+    old_status = _normalize_status(existing.get("status"))
 
     if ("category" in body or "assigneeId" in body) and not me.is_admin:
         raise HTTPException(403, "Передачу обращения может менять только администратор")
@@ -749,5 +749,27 @@ def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity
     new_assignee = str(row["assignee_id"]) if row.get("assignee_id") else None
     if new_assignee and new_assignee != old_assignee:
         _notify_assigned(row, users, categories, new_assignee, reassigned=bool(old_assignee))
+
+    # Специалист решил проблему клиента — менеджеру-создателю приходит отдельная отбивка.
+    new_status = _normalize_status(row.get("status"))
+    manager_id = str(row.get("manager_id") or "")
+    if (
+        new_status in ("resolved", "closed")
+        and old_status not in ("resolved", "closed")
+        and manager_id
+        and manager_id != me.user_id
+    ):
+        actor_name = _display_name(users.get(me.user_id), me.display_name)
+        is_assignee = bool(new_assignee) and new_assignee == me.user_id
+        who = "Специалист" if is_assignee else "Сотрудник"
+        problem = str(row.get("problem") or "обращение")
+        if new_status == "resolved":
+            text = f"Техподдержка: проблема решена — обращение #{ticket_id} «{problem}». {who}: {actor_name}"
+        else:
+            text = f"Техподдержка: обращение #{ticket_id} «{problem}» закрыто. {who}: {actor_name}"
+        if row.get("tourist_name"):
+            text += f". Турист: {row['tourist_name']}"
+        _notify_user(manager_id, text, ticket_id)
+
     _notify_changed()
     return {"ticket": _ticket_view(row, users, categories)}

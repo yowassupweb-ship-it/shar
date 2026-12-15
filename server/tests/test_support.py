@@ -24,8 +24,9 @@ def clean_support(users):
 def staff(users, clean_support):
     from app.core.db import db
 
-    db.update_user(users.ids["anna"], {"enabledTools": ["support"]})
-    db.update_user(users.ids["boris"], {"enabledTools": ["support"]})
+    # Доступ к техподдержке — тот же, что к «Заявкам» (site-leads / manage-leads), отдельного флага нет.
+    db.update_user(users.ids["anna"], {"enabledTools": ["site-leads"]})
+    db.update_user(users.ids["boris"], {"enabledTools": ["site-leads"]})
     return users.ids
 
 
@@ -66,6 +67,19 @@ def test_access_meta_and_admin_only_settings(client, users, admin, anna, clara, 
     assert anna.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"]}}).status_code == 403
     assert clara.post("/api/support/categories", json={"label": "Оплата"}).status_code == 403
 
+    # Доступ определяется «Заявками»: старый флаг support без них не пускает, manage-leads — пускает.
+    from app.core.db import db
+
+    db.update_user(users.ids["clara"], {"enabledTools": ["support"]})
+    assert clara.get("/api/support/meta").status_code == 403
+    db.update_user(users.ids["clara"], {"enabledTools": ["manage-leads"]})
+    assert clara.get("/api/support/meta").status_code == 200
+    db.update_user(users.ids["anna"], {"enabledTools": []})
+    assert anna.get("/api/support/meta").status_code == 403
+    db.update_user(users.ids["anna"], {"enabledTools": ["site-leads"]})
+    assert anna.get("/api/support/meta").status_code == 200
+    db.update_user(users.ids["clara"], {"enabledTools": []})
+
     # Админ задаёт свою категорию; она попадает в справочник после встроенных.
     r = admin.post("/api/support/categories", json={"label": "Оплата"})
     assert r.status_code == 200, r.text
@@ -78,6 +92,13 @@ def test_access_meta_and_admin_only_settings(client, users, admin, anna, clara, 
 
 
 def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, clara, staff):
+    from app.core.db import db
+
+    # Пётр тоже с доступом к «Заявкам»: видит все обращения, но уведомления — только по своим категориям/обращениям.
+    viewer_id = users.create("peter")
+    db.update_user(viewer_id, {"enabledTools": ["site-leads"]})
+    viewer = users.login("peter")
+
     # Менеджер создаёт обращение во время звонка — оно уже в работе, создатель становится менеджером.
     r = anna.post("/api/support/tickets", json={
         "category": "auth", "problem": "Не могу войти", "priority": "high",
@@ -110,6 +131,13 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert found["assigneeId"] == users.ids["boris"] and found["assigneeName"] == "Boris"
     assert listed["counts"]["in_progress"] == 1 and listed["counts"]["all"] == 1
     assert len(support_notices(boris, users.ids["boris"], tid)) == 1
+    # Создатель не получает отбивку о передаче, а сторонний сотрудник с доступом не получает её вообще.
+    assert len(support_notices(anna, users.ids["anna"], tid)) == 0
+    assert len(support_notices(viewer, viewer_id, tid)) == 0
+    # Все с доступом видят все обращения и могут открыть карточку с перепиской.
+    assert any(item["id"] == tid for item in viewer.get("/api/support/tickets").json()["tickets"])
+    viewer_detail = viewer.get(f"/api/support/tickets/{tid}").json()
+    assert viewer_detail["ticket"]["managerName"] == "Anna" and len(viewer_detail["messages"]) == 1
 
     # Исполнителем может быть только сотрудник с доступом к техподдержке.
     assert admin.put("/api/support/assignees", json={"assignees": {"auth": users.ids["clara"]}}).status_code == 400
@@ -130,11 +158,13 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert [(m["authorId"], m["text"]) for m in detail["messages"]][-1] == (users.ids["boris"], reply["text"])
     assert len(support_notices(anna, users.ids["anna"], tid)) == 1
     assert len(support_notices(boris, users.ids["boris"], tid)) == 1  # только первичная передача
+    assert len(support_notices(viewer, viewer_id, tid)) == 0  # чужая категория — тишина
 
     # Менеджер пишет специалисту — отбивка снова уходит специалисту.
     r = anna.post(f"/api/support/tickets/{tid}/messages", json={"text": "Safari на iPhone, ошибка после кода"})
     assert r.status_code == 200, r.text
     assert len(support_notices(boris, users.ids["boris"], tid)) == 2
+    assert len(support_notices(viewer, viewer_id, tid)) == 0
 
     # Передачу (категорию и кому передано) меняет только админ.
     assert anna.patch(f"/api/support/tickets/{tid}", json={"category": "interface"}).status_code == 403
@@ -177,6 +207,26 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert r.status_code == 200
     assert boris.get("/api/support/waiting").json()["total"] == 0
     assert anna.get("/api/support/waiting").json()["total"] == 1  # пришёл ответ специалиста
+
+    # Специалист отметил проблему решённой — менеджеру-создателю приходит уведомление,
+    # а сторонним сотрудникам с доступом — нет.
+    anna_before = len(support_notices(anna, users.ids["anna"], tid))
+    r = boris.patch(f"/api/support/tickets/{tid}", json={"status": "resolved"})
+    assert r.status_code == 200 and r.json()["ticket"]["status"] == "resolved"
+    anna_after = support_notices(anna, users.ids["anna"], tid)
+    assert len(anna_after) == anna_before + 1
+    assert "проблема решена" in anna_after[-1]["content"]
+    assert len(support_notices(viewer, viewer_id, tid)) == 0
+    # Повторное «Решено» и закрытие уже решённого не шлют лишних уведомлений.
+    assert boris.patch(f"/api/support/tickets/{tid}", json={"status": "resolved"}).status_code == 200
+    assert boris.patch(f"/api/support/tickets/{tid}", json={"status": "closed"}).status_code == 200
+    assert len(support_notices(anna, users.ids["anna"], tid)) == anna_before + 1
+    # Менеджер сам закрывает своё обращение — уведомление себе не приходит.
+    r = boris.patch(f"/api/support/tickets/{tid}", json={"status": "in_progress"})
+    assert r.status_code == 200
+    anna_before = len(support_notices(anna, users.ids["anna"], tid))
+    assert anna.patch(f"/api/support/tickets/{tid}", json={"status": "closed"}).status_code == 200
+    assert len(support_notices(anna, users.ids["anna"], tid)) == anna_before
 
     # Поиск и фильтры.
     search = anna.get("/api/support/tickets", params={"q": "ольга"}).json()["tickets"]
