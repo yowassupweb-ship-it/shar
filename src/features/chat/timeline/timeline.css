@@ -372,6 +372,78 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .cxm-shared-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .cxm-shared-text span { font-size: var(--text-xs); color: var(--accent-color); }
 
+/* Карточка приглашения на групповой звонок — как в Телемосте: название, ссылка и «Присоединиться». */
+.cxm-meeting {
+  display: grid;
+  gap: 8px;
+  width: min(300px, 100%);
+  min-width: min(240px, 100%);
+  margin-top: 4px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--element-bg);
+  color: var(--text-main);
+  text-align: left;
+}
+.cxm-meeting:first-child { margin-top: 0; }
+.cxm-meeting-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.cxm-meeting-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+.cxm-meeting-text { display: grid; gap: 1px; min-width: 0; }
+.cxm-meeting-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.cxm-meeting-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--text-xs); }
+.cxm-meeting-link {
+  overflow: hidden;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cxm-meeting-actions { display: flex; align-items: center; gap: 6px; }
+.cxm-meeting-join {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+@media (hover: hover) { .cxm-meeting-join:hover { background: var(--accent-fill-hover); } }
+.cxm-meeting-copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  color: var(--text-2);
+  cursor: pointer;
+}
+@media (hover: hover) { .cxm-meeting-copy:hover { color: var(--text-main); } }
+
 /* Уведомление */
 .cxm-notice-head {
   display: flex;
@@ -1878,11 +1950,12 @@ button.cxm-status { cursor: pointer; }
 .cxh-back { display: none; }
 .cxh-id { padding: 2px 16px 2px 2px; }
 .cxh-muted { display: inline-block; }
+.cxh-buttons { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 @media (max-width: 759.98px) {
   .cxh-row {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
   }
@@ -1895,6 +1968,7 @@ button.cxm-status { cursor: pointer; }
     min-width: 0;
     max-width: 100%;
   }
+  .cxh-row > .cxh-pin { grid-column: 1 / -1; }
   .cxh-id .cxh-who { max-width: 100%; }
 }
 

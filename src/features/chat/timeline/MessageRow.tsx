@@ -14,7 +14,8 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { formatTime, tintFor } from '@/shared/ui/format';
 import { previewText, type Msg } from '../store';
 import {
-  CallLine, classify, FileCard, firstUrl, Media, NoticeCard, notificationInfo, readerName, RichText, SharedItemCard,
+  CallLine, classify, FileCard, firstUrl, Media, MeetingInviteCard, meetingInviteOf, NoticeCard, notificationInfo, readerName,
+  RichText, SharedItemCard,
 } from './content';
 
 /**
@@ -167,6 +168,7 @@ export const MessageRow = memo(function MessageRow({
   const mine = String(m.authorId) === ctx.myId && !notification;
   const author = ctx.users[String(m.authorId)];
   const p = classify(m);
+  const meeting = meetingInviteOf(md);
   // Карточка из внешней системы (заявка с сайта, сообщение из соцсети): автор — источник `integration:*`, а не сотрудник.
   const cardKind = (md.card as { kind?: string } | undefined)?.kind;
   const card = cardKind === 'lead' || cardKind === 'social' ? md.card as Record<string, unknown> : null;
@@ -209,7 +211,7 @@ export const MessageRow = memo(function MessageRow({
   const hasReactions = Object.values(m.metadata?.reactions || {}).some((ids) => Array.isArray(ids) && ids.length);
   const bubbleless = p.emojiCount > 0 || Boolean(p.sticker);
   const tail = last && !notification && !bubbleless && !p.mediaOnly && !p.voiceOnly && !card;
-  const url = p.hasText && !p.images.length && !bubbleless && !notification ? firstUrl(m.content) : null;
+  const url = p.hasText && !p.images.length && !bubbleless && !notification && !meeting ? firstUrl(m.content) : null;
 
   // Время живёт в пузыре. Без реакций — справа в последней строке текста
   // (распорка в конце текста не даёт строке заехать под время); с реакциями —
@@ -222,7 +224,7 @@ export const MessageRow = memo(function MessageRow({
     </span>
   );
   const textLast = p.hasText && !url && !p.poll && !p.voice.length && !p.files.length
-    && !(md.isSharedItem && md.sharedFileUrl) && !n?.action;
+    && !(md.isSharedItem && md.sharedFileUrl) && !meeting && !n?.action;
   const inlineMeta = !notification && !inBubbleReactions && textLast;
 
   let body;
@@ -309,7 +311,9 @@ export const MessageRow = memo(function MessageRow({
             <audio src={a.url} controls preload="metadata" />
           </div>
         ))}
-        {p.hasText && !n && (
+        {meeting ? (
+          <MeetingInviteCard meeting={meeting} />
+        ) : p.hasText && !n && (
           <div className="cxm-text">
             <RichText
               text={m.content}

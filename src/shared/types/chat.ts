@@ -76,6 +76,8 @@ export interface Message {
     voiceListened?: boolean;
     /** Стикер: адрес, эмодзи и набор. */
     sticker?: { url: string; emoji?: string; setName?: string };
+    /** Приглашение на групповой звонок: токен и ссылка для карточки в ленте. */
+    meeting?: { token?: string; title?: string; url?: string; link?: string; creatorName?: string; expiresAt?: number };
     /** Нонс отправки: по нему бэкенд узнаёт повтор и не создаёт второй копии,
      *  а клиент сопоставляет эхо по сокету со своим оптимистичным сообщением. */
     clientNonce?: string;

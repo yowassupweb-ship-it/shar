@@ -527,6 +527,10 @@ export function plainFromMarkdown(text: string): string {
 /** Текст превью и его вид — по виду список рисует значок (как в старом списке). */
 export function describePreview(m?: Message): { kind: PreviewKind; text: string } {
   if (!m) return { kind: 'text', text: '' };
+  const meeting = m.metadata?.meeting;
+  if (meeting && typeof meeting === 'object') {
+    return { kind: 'text', text: `Групповой звонок «${String(meeting.title || 'Встреча').trim() || 'Встреча'}»` };
+  }
   const content = (m.content || '').replace(/<[^>]*>/g, '').trim();
   if (content) {
     if (/ вошёл\(-ла\) в голосовую комнату$/.test(content)) return { kind: 'call-in', text: content };

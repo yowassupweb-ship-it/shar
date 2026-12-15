@@ -76,3 +76,65 @@ def test_meeting_rejects_empty_guest_name_and_bad_secret(users, anna, client):
         json={"to": "p_nobody", "type": "offer", "payload": {}},
     )
     assert bad.status_code == 403
+
+
+def test_meeting_from_chat_sends_invite_and_guest_can_join(users, anna, boris, client):
+    chat = anna.post("/api/chats", json={"participantIds": [users.ids["boris"]], "isGroup": False})
+    assert chat.status_code == 200, chat.text
+    chat_id = chat.json()["id"]
+
+    created = anna.post("/api/calls/meetings", json={
+        "title": "Планёрка", "chatId": chat_id, "origin": "https://shar.example",
+    })
+    assert created.status_code == 200, created.text
+    body = created.json()
+    token = body["token"]
+    link = f"https://shar.example/call/{token}"
+    assert body["invite"]["chatId"] == chat_id
+    assert body["invite"]["messageId"]
+
+    messages = boris.get(f"/api/chats/{chat_id}/messages").json()["messages"]
+    invite = next(m for m in messages if (m.get("metadata") or {}).get("meeting"))
+    assert invite["content"].startswith("Групповой звонок «Планёрка»")
+    assert link in invite["content"]
+    meta = invite["metadata"]["meeting"]
+    assert meta["token"] == token
+    assert meta["url"] == f"/call/{token}"
+    assert meta["link"] == link
+    assert meta["title"] == "Планёрка"
+
+    # Ссылка из чата открывается снаружи: гость без аккаунта входит в ту же комнату.
+    guest = client.post(f"/api/public/calls/{token}/join", json={"name": "Гость"})
+    assert guest.status_code == 200, guest.text
+    assert guest.json()["participant"]["guest"] is True
+
+
+def test_meeting_invite_requires_meeting_participant_and_chat_membership(users, anna, boris, clara, client):
+    token = anna.post("/api/calls/meetings", json={"title": "Звонок"}).json()["token"]
+    assert client.post(f"/api/calls/meetings/{token}/invite", json={"chatId": "any"}).status_code == 401
+
+    chat_id = anna.post("/api/chats", json={
+        "participantIds": [users.ids["boris"]], "isGroup": True, "title": "Отдел",
+    }).json()["id"]
+    foreign = boris.post("/api/chats", json={"participantIds": [users.ids["clara"]], "isGroup": False}).json()["id"]
+
+    # Не участник встречи (даже если состоит в чате) приглашать не может.
+    assert boris.post(f"/api/calls/meetings/{token}/invite", json={"chatId": chat_id}).status_code == 403
+    # Создатель может приглашать только в свои чаты.
+    assert anna.post(f"/api/calls/meetings/{token}/invite", json={"chatId": foreign}).status_code == 403
+
+    sent = anna.post(f"/api/calls/meetings/{token}/invite", json={"chatId": chat_id, "origin": "https://shar.example"})
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["ok"] is True
+    messages = boris.get(f"/api/chats/{chat_id}/messages").json()["messages"]
+    invites = [m for m in messages if (m.get("metadata") or {}).get("meeting")]
+    assert invites and f"https://shar.example/call/{token}" in invites[-1]["content"]
+
+    # Вошедший сотрудник тоже может звать других в этот чат.
+    joined = boris.post(f"/api/public/calls/{token}/join", json={"name": ""})
+    assert joined.status_code == 200, joined.text
+    again = boris.post(f"/api/calls/meetings/{token}/invite", json={"chatId": chat_id, "origin": "https://shar.example"})
+    assert again.status_code == 200, again.text
+    # Создание встречи с чужим чатом отклоняется.
+    bad = anna.post("/api/calls/meetings", json={"title": "x", "chatId": foreign})
+    assert bad.status_code == 403

@@ -402,7 +402,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           <MenuItem icon={<FileText size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('request'); }}>Новая заявка</MenuItem>
           <MenuItem icon={<MessageSquare size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('chat'); }}>Новый чат</MenuItem>
           <MenuItem icon={<Users size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('group'); }}>Новый групповой чат</MenuItem>
-          <MenuItem icon={<PhoneCall size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('meeting'); }}>Новый звонок</MenuItem>
+          <MenuItem icon={<PhoneCall size={16} />} onSelect={() => { setCreateAnchor(null); setSheet('meeting'); }}>Групповой звонок</MenuItem>
         </Menu>
       )}
 
@@ -436,7 +436,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
       {sheet === 'request' && (
         <RequestSheet onClose={() => setSheet(null)} onCreated={(id) => { setSheet(null); onOpen(id); }} />
       )}
-      {sheet === 'meeting' && <NewMeetingSheet onClose={() => setSheet(null)} />}
+      {sheet === 'meeting' && <NewMeetingSheet chatId={activeChatId} onClose={() => setSheet(null)} />}
     </aside>
   );
 }

@@ -192,6 +192,112 @@
   .mcall-control-end { width: 50px; height: 50px; }
 }
 
+/* ── Приглашение на встречу ─────────────────────────────────────────────── */
+
+.mcall-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mcall-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .45);
+  backdrop-filter: blur(2px);
+}
+.mcall-modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, 100%);
+  max-height: min(86dvh, 720px);
+  padding: 18px;
+  border: 1px solid var(--mcall-border);
+  border-radius: 20px;
+  background: var(--mcall-surface);
+  color: var(--mcall-text);
+  box-shadow: 0 18px 50px rgba(15, 23, 42, .22);
+}
+.mcall-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mcall-modal-head b { font-size: 17px; letter-spacing: -.01em; }
+.mcall-modal-x {
+  display: grid; place-items: center;
+  width: 34px; height: 34px; padding: 0;
+  border: 0; border-radius: 50%;
+  background: var(--mcall-surface-2); color: var(--mcall-muted);
+  cursor: pointer;
+}
+.mcall-modal-x:hover { color: var(--mcall-text); }
+
+.mcall-invite-link {
+  display: flex; align-items: center; gap: 8px;
+  min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--mcall-border); border-radius: 11px;
+  background: var(--mcall-surface-2); color: var(--mcall-muted);
+  font-size: 13px;
+}
+.mcall-invite-link svg { flex: none; }
+.mcall-invite-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mcall-text); }
+.mcall-invite-copy { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mcall-invite-copy .mcall-primary,
+.mcall-invite-copy .mcall-ghost { min-height: 40px; padding: 0 10px; font-size: 13px; }
+.mcall-modal-card .mcall-error { margin: 0; }
+.mcall-modal-card .mcall-note { margin: 0; }
+
+.mcall-invite-chats {
+  display: flex; flex-direction: column; gap: 8px;
+  min-height: 0; padding-top: 12px;
+  border-top: 1px solid var(--mcall-border);
+}
+.mcall-invite-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.mcall-invite-search {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 38px; padding: 0 11px;
+  border: 1px solid var(--mcall-border); border-radius: 10px;
+  background: var(--mcall-surface); color: var(--mcall-muted);
+}
+.mcall-invite-search:focus-within {
+  border-color: var(--mcall-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mcall-accent) 18%, transparent);
+}
+.mcall-invite-search input {
+  flex: 1; min-width: 0;
+  border: 0; background: transparent;
+  color: var(--mcall-text); font-size: 13px; outline: none;
+}
+.mcall-invite-list {
+  display: flex; flex-direction: column; gap: 2px;
+  min-height: 0; max-height: 240px; overflow-y: auto;
+  margin: 0 -4px; padding: 0 4px;
+}
+.mcall-invite-chat {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 42px; padding: 0 10px;
+  border: 0; border-radius: 10px;
+  background: transparent; color: var(--mcall-text);
+  font-size: 14px; text-align: left; cursor: pointer;
+}
+.mcall-invite-chat:hover:not(:disabled) { background: var(--mcall-surface-2); }
+.mcall-invite-chat:disabled { cursor: default; opacity: .72; }
+.mcall-invite-chat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcall-invite-chat-state { flex: none; font-size: 12px; font-weight: 600; color: var(--mcall-accent); }
+.mcall-invite-chat:disabled .mcall-invite-chat-state { color: var(--mcall-ok); }
+.mcall-invite-empty { margin: 6px 0; color: var(--mcall-muted); font-size: 13px; text-align: center; }
+
+@media (max-width: 759.98px) {
+  .mcall-modal { padding: 10px; align-items: end; }
+  .mcall-modal-card { width: 100%; max-height: 88dvh; padding: 16px; border-radius: 20px; }
+  .mcall-invite-copy { grid-template-columns: 1fr; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mcall-control { transition: none; }
 }

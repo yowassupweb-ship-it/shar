@@ -19,13 +19,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -59,6 +60,15 @@ _local_lock = threading.Lock()
 
 class MeetingCreate(BaseModel):
     title: str = "Встреча"
+    # Если создают из чата — приглашение сразу приходит сообщением в этот чат.
+    chatId: Optional[str] = None
+    # origin клиента, чтобы в тексте приглашения была полная ссылка для внешних гостей.
+    origin: Optional[str] = None
+
+
+class MeetingInvite(BaseModel):
+    chatId: str
+    origin: Optional[str] = None
 
 
 class MeetingJoin(BaseModel):
@@ -186,6 +196,61 @@ def _public_meeting(meeting: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _clean_origin(value: Optional[str]) -> str:
+    origin = str(value or "").strip().rstrip("/")
+    if re.match(r"^https?://[^\s/]+$", origin):
+        return origin
+    return ""
+
+
+def _meeting_link(token: str, origin: Optional[str]) -> str:
+    base = _clean_origin(origin)
+    path = f"/call/{quote(token)}"
+    return f"{base}{path}" if base else path
+
+
+def _meeting_invite_message(meeting: Dict[str, Any], origin: Optional[str]) -> tuple[str, Dict[str, Any]]:
+    """Текст и метаданные сообщения-приглашения: карточка в чате + запасная ссылка в тексте."""
+    token = str(meeting.get("token") or "")
+    title = str(meeting.get("title") or "Встреча")
+    link = _meeting_link(token, origin)
+    content = f"Групповой звонок «{title}»"
+    if link.startswith(("http://", "https://")):
+        content += f"\nПрисоединиться: {link}"
+    metadata = {
+        "meeting": {
+            "token": token,
+            "title": title,
+            "url": f"/call/{quote(token)}",
+            "link": link,
+            "creatorName": str(meeting.get("creatorName") or ""),
+            "expiresAt": int(meeting.get("expiresAt") or 0),
+        }
+    }
+    return content, metadata
+
+
+def _post_meeting_invite(
+    meeting: Dict[str, Any],
+    chat_id: str,
+    me: Identity,
+    background_tasks: BackgroundTasks,
+    origin: Optional[str],
+) -> Dict[str, Any]:
+    """Отправить приглашение в чат обычным сообщением автора (лента, превью, пуши, сокет — всё как у людей)."""
+    from app.modules.chats.messages import send_message
+    from app.modules.chats.schemas import MessageCreate
+
+    content, metadata = _meeting_invite_message(meeting, origin)
+    saved = send_message(
+        chat_id,
+        MessageCreate(authorId=str(me.user_id), content=content, metadata=metadata),
+        background_tasks,
+        me=me,
+    )
+    return {"chatId": chat_id, "messageId": str(saved.get("id") or "")}
+
+
 def _validate_participant(meeting: Dict[str, Any], participant_id: str, secret: str) -> Optional[Dict[str, Any]]:
     participant = (meeting.get("participants") or {}).get(str(participant_id or ""))
     if not participant:
@@ -282,9 +347,19 @@ def _touch_participant(token: str, participant_id: str) -> None:
 
 
 @router.post("/api/calls/meetings")
-def create_meeting(body: MeetingCreate, me: Identity = Depends(current_identity)):
-    """Создать комнату-встречу и получить ссылку для приглашения."""
+def create_meeting(body: MeetingCreate, background_tasks: BackgroundTasks, me: Identity = Depends(current_identity)):
+    """Создать комнату-встречу и получить ссылку для приглашения.
+
+    Если передан chatId — сразу отправляем в этот чат сообщение с карточкой
+    звонка и полной ссылкой. Чат проверяем до создания комнаты, чтобы не
+    оставлять висящую встречу при отказе в доступе.
+    """
     title = (body.title or "").strip()[:120] or "Встреча"
+    chat_id = (body.chatId or "").strip() or None
+    if chat_id:
+        from app.modules.chats.access import require_member
+
+        require_member(chat_id, me)
     token = secrets.token_urlsafe(18)
     now = _now_ms()
     meeting = {
@@ -299,10 +374,40 @@ def create_meeting(body: MeetingCreate, me: Identity = Depends(current_identity)
     with _call_state_lock():
         _save_meeting(meeting)
     logger.info("[meetings] created %s by %s", token[:8], me.user_id)
+    invite = _post_meeting_invite(meeting, chat_id, me, background_tasks, body.origin) if chat_id else None
     return {
         **_public_meeting(meeting),
         "url": f"/call/{quote(token)}",
+        **({"invite": invite} if invite else {}),
     }
+
+
+@router.post("/api/calls/meetings/{token}/invite")
+def invite_meeting(token: str, body: MeetingInvite, background_tasks: BackgroundTasks, me: Identity = Depends(current_identity)):
+    """Отправить приглашение на существующую встречу в чат Шара.
+
+    Приглашать могут создатель и вошедшие участники комнаты; гость без
+    аккаунта в чат писать не может — у него остаётся копирование ссылки.
+    """
+    meeting = _load_meeting(token)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Встреча не найдена или закончилась")
+    user_id = str(me.user_id)
+    allowed = str(meeting.get("createdBy") or "") == user_id or any(
+        isinstance(p, dict) and str(p.get("userId") or "") == user_id
+        for p in (meeting.get("participants") or {}).values()
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Приглашать могут только участники встречи")
+    chat_id = (body.chatId or "").strip()
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="Не выбран чат")
+    from app.modules.chats.access import require_member
+
+    require_member(chat_id, me)
+    invite = _post_meeting_invite(meeting, chat_id, me, background_tasks, body.origin)
+    logger.info("[meetings] invite %s to chat %s by %s", token[:8], chat_id[:8], me.user_id)
+    return {"ok": True, **invite}
 
 
 @router.get("/api/public/calls/{token}")

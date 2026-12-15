@@ -5,8 +5,8 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import {
-  ArrowRight, Eye, File as FileIcon, FileText, Folder, FolderOpen, Image as ImageIcon, MessageSquare, Mic,
-  PhoneMissed, PhoneOff, Video,
+  ArrowRight, Check, Eye, File as FileIcon, FileText, Folder, FolderOpen, Image as ImageIcon, Link2, MessageSquare, Mic,
+  PhoneCall, PhoneMissed, PhoneOff, Video,
 } from 'lucide-react';
 import { viewKindOf } from '@/features/workspace';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
@@ -21,6 +21,7 @@ import { computeAlbumLayout } from './album';
 import { openDocument, releasePreview } from '../store';
 import { navigate } from '@/shared/navigation/navigate';
 import { internalPath, links } from '@/shared/navigation/routes';
+import { showToast } from '@/shared/ui/Toast';
 
 /**
  * Содержимое сообщения: разбор вложений и отрисовка каждого вида. Правила
@@ -573,6 +574,78 @@ export function CallLine({ m }: { m: Message }) {
 }
 
 // ── Карточка файла или папки, которой поделились ────────────────────────────
+
+// ── Карточка приглашения на групповой звонок (как в Телемосте) ─────────────
+
+export interface MeetingInviteCardData {
+  token: string;
+  title: string;
+  url: string;
+  link: string;
+  creatorName: string;
+  expiresAt: number;
+}
+
+export function meetingInviteOf(md: AnyMeta): MeetingInviteCardData | null {
+  const raw = md.meeting;
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as AnyMeta;
+  const token = str(r.token).trim();
+  if (!token) return null;
+  return {
+    token,
+    title: str(r.title).trim() || 'Групповой звонок',
+    url: str(r.url).trim() || `/call/${encodeURIComponent(token)}`,
+    link: str(r.link).trim(),
+    creatorName: str(r.creatorName).trim(),
+    expiresAt: Number(r.expiresAt) || 0,
+  };
+}
+
+export function MeetingInviteCard({ meeting }: { meeting: MeetingInviteCardData }) {
+  const [copied, setCopied] = useState(false);
+  const link = meeting.link.startsWith('http')
+    ? meeting.link
+    : `${typeof window !== 'undefined' ? window.location.origin : ''}/call/${encodeURIComponent(meeting.token)}`;
+  const join = () => navigate(`/call/${encodeURIComponent(meeting.token)}`);
+  const copy = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      showToast('Ссылка на звонок скопирована', 'success');
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      showToast('Не удалось скопировать ссылку', 'error');
+    }
+  };
+  return (
+    <div className="cxm-meeting" role="group" aria-label={`Групповой звонок: ${meeting.title}`}>
+      <div className="cxm-meeting-top">
+        <span className="cxm-meeting-icon" aria-hidden="true"><PhoneCall size={18} /></span>
+        <span className="cxm-meeting-text">
+          <b>{meeting.title}</b>
+          <span>{meeting.creatorName ? `${meeting.creatorName} приглашает` : 'Групповой звонок'}</span>
+        </span>
+      </div>
+      <div className="cxm-meeting-link" title={link}>{link}</div>
+      <div className="cxm-meeting-actions">
+        <button type="button" className="cxm-meeting-join" onClick={(e) => { e.stopPropagation(); join(); }}>
+          Присоединиться
+        </button>
+        <button
+          type="button"
+          className="cxm-meeting-copy"
+          onClick={(e) => void copy(e)}
+          aria-label="Скопировать ссылку"
+          title="Скопировать ссылку"
+        >
+          {copied ? <Check size={15} /> : <Link2 size={15} />}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function SharedItemCard({ md, onOpenImage }: { md: AnyMeta; onOpenImage: (url: string) => void }) {
   const url = str(md.sharedFileUrl);

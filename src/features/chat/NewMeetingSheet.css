@@ -9,3 +9,5 @@
   color: var(--accent-color);
 }
 .nmc-sheet .nx-note { margin: 0; }
+.nmc-sheet .nx-label > .nx-field { border-radius: var(--radius-md); }
+.nmc-sheet .nmc-chat-select { width: 100%; justify-content: space-between; }

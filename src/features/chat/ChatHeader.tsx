@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  ArrowLeft, BellOff, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, X,
+  ArrowLeft, BellOff, CheckCircle2, ChevronDown, ChevronUp, Plus, RotateCcw, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
@@ -12,6 +12,7 @@ import {
   setPanel, useChatStore, type Msg,
 } from './store';
 import { Spinner } from '@/shared/ui/Spinner';
+import NewMeetingSheet from './NewMeetingSheet';
 
 /**
  * Шапка переписки пилюлями, как панель инструментов macOS: слева —
@@ -44,6 +45,7 @@ export default function ChatHeader({
   const panel = useChatStore((s) => s.panel);
   const [pinIndex, setPinIndex] = useState(0);
   const [requestBusy, setRequestBusy] = useState(false);
+  const [meetingOpen, setMeetingOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const uid = String(me?.id ?? '');
@@ -137,6 +139,7 @@ export default function ChatHeader({
   // середина по центру математически, имя режется многоточием и не может
   // налезть на «назад» и поиск. На десктопе «назад» нет, пилюля — слева.
   return (
+    <>
     <div className="cxh">
       <div className="cxh-row">
         <button type="button" className="cxh-round cxh-back" onClick={onBack} aria-label="К списку чатов">
@@ -186,10 +189,24 @@ export default function ChatHeader({
             {requestResolved ? 'Возобновить заявку' : 'Закрыть заявку'}
           </button>
         )}
-        <button type="button" className="cxh-round cxh-find" onClick={() => onSearch({ query: '', index: 0, matches: [] })} aria-label="Поиск в чате">
-          <SearchIcon size={19} aria-hidden="true" />
-        </button>
+        <span className="cxh-buttons">
+          <button type="button" className="cxh-round cxh-find" onClick={() => onSearch({ query: '', index: 0, matches: [] })} aria-label="Поиск в чате">
+            <SearchIcon size={19} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="cxh-round cxh-plus"
+            onClick={() => setMeetingOpen(true)}
+            aria-label="Создать групповой звонок"
+            title="Групповой звонок"
+            aria-haspopup="dialog"
+          >
+            <Plus size={20} aria-hidden="true" />
+          </button>
+        </span>
       </div>
     </div>
+    {meetingOpen && <NewMeetingSheet chatId={chatId} onClose={() => setMeetingOpen(false)} />}
+    </>
   );
 }

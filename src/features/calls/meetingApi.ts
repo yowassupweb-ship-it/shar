@@ -18,6 +18,8 @@ export interface MeetingInfo {
   active: boolean;
   me?: { id: string; name: string } | null;
   maxParticipants?: number;
+  /** Приглашение, отправленное в чат при создании (если передан chatId). */
+  invite?: { chatId: string; messageId: string } | null;
 }
 
 export interface MeetingJoin {
@@ -75,7 +77,22 @@ export function meetingLink(token: string): string {
 }
 
 export const meetingApi = {
-  create: (title: string) => request<MeetingInfo & { url: string }>('/api/calls/meetings', json({ title })),
+  create: (title: string, chatId?: string | null) => request<MeetingInfo & { url: string }>(
+    '/api/calls/meetings',
+    json({
+      title,
+      ...(chatId ? { chatId } : {}),
+      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+    }),
+  ),
+
+  invite: (token: string, chatId: string) => request<{ ok: boolean; chatId: string; messageId: string }>(
+    `/api/calls/meetings/${encodeURIComponent(token)}/invite`,
+    json({
+      chatId,
+      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+    }),
+  ),
 
   info: (token: string) => request<MeetingInfo>(`/api/public/calls/${encodeURIComponent(token)}`),
 

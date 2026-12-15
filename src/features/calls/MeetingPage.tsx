@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import {
-  Check, Link2, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, Volume2, VolumeX,
+  Check, Link2, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, UserPlus, Volume2, VolumeX,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
 import { meetingApi, meetingLink, MeetingError, type MeetingInfo, type MeetingJoin, type MeetingParticipant } from './meetingApi';
 import { MeetingConnection, type MeetingStatusTone } from './meetingRoom';
+import MeetingInviteDialog from './MeetingInviteDialog';
 import './meeting.css';
 
 /**
@@ -164,6 +165,7 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
   const [speakerOn, setSpeakerOn] = useState(false);
   const [outputId, setOutputId] = useState<string | null>(null);
   const [linked, setLinked] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [status, setStatus] = useState<{ text: string; tone: MeetingStatusTone }>({ text: 'Подключаемся…', tone: 'warn' });
   const connection = useRef<MeetingConnection | null>(null);
   const leaveTimer = useRef(0);
@@ -305,6 +307,12 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
             {linked ? <Check size={16} /> : <Link2 size={16} />}
             <span>{linked ? 'Скопировано' : 'Ссылка'}</span>
           </button>
+          {!session.participant.guest && (
+            <button type="button" className="mcall-ghost" onClick={() => setInviteOpen(true)} aria-haspopup="dialog">
+              <UserPlus size={16} />
+              <span>Пригласить</span>
+            </button>
+          )}
           <button type="button" className="mcall-ghost mcall-leave" onClick={leave}>
             <PhoneOff size={16} /><span>Выйти</span>
           </button>
@@ -346,6 +354,15 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
       {Object.entries(audio).map(([participantId, stream]) => (
         <MeetingAudio key={participantId} stream={stream} outputId={outputId} forceVideo={forceVideoSink} />
       ))}
+
+      {inviteOpen && (
+        <MeetingInviteDialog
+          token={token}
+          title={session.meeting.title}
+          meId={session.participant.userId || null}
+          onClose={() => setInviteOpen(false)}
+        />
+      )}
     </div>
   );
 }
