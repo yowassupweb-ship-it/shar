@@ -35,6 +35,23 @@
 .mcall button,
 .mcall input { font: inherit; }
 
+/* Страница встречи живёт вне каркаса .nx, где объявлены радиусы и правила
+   аватаров. Без этого круглый аватар участника рисовался квадратом. */
+.mcall .nx-avatar {
+  border-radius: 50%;
+  overflow: hidden;
+}
+.mcall .nx-avatar > img,
+.mcall .nx-avatar > svg { border-radius: 50%; }
+.mcall .nx-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+}
+
 /* ── Экран входа ─────────────────────────────────────────────────────────── */
 
 .mcall-landing { display: grid; place-items: center; padding: 24px 16px; }

@@ -602,7 +602,12 @@ export function meetingInviteOf(md: AnyMeta): MeetingInviteCardData | null {
   };
 }
 
-export function MeetingInviteCard({ meeting }: { meeting: MeetingInviteCardData }) {
+export function MeetingInviteCard({ meeting, time, createdAt, edited }: {
+  meeting: MeetingInviteCardData;
+  time?: string;
+  createdAt?: string;
+  edited?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const link = meeting.link.startsWith('http')
     ? meeting.link
@@ -627,6 +632,12 @@ export function MeetingInviteCard({ meeting }: { meeting: MeetingInviteCardData 
           <b>{meeting.title}</b>
           <span>{meeting.creatorName ? `${meeting.creatorName} приглашает` : 'Групповой звонок'}</span>
         </span>
+        {time && (
+          <span className="cxm-meeting-meta">
+            {edited && <span>изм.</span>}
+            <time dateTime={createdAt}>{time}</time>
+          </span>
+        )}
       </div>
       <div className="cxm-meeting-link" title={link}>{link}</div>
       <div className="cxm-meeting-actions">

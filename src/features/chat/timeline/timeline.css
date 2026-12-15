@@ -85,6 +85,15 @@
   box-shadow: none;
 }
 .cxm-bubble[data-kind="voice"] { padding: 0; overflow: hidden; }
+/* Карточка звонка занимает весь пузырь: без цветной подложки и отступов вокруг. */
+.cxm-bubble[data-kind="meeting"] {
+  --bubble-bg: transparent;
+  width: min(300px, 100%);
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cxm-bubble[data-kind="meeting"] .cxm-foot { margin-top: 0; padding: 4px 2px 0; }
 .cxm-bubble[data-kind="notice"] {
   --bubble-bg: var(--element-bg);
   min-width: min(280px, 100%);
@@ -376,18 +385,31 @@ html.dark .cxm-emoji { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .cxm-meeting {
   display: grid;
   gap: 8px;
-  width: min(300px, 100%);
-  min-width: min(240px, 100%);
-  margin-top: 4px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
   padding: 11px 12px;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  border-radius: inherit;
   background: var(--element-bg);
   color: var(--text-main);
   text-align: left;
 }
-.cxm-meeting:first-child { margin-top: 0; }
 .cxm-meeting-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.cxm-meeting-meta {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+  padding-top: 1px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
 .cxm-meeting-icon {
   display: grid;
   place-items: center;
@@ -1950,12 +1972,11 @@ button.cxm-status { cursor: pointer; }
 .cxh-back { display: none; }
 .cxh-id { padding: 2px 16px 2px 2px; }
 .cxh-muted { display: inline-block; }
-.cxh-buttons { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 @media (max-width: 759.98px) {
   .cxh-row {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     align-items: center;
     gap: var(--space-2);
   }
@@ -1968,7 +1989,6 @@ button.cxm-status { cursor: pointer; }
     min-width: 0;
     max-width: 100%;
   }
-  .cxh-row > .cxh-pin { grid-column: 1 / -1; }
   .cxh-id .cxh-who { max-width: 100%; }
 }
 

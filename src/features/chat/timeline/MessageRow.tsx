@@ -210,7 +210,7 @@ export const MessageRow = memo(function MessageRow({
   const singleH = ctx.mobile ? 360 : 400;
   const hasReactions = Object.values(m.metadata?.reactions || {}).some((ids) => Array.isArray(ids) && ids.length);
   const bubbleless = p.emojiCount > 0 || Boolean(p.sticker);
-  const tail = last && !notification && !bubbleless && !p.mediaOnly && !p.voiceOnly && !card;
+  const tail = last && !notification && !bubbleless && !p.mediaOnly && !p.voiceOnly && !card && !meeting;
   const url = p.hasText && !p.images.length && !bubbleless && !notification && !meeting ? firstUrl(m.content) : null;
 
   // Время живёт в пузыре. Без реакций — справа в последней строке текста
@@ -312,7 +312,7 @@ export const MessageRow = memo(function MessageRow({
           </div>
         ))}
         {meeting ? (
-          <MeetingInviteCard meeting={meeting} />
+          <MeetingInviteCard meeting={meeting} time={time} createdAt={m.createdAt} edited={m.isEdited} />
         ) : p.hasText && !n && (
           <div className="cxm-text">
             <RichText
@@ -368,10 +368,10 @@ export const MessageRow = memo(function MessageRow({
         {Boolean(md.isSharedItem && md.sharedFileUrl) && <SharedItemCard md={md} onOpenImage={(u) => ctx.onOpenImage(u, [u])} />}
         {inlineMeta ? (
           <span className="cxm-meta-inline">{meta}</span>
-        ) : !notification && (
+        ) : !notification && (!meeting || inBubbleReactions) && (
           <div className="cxm-foot">
             {inBubbleReactions && <Reactions m={m} ctx={ctx} />}
-            {meta}
+            {!meeting && meta}
           </div>
         )}
       </>
@@ -425,7 +425,7 @@ export const MessageRow = memo(function MessageRow({
         {mine && !inBubbleReactions && <Reactions m={m} ctx={ctx} />}
         <div
           className="cxn-bubble cxm-bubble"
-          data-kind={card ? 'notice' : p.mediaOnly ? 'media' : p.voiceOnly ? 'voice' : bubbleless ? 'bare' : notification ? 'notice' : undefined}
+          data-kind={card ? 'notice' : meeting ? 'meeting' : p.mediaOnly ? 'media' : p.voiceOnly ? 'voice' : bubbleless ? 'bare' : notification ? 'notice' : undefined}
           style={{ '--tint': tintFor(String(m.authorId)) } as CSSProperties}
         >
           {body}
