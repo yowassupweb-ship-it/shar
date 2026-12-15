@@ -67,12 +67,23 @@ export interface SupportList {
   ready: boolean;
 }
 
+export interface SupportAttachment {
+  url: string;
+  name: string;
+  mime: string;
+  size: number;
+  type: 'image' | 'file';
+  width?: number;
+  height?: number;
+}
+
 export interface SupportMessage {
   id: number;
   ticketId: number;
   authorId: string;
   authorName: string;
   text: string;
+  attachments: SupportAttachment[];
   createdAt: string;
 }
 
@@ -101,7 +112,7 @@ export interface NewSupportTicket {
 
 export type SupportTicketChange = Partial<Pick<SupportTicket,
   'status' | 'priority' | 'category' | 'problem' | 'description' | 'touristName' | 'touristContact'
->> & { assigneeId?: string | null; take?: boolean };
+>> & { take?: boolean };
 
 export const formatTicketDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
@@ -147,8 +158,28 @@ export const createSupportTicket = (body: NewSupportTicket) =>
 export const getSupportTicket = (id: number, signal?: AbortSignal) =>
   call<SupportTicketDetail>(`/api/support/tickets/${id}`, 'GET', undefined, signal);
 
-export const sendSupportMessage = (id: number, text: string) =>
-  call<{ message: SupportMessage }>(`/api/support/tickets/${id}/messages`, 'POST', { text });
+export const sendSupportMessage = (id: number, text: string, attachments: SupportAttachment[] = []) =>
+  call<{ message: SupportMessage }>(`/api/support/tickets/${id}/messages`, 'POST', {
+    text,
+    ...(attachments.length ? { attachments } : {}),
+  });
+
+export async function uploadSupportFile(file: File, onProgress?: (pct: number) => void): Promise<SupportAttachment> {
+  const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
+  const res = await uploadFileWithProgress(file, (pct) => onProgress?.(pct));
+  const isImage = file.type.startsWith('image/')
+    || /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i.test(file.name);
+  return {
+    url: res.url,
+    name: res.filename || file.name || 'файл',
+    mime: file.type || '',
+    size: typeof res.size === 'number' ? res.size : (file.size || 0),
+    type: isImage ? 'image' : 'file',
+  };
+}
+
+export const discardSupportUploads = (urls: string[]) =>
+  call<{ deleted: number }>('/api/uploads/discard', 'POST', { urls });
 
 export const updateSupportTicket = (id: number, change: SupportTicketChange) =>
   call<{ ticket: SupportTicket }>(`/api/support/tickets/${id}`, 'PATCH', change);

@@ -53,6 +53,7 @@ def test_access_meta_and_admin_only_settings(client, users, admin, anna, clara, 
         ("auth", "Авторизация", True),
         ("interface", "Интерфейс", True),
         ("availability", "Доступность сайта", True),
+        ("other", "Другое", True),
     ]
     assert meta["problems"] == ["Не могу купить", "Не могу войти", "Не могу оформить", "Рейт-лимит"]
     assert [p["id"] for p in meta["priorities"]] == ["low", "normal", "high", "urgent"]
@@ -88,7 +89,7 @@ def test_access_meta_and_admin_only_settings(client, users, admin, anna, clara, 
     assert admin.post("/api/support/categories", json={"label": "оплата"}).status_code == 400
     assert admin.post("/api/support/categories", json={"label": "   "}).status_code == 400
     labels = [c["label"] for c in anna.get("/api/support/meta").json()["categories"]]
-    assert labels == ["Авторизация", "Интерфейс", "Доступность сайта", "Оплата"]
+    assert labels == ["Авторизация", "Интерфейс", "Доступность сайта", "Другое", "Оплата"]
 
 
 def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, clara, staff):
@@ -166,23 +167,25 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert len(support_notices(boris, users.ids["boris"], tid)) == 2
     assert len(support_notices(viewer, viewer_id, tid)) == 0
 
-    # Передачу (категорию и кому передано) меняет только админ.
+    # Категорию меняет только админ; специалист на обращении не задаётся вручную — он из настроек категории.
     assert anna.patch(f"/api/support/tickets/{tid}", json={"category": "interface"}).status_code == 403
     assert anna.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["clara"]}).status_code == 403
     assert anna.patch(f"/api/support/tickets/{tid}", json={"assigneeId": None}).status_code == 403
+    assert admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["boris"]}).status_code == 400
+    assert admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": None}).status_code == 400
 
-    # Смена категории админом пересчитывает исполнителя (для «Интерфейса» пока никто не назначен).
+    # Смена категории админом пересчитывает специалиста по настройкам категории.
     r = admin.patch(f"/api/support/tickets/{tid}", json={"category": "interface"})
     assert r.status_code == 200, r.text
     assert r.json()["ticket"]["category"] == "interface" and r.json()["ticket"]["assigneeId"] is None
 
-    # Админ может передать обращение конкретному сотруднику вручную и снять передачу.
-    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["boris"]})
-    assert r.status_code == 200 and r.json()["ticket"]["assigneeId"] == users.ids["boris"]
+    # Назначаем специалиста категории «Интерфейс» — открытое обращение следует за настройкой и шлёт отбивку.
+    r = admin.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"], "interface": users.ids["boris"]}})
+    assert r.status_code == 200, r.text
     assert len(support_notices(boris, users.ids["boris"], tid)) == 3
-    assert admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["clara"]}).status_code == 400
-    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": None})
-    assert r.status_code == 200 and r.json()["ticket"]["assigneeId"] is None
+    r = admin.patch(f"/api/support/tickets/{tid}", json={"category": "auth"})
+    assert r.status_code == 200 and r.json()["ticket"]["assigneeId"] == users.ids["boris"]
+    assert len(support_notices(boris, users.ids["boris"], tid)) == 3  # тот же специалист — без лишней отбивки
 
     # Статусы и приоритеты менеджер меняет сам; создатель остаётся прежним.
     r = anna.patch(f"/api/support/tickets/{tid}", json={"status": "resolved", "priority": "low"})
@@ -199,8 +202,6 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert r.status_code == 200 and r.json()["ticket"]["status"] == "in_progress"
 
     # Счётчик «ждут ответа»: специалисту — сообщения менеджера, менеджеру — ответ специалиста.
-    r = admin.patch(f"/api/support/tickets/{tid}", json={"assigneeId": users.ids["boris"]})
-    assert r.status_code == 200
     assert boris.get("/api/support/waiting").json()["total"] == 1  # последнее сообщение — менеджера Анны
     assert anna.get("/api/support/waiting").json()["total"] == 0
     r = boris.post(f"/api/support/tickets/{tid}/messages", json={"text": "Починили вход, попробуйте снова"})
@@ -228,13 +229,25 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert anna.patch(f"/api/support/tickets/{tid}", json={"status": "closed"}).status_code == 200
     assert len(support_notices(anna, users.ids["anna"], tid)) == anna_before
 
-    # Поиск и фильтры.
+    # Архив: решённые и закрытые не показываются во «Все» и не считаются в его
+    # счётчике, но остаются доступны в своих фильтрах (вкладки «Решено»/«Закрыты»).
+    archive_all = anna.get("/api/support/tickets").json()
+    assert tid not in [item["id"] for item in archive_all["tickets"]]
+    assert archive_all["counts"]["all"] == archive_all["counts"]["in_progress"] == 1
+    closed_list = anna.get("/api/support/tickets", params={"status": "closed"}).json()["tickets"]
+    assert [item["id"] for item in closed_list] == [tid]
+
+    # Поиск и фильтры (по умолчанию — по активным; в архиве — с фильтром статуса).
     search = anna.get("/api/support/tickets", params={"q": "ольга"}).json()["tickets"]
-    assert [item["id"] for item in search] == [tid]
+    assert search == []
+    archived_search = anna.get("/api/support/tickets", params={"q": "ольга", "status": "closed"}).json()["tickets"]
+    assert [item["id"] for item in archived_search] == [tid]
     urgent = anna.get("/api/support/tickets", params={"priority": "urgent"}).json()["tickets"]
     assert [item["id"] for item in urgent] == [second["id"]]
     mine_anna = anna.get("/api/support/tickets", params={"scope": "mine"}).json()["tickets"]
-    assert [item["id"] for item in mine_anna] == [tid]
+    assert mine_anna == []
+    mine_closed = anna.get("/api/support/tickets", params={"scope": "mine", "status": "closed"}).json()["tickets"]
+    assert [item["id"] for item in mine_closed] == [tid]
     unassigned = anna.get("/api/support/tickets", params={"scope": "unassigned"}).json()["tickets"]
     assert all(item["assigneeId"] is None for item in unassigned)
 
@@ -248,8 +261,68 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert anna.post("/api/support/tickets/99999999/messages", json={"text": "привет"}).status_code == 404
 
 
+def test_message_attachments(users, admin, anna, boris, staff):
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+        "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+    )
+    r = anna.post("/api/upload?origin=chat", files={"file": ("screen.png", png, "image/png")})
+    assert r.status_code == 200, r.text
+    uploaded = r.json()
+    image_url = uploaded["url"]
+    assert image_url.startswith("/api/uploads/")
+
+    r = anna.post("/api/support/tickets", json={"category": "auth", "problem": "Скриншот ошибки", "description": ""})
+    assert r.status_code == 200, r.text
+    tid = r.json()["ticket"]["id"]
+    admin.put("/api/support/assignees", json={"assignees": {"auth": users.ids["boris"]}})
+    image = {"url": image_url, "name": "screen.png", "mime": "image/png", "size": len(png), "type": "image"}
+
+    # Можно отправить одно вложение без текста — специалист получит отбивку с именем файла.
+    r = anna.post(f"/api/support/tickets/{tid}/messages", json={"text": "", "attachments": [image]})
+    assert r.status_code == 200, r.text
+    message = r.json()["message"]
+    assert message["text"] == "" and message["attachments"] == [image]
+    notice = support_notices(boris, users.ids["boris"], tid)[-1]
+    assert "screen.png" in notice["content"]
+    detail = anna.get(f"/api/support/tickets/{tid}").json()
+    assert detail["messages"][-1]["attachments"] == [image]
+
+    # Текст + файл: вложение сохраняется вместе с сообщением.
+    r = anna.post("/api/upload?origin=chat", files={"file": ("log.txt", b"error log", "text/plain")})
+    assert r.status_code == 200, r.text
+    file_url = r.json()["url"]
+    file_att = {"url": file_url, "name": "log.txt", "mime": "text/plain", "size": 9, "type": "file"}
+    r = anna.post(f"/api/support/tickets/{tid}/messages", json={
+        "text": "Лог во вложении", "attachments": [file_att, {**file_att, "url": image_url, "name": "screen.png", "type": "image"}],
+    })
+    assert r.status_code == 200, r.text
+    saved = r.json()["message"]
+    assert [a["name"] for a in saved["attachments"]] == ["log.txt", "screen.png"]
+    assert saved["attachments"][1]["type"] == "image"
+
+    # Проверки вложений.
+    assert anna.post(f"/api/support/tickets/{tid}/messages", json={"text": "", "attachments": []}).status_code == 400
+    assert anna.post(f"/api/support/tickets/{tid}/messages", json={
+        "text": "ссылка", "attachments": [{"url": "https://evil.example/x", "name": "x"}],
+    }).status_code == 400
+    assert anna.post(f"/api/support/tickets/{tid}/messages", json={
+        "text": "много", "attachments": [{**file_att, "url": f"/api/uploads/file{i}.txt"} for i in range(11)],
+    }).status_code == 400
+
+
 def test_custom_category_on_ticket(users, admin, anna, boris, staff):
-    # «Другое»: менеджер задаёт своё название категории прямо в обращении.
+    # Встроенная категория «Другое» есть в настройках и получает специалиста по категории.
+    meta = admin.get("/api/support/meta").json()
+    other = next(c for c in meta["categories"] if c["id"] == "other")
+    assert other["label"] == "Другое" and other["builtin"] is True
+    r = admin.put("/api/support/assignees", json={"assignees": {"other": users.ids["boris"]}})
+    assert r.status_code == 200, r.text
+    r = anna.post("/api/support/tickets", json={"category": "other", "problem": "Другой вопрос", "priority": "normal"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ticket"]["categoryLabel"] == "Другое" and r.json()["ticket"]["assigneeId"] == users.ids["boris"]
+
+    # «Другое»: менеджер может задать своё название категории прямо в обращении.
     r = anna.post("/api/support/tickets", json={
         "category": "", "customCategory": "Оплата", "problem": "Не проходит платёж", "priority": "normal",
     })

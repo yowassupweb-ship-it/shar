@@ -1,22 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
-  AlertCircle, Archive, Check, ChevronLeft, Plus, RotateCcw, SlidersHorizontal,
+  AlertCircle, ChevronLeft, ListFilter, Plus, SlidersHorizontal, UserRound,
 } from 'lucide-react';
+import { useLayoutMode } from '@/shared/layout/policy';
 import { paths } from '@/shared/navigation/routes';
 import { realtime } from '@/shared/realtime/realtime';
 import { ToolSupport } from '@/shared/ui/ToolGlyphs';
 import { SearchField } from '@/shared/ui/SearchField';
 import { Select } from '@/shared/ui/Select';
+import Splitter from '@/shared/ui/Splitter';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import {
-  formatTicketDate, getSupportTicket, listSupportTickets, loadSupportMeta, sendSupportMessage, updateSupportTicket,
-  type SupportList, type SupportMessage, type SupportMeta, type SupportPriority, type SupportScope,
+  formatTicketDate, getSupportTicket, listSupportTickets, loadSupportMeta, updateSupportTicket,
+  type SupportList, type SupportMeta, type SupportPriority, type SupportScope,
   type SupportStatus, type SupportTicket, type SupportTicketChange,
 } from './api';
 import CreateTicketSheet from './CreateTicketSheet';
 import AssigneesSheet from './AssigneesSheet';
+import TicketView from './TicketView';
 import './support.css';
 
 const FILTERS: { id: SupportStatus | ''; label: string }[] = [
@@ -36,16 +39,8 @@ const statusTone = (status: SupportStatus) =>
 const priorityTone = (priority: SupportPriority) =>
   priority === 'urgent' ? 'danger' : priority === 'high' ? 'warn' : undefined;
 
-function messageRole(ticket: SupportTicket, authorId: string): { label: string; role: 'specialist' | 'manager' | 'other' } {
-  const manager = authorId === ticket.managerId;
-  const specialist = Boolean(ticket.assigneeId) && authorId === ticket.assigneeId;
-  if (manager && specialist) return { label: 'Менеджер и специалист', role: 'specialist' };
-  if (specialist) return { label: 'Технический специалист', role: 'specialist' };
-  if (manager) return { label: 'Менеджер', role: 'manager' };
-  return { label: 'Участник', role: 'other' };
-}
-
 export default function SupportScreen() {
+  const layout = useLayoutMode();
   const [params, setParams] = useSearchParams();
   const selectedId = params.get('ticket');
   const [meta, setMeta] = useState<SupportMeta | null>(null);
@@ -58,13 +53,10 @@ export default function SupportScreen() {
   const [q, setQ] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [assigneesOpen, setAssigneesOpen] = useState(false);
-  const [messages, setMessages] = useState<SupportMessage[]>([]);
-  const [messagesTicketId, setMessagesTicketId] = useState<string | null>(null);
-  const [messagesLoading, setMessagesLoading] = useState(false);
-  const [messagesError, setMessagesError] = useState('');
-  const [reply, setReply] = useState('');
-  const [sending, setSending] = useState(false);
-  const loadedTicket = useRef<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [extraTicket, setExtraTicket] = useState<SupportTicket | null>(null);
+  const [extraLoading, setExtraLoading] = useState(false);
+  const workspace = useRef<HTMLDivElement>(null);
 
   const refresh = () => setRevision((n) => n + 1);
 
@@ -108,38 +100,54 @@ export default function SupportScreen() {
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [meta?.ready, status, category, priority, scope, q, revision]);
 
-  // Черновик ответа и ошибка переписки относятся к выбранному обращению — сбрасываем только при смене обращения.
+  // Обращение из архива (или открытое по ссылке из уведомления) может не быть
+  // в текущем списке «Все» — догружаем его карточку отдельно.
   useEffect(() => {
-    setReply('');
-    setMessagesError('');
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!selectedId || !/^\d+$/.test(selectedId) || !meta?.ready) {
-      loadedTicket.current = null;
-      setMessages([]);
-      setMessagesTicketId(null);
-      setMessagesLoading(false);
-      setMessagesError('');
+    if (!selectedId || !meta?.ready) {
+      setExtraTicket(null);
+      setExtraLoading(false);
       return undefined;
     }
-    const controller = new AbortController();
-    const switching = loadedTicket.current !== selectedId;
-    loadedTicket.current = selectedId;
-    setMessagesTicketId(selectedId);
-    if (switching) {
-      setMessages([]);
-      setMessagesLoading(true);
-      setMessagesError('');
+    if (!data || loading) return undefined;
+    if (data.tickets.some((ticket) => String(ticket.id) === selectedId)) {
+      setExtraTicket(null);
+      setExtraLoading(false);
+      return undefined;
     }
+    if (extraTicket && String(extraTicket.id) === selectedId) return undefined;
+    const controller = new AbortController();
+    setExtraLoading(true);
     getSupportTicket(Number(selectedId), controller.signal)
-      .then(({ messages: list }) => { if (!controller.signal.aborted) setMessages(list); })
-      .catch((e: Error) => { if (!controller.signal.aborted) setMessagesError(e.message); })
-      .finally(() => { if (!controller.signal.aborted) setMessagesLoading(false); });
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        setExtraTicket(detail.ticket);
+        setExtraLoading(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setExtraTicket(null);
+        setExtraLoading(false);
+      });
     return () => controller.abort();
-  }, [selectedId, meta?.ready, revision]);
+  }, [selectedId, meta?.ready, data, loading, extraTicket]);
 
-  const current = selectedId ? data?.tickets.find((ticket) => String(ticket.id) === selectedId) || null : null;
+  const current = selectedId
+    ? data?.tickets.find((ticket) => String(ticket.id) === selectedId)
+      || (extraTicket && String(extraTicket.id) === selectedId ? extraTicket : null)
+    : null;
+
+  function inCurrentList(ticket: SupportTicket): boolean {
+    if (status === '' || status === 'in_progress') {
+      if (ticket.status !== 'in_progress') return false;
+    } else if (ticket.status !== status) {
+      return false;
+    }
+    if (category && ticket.category !== category) return false;
+    if (priority && ticket.priority !== priority) return false;
+    if (scope === 'unassigned' && ticket.assigneeId) return false;
+    if (scope === 'mine' && meta && ticket.managerId !== meta.me.id && ticket.assigneeId !== meta.me.id) return false;
+    return true;
+  }
 
   function filterBy(key: 'status' | 'category' | 'priority' | 'scope', value: string) {
     setParams((previous) => {
@@ -163,10 +171,21 @@ export default function SupportScreen() {
     setBusy(true);
     updateSupportTicket(ticket.id, change)
       .then(({ ticket: updated }) => {
-        setData((existing) => (existing ? {
-          ...existing,
-          tickets: existing.tickets.map((item) => (item.id === updated.id ? updated : item)),
-        } : existing));
+        const stillListed = inCurrentList(updated);
+        setData((existing) => {
+          if (!existing) return existing;
+          const tickets = stillListed
+            ? existing.tickets.map((item) => (item.id === updated.id ? updated : item))
+            : existing.tickets.filter((item) => item.id !== updated.id);
+          return { ...existing, tickets };
+        });
+        if (extraTicket && extraTicket.id === updated.id) setExtraTicket(updated);
+        if (!stillListed && selectedId === String(updated.id)) {
+          clearSelection();
+          if (updated.status === 'resolved' || updated.status === 'closed') {
+            showToast(`Обращение #${updated.id} перемещено в архив`, 'success');
+          }
+        }
         setRevision((n) => n + 1);
       })
       .catch((e: Error) => showToast(e.message, 'error'))
@@ -175,6 +194,7 @@ export default function SupportScreen() {
 
   function handleCreated(ticket: SupportTicket) {
     setCreateOpen(false);
+    setData((existing) => existing && { ...existing, tickets: [ticket, ...existing.tickets.filter((t) => t.id !== ticket.id)] });
     setQ('');
     setParams({ ticket: String(ticket.id) }, { replace: true });
     setRevision((n) => n + 1);
@@ -201,46 +221,36 @@ export default function SupportScreen() {
     setRevision((n) => n + 1);
   }
 
-  function sendReply(e?: FormEvent) {
-    e?.preventDefault();
-    if (!current || sending) return;
-    const text = reply.trim();
-    if (!text) return;
-    setSending(true);
-    setMessagesError('');
-    sendSupportMessage(current.id, text)
-      .then(({ message }) => {
-        setMessagesTicketId(String(current.id));
-        setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-        setReply('');
-        setRevision((n) => n + 1);
-      })
-      .catch((err: Error) => setMessagesError(err.message))
-      .finally(() => setSending(false));
-  }
-
+  const filterCount = [category, priority, scope].filter(Boolean).length;
+  const filtered = Boolean(q || status || filterCount);
+  const hasArchived = Boolean(data && data.counts.resolved + data.counts.closed > 0);
   const ready = Boolean(meta?.ready);
 
-  return (
-    <div className="nx-page nx-scroll-y">
-      <div className="nx-page-inner" data-wide="">
-        <header className="nx-page-head">
-          <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
-          <h1>Техподдержка</h1>
-          {ready && (
-            <div className="nx-page-tools nsp-head-tools">
-              {meta?.canManage && (
-                <button type="button" className="nx-ghost" title="Категории и исполнители" onClick={() => setAssigneesOpen(true)}>
-                  <SlidersHorizontal size={15} aria-hidden="true" /> Категории
-                </button>
-              )}
-              <button type="button" className="nx-primary" onClick={() => setCreateOpen(true)}>
-                <Plus size={16} aria-hidden="true" /> Новое обращение
-              </button>
-            </div>
-          )}
-        </header>
+  function resetFilters() {
+    setQ('');
+    setParams({}, { replace: true });
+  }
 
+  return (
+    <div className="nx-page nsp-page" data-open={!metaError && ready && selectedId ? '' : undefined}>
+      <header className="nx-page-head nsp-head">
+        <Link className="nx-icon-btn nx-page-back" aria-label="Назад в «Ещё»" to={paths.more}><ChevronLeft size={20} /></Link>
+        <h1>Техподдержка</h1>
+        {ready && (
+          <div className="nx-page-tools nsp-head-tools">
+            {meta?.canManage && (
+              <button type="button" className="nx-ghost" aria-label="Категории и исполнители" title="Категории и исполнители" onClick={() => setAssigneesOpen(true)}>
+                <SlidersHorizontal size={15} aria-hidden="true" /> <span>Категории</span>
+              </button>
+            )}
+            <button type="button" className="nx-primary" aria-label="Новое обращение" title="Новое обращение" onClick={() => setCreateOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> <span>Новое обращение</span>
+            </button>
+          </div>
+        )}
+      </header>
+
+      <div className="nsp-workspace" ref={workspace}>
         {metaError ? (
           <div className="nx-state" data-tone="danger" role="alert">
             <AlertCircle size={26} aria-hidden="true" />
@@ -257,53 +267,68 @@ export default function SupportScreen() {
           </div>
         ) : (
           <>
-            <div className="nsp-bar">
-              <nav className="nx-segment" aria-label="Статус обращения">
-                {FILTERS.map((filter) => (
-                  <button
-                    key={filter.id || 'all'}
-                    type="button"
-                    aria-pressed={status === filter.id}
-                    onClick={() => filterBy('status', filter.id)}
-                  >
-                    {filter.label}
-                    {data && <span className="nsp-count">{data.counts[filter.id || 'all']}</span>}
+            <section className="nsp-inbox" aria-label="Список обращений" aria-busy={loading}>
+              <div className="nsp-list-head">
+                <div className="nsp-search">
+                  <SearchField value={q} onChange={onSearch} placeholder="Поиск по обращениям" label="Поиск по номеру, проблеме, туристу или сотруднику" />
+                  <button type="button" className="nx-ghost nsp-filter-btn" aria-expanded={filtersOpen}
+                    aria-label={filterCount ? `Фильтры, выбрано: ${filterCount}` : 'Фильтры'} title="Фильтры"
+                    onClick={() => setFiltersOpen(!filtersOpen)}>
+                    <ListFilter size={17} aria-hidden="true" />
+                    <span>Фильтры</span>
+                    {filterCount > 0 && <b>{filterCount}</b>}
                   </button>
-                ))}
-              </nav>
-              <SearchField value={q} onChange={onSearch} placeholder="Номер, проблема, турист, сотрудник" label="Поиск по обращениям" />
-              <Select
-                label="Категория"
-                value={category}
-                onChange={(value) => filterBy('category', value)}
-                groups={[{
-                  options: [
-                    { value: '', label: 'Все категории' },
-                    ...meta.categories.map((c) => ({ value: c.id, label: c.label })),
-                  ],
-                }]}
-              />
-              <Select
-                label="Приоритет"
-                value={priority}
-                onChange={(value) => filterBy('priority', value)}
-                groups={[{
-                  options: [
-                    { value: '', label: 'Любой приоритет' },
-                    ...meta.priorities.map((p) => ({ value: p.id, label: p.label })),
-                  ],
-                }]}
-              />
-              <Select
-                label="Область"
-                value={scope}
-                onChange={(value) => filterBy('scope', value)}
-                groups={[{ options: SCOPES.map((s) => ({ value: s.value, label: s.label })) }]}
-              />
-            </div>
+                </div>
+                {filtersOpen && (
+                  <div className="nsp-filters">
+                    <Select
+                      label="Категория"
+                      value={category}
+                      onChange={(value) => filterBy('category', value)}
+                      groups={[{
+                        options: [
+                          { value: '', label: 'Все категории' },
+                          ...meta.categories.map((c) => ({ value: c.id, label: c.label })),
+                        ],
+                      }]}
+                    />
+                    <Select
+                      label="Приоритет"
+                      value={priority}
+                      onChange={(value) => filterBy('priority', value)}
+                      groups={[{
+                        options: [
+                          { value: '', label: 'Любой приоритет' },
+                          ...meta.priorities.map((p) => ({ value: p.id, label: p.label })),
+                        ],
+                      }]}
+                    />
+                    <Select
+                      label="Область"
+                      value={scope}
+                      onChange={(value) => filterBy('scope', value)}
+                      groups={[{ options: SCOPES.map((s) => ({ value: s.value, label: s.label })) }]}
+                    />
+                    <button type="button" className="nx-ghost" onClick={resetFilters} disabled={!filtered}>Сбросить</button>
+                  </div>
+                )}
+                <nav className="nx-segment" aria-label="Статус обращения">
+                  {FILTERS.map((filter) => (
+                    <button
+                      key={filter.id || 'all'}
+                      type="button"
+                      aria-pressed={status === filter.id}
+                      title={filter.id === '' ? 'Активные обращения; решённые и закрытые — в архиве' : undefined}
+                      onClick={() => filterBy('status', filter.id)}
+                    >
+                      {filter.label}
+                      {data && <span className="nsp-count">{data.counts[filter.id || 'all']}</span>}
+                    </button>
+                  ))}
+                </nav>
+              </div>
 
-            <div className="nsp-workspace" data-open={selectedId ? '' : undefined}>
-              <section className="nsp-list" aria-label="Список обращений" aria-busy={loading}>
+              <div className="nsp-queue nx-scroll-y">
                 {listError ? (
                   <div className="nx-state" data-tone="danger" role="alert">
                     <AlertCircle size={24} aria-hidden="true" />
@@ -315,8 +340,14 @@ export default function SupportScreen() {
                 ) : data && data.tickets.length === 0 ? (
                   <div className="nx-state">
                     <ToolSupport size={64} aria-hidden="true" />
-                    <p>{q || status || category || priority || scope ? 'По этим фильтрам обращений нет.' : 'Обращений пока нет — создайте первое, когда турист позвонит.'}</p>
-                    {!q && !status && !category && !priority && !scope && (
+                    <p>{filtered
+                      ? 'По этим фильтрам обращений нет.'
+                      : hasArchived
+                        ? 'Активных обращений нет — решённые и закрытые лежат в архиве.'
+                        : 'Обращений пока нет — создайте первое, когда турист позвонит.'}</p>
+                    {filtered ? (
+                      <button type="button" className="nx-ghost" onClick={resetFilters}>Сбросить фильтры</button>
+                    ) : (
                       <button type="button" className="nx-primary" onClick={() => setCreateOpen(true)}>
                         <Plus size={16} aria-hidden="true" /> Новое обращение
                       </button>
@@ -328,228 +359,57 @@ export default function SupportScreen() {
                       <button
                         key={ticket.id}
                         type="button"
-                        className="nsp-row"
+                        className="nsp-item"
                         aria-pressed={selectedId === String(ticket.id)}
                         onClick={() => setParams((previous) => { previous.set('ticket', String(ticket.id)); return previous; })}
                       >
                         <span className="nsp-row-top">
-                          <span className="nsp-row-id">#{ticket.id}</span>
-                          <span className="nsp-row-tags">
-                            <span className="nx-tag" data-tone={statusTone(ticket.status)}>{ticket.statusLabel}</span>
-                            <span className="nx-tag" data-tone={priorityTone(ticket.priority)}>{ticket.priorityLabel}</span>
-                          </span>
+                          <span>#{ticket.id} · {ticket.categoryLabel}</span>
+                          <time dateTime={ticket.createdAt}>{formatTicketDate(ticket.createdAt)}</time>
                         </span>
                         <strong className="nsp-row-title">{ticket.problem}</strong>
-                        <span className="nsp-row-meta">
-                          {ticket.categoryLabel}{ticket.touristName ? ` · ${ticket.touristName}` : ''}
-                        </span>
+                        {ticket.touristName && <span className="nsp-row-tourist">{ticket.touristName}</span>}
                         <span className="nsp-row-foot">
-                          <span><span className="nsp-row-label">Создал:</span> {ticket.managerName || '—'}</span>
-                          <span><span className="nsp-row-label">Передано:</span> {ticket.assigneeName || 'не назначено'}</span>
-                          <time dateTime={ticket.createdAt}>{formatTicketDate(ticket.createdAt)}</time>
+                          <span className="nx-tag" data-tone={statusTone(ticket.status)}>{ticket.statusLabel}</span>
+                          <span className="nx-tag" data-tone={priorityTone(ticket.priority)}>{ticket.priorityLabel}</span>
+                          <span className="nsp-owner" title={`Создал: ${ticket.managerName || '—'} · Исполнитель: ${ticket.assigneeName || 'не назначен'}`}>
+                            <UserRound size={14} aria-hidden="true" />
+                            <span>{ticket.assigneeName || 'Не назначен'}</span>
+                          </span>
                         </span>
                       </button>
                     ))}
                   </div>
                 )}
-              </section>
+              </div>
+            </section>
+            {layout !== 'compact' && (
+              // После расширения окна заново берём сохранённую ширину, а не предел узкого окна.
+              <Splitter key={layout} containerRef={workspace} cssVar="--nsp-list" storageKey="nx:support-list-width"
+                min={320} max={700} maxRatio={0.46} initial={440} label="Ширина списка обращений" />
+            )}
 
-              <section className="nsp-detail" aria-label="Карточка обращения" aria-busy={busy || sending || Boolean(selectedId && !data && loading)}>
-                {!selectedId ? (
-                  <div className="nx-state">
-                    <p>Выберите обращение, чтобы увидеть детали, или создайте новое.</p>
-                  </div>
-                ) : !current ? (
-                  loading || !data ? <Spinner size={22} label="Загружаю обращение" /> : (
-                    <div className="nx-state">
-                      <p>Обращение не найдено в текущем списке.</p>
-                      <button type="button" className="nx-ghost" onClick={() => { clearSelection(); refresh(); }}>К списку</button>
-                    </div>
-                  )
-                ) : (() => {
-                  const thread = messagesTicketId === String(current.id) ? messages : [];
-                  const legacyMessage: SupportMessage | null = (!messagesLoading && messagesTicketId === String(current.id)
-                    && thread.length === 0 && current.description)
-                    ? {
-                      id: 0, ticketId: current.id, authorId: current.managerId,
-                      authorName: current.managerName || 'Менеджер', text: current.description, createdAt: current.createdAt,
-                    }
-                    : null;
-                  const shown = thread.length ? thread : legacyMessage ? [legacyMessage] : [];
-                  const meId = meta.me.id;
-                  const isAssignee = current.assigneeId === meId;
-                  const isManager = current.managerId === meId;
-                  const replyPlaceholder = isAssignee && !isManager
-                    ? 'Ответ менеджеру: уточнение или решение проблемы'
-                    : isManager && !isAssignee
-                      ? 'Сообщение специалисту: что уточнить у туриста'
-                      : 'Сообщение по обращению';
-                  return (
+            <section className="nsp-detail" aria-label="Карточка обращения" aria-busy={busy || Boolean(selectedId && loading)}>
+              {!selectedId ? (
+                <div className="nx-state">
+                  <ToolSupport size={56} aria-hidden="true" />
+                  <h2>Выберите обращение</h2>
+                  <p>Здесь появятся переписка и данные туриста.</p>
+                </div>
+              ) : !current ? (
+                <div className="nx-state">
+                  {!listError && (loading || !data || extraLoading) ? <Spinner size={22} label="Загружаю обращение" /> : (
                     <>
-                      <button type="button" className="nx-ghost nsp-detail-back" onClick={clearSelection}>
-                        <ChevronLeft size={16} aria-hidden="true" /> К списку
-                      </button>
-                      <header className="nsp-detail-head">
-                        <p className="nsp-meta">Обращение #{current.id} · {formatTicketDate(current.createdAt)} МСК</p>
-                        <h2>{current.problem}</h2>
-                        <div className="nsp-tags">
-                          <span className="nx-tag" data-tone={statusTone(current.status)}>{current.statusLabel}</span>
-                          <span className="nx-tag" data-tone={priorityTone(current.priority)}>{current.priorityLabel}</span>
-                          <span className="nx-tag">{current.categoryLabel}</span>
-                        </div>
-                      </header>
-
-                      <div className="nsp-fields">
-                        <div className="nx-label">
-                          Статус
-                          <Select
-                            label="Статус обращения"
-                            value={current.status}
-                            disabled={busy}
-                            preferBelow
-                            onChange={(value) => update(current, { status: value as SupportStatus })}
-                            groups={[{ options: meta.statuses.map((s) => ({ value: s.id, label: s.label })) }]}
-                          />
-                        </div>
-                        <div className="nx-label">
-                          Приоритет
-                          <Select
-                            label="Приоритет обращения"
-                            value={current.priority}
-                            disabled={busy}
-                            preferBelow
-                            onChange={(value) => update(current, { priority: value as SupportPriority })}
-                            groups={[{ options: meta.priorities.map((p) => ({ value: p.id, label: p.label })) }]}
-                          />
-                        </div>
-                        {meta.canManage && (
-                          <>
-                            <div className="nx-label">
-                              Категория
-                              <Select
-                                label="Категория обращения"
-                                value={current.category}
-                                disabled={busy}
-                                preferBelow
-                                searchLabel="Поиск категории"
-                                onChange={(value) => update(current, { category: value })}
-                                groups={[{ options: meta.categories.map((c) => ({ value: c.id, label: c.label })) }]}
-                              />
-                            </div>
-                            <div className="nx-label">
-                              Передано
-                              <Select
-                                label="Кому передано обращение"
-                                value={current.assigneeId || ''}
-                                disabled={busy}
-                                preferBelow
-                                searchLabel="Поиск сотрудника"
-                                onChange={(value) => update(current, { assigneeId: value || null })}
-                                groups={[{
-                                  options: [
-                                    { value: '', label: 'Не назначен' },
-                                    ...(current.assigneeId && !meta.users.some((u) => u.id === current.assigneeId)
-                                      ? [{ value: current.assigneeId, label: current.assigneeName || 'Недоступный сотрудник' }]
-                                      : []),
-                                    ...meta.users.map((u) => ({ value: u.id, label: u.position ? `${u.name} · ${u.position}` : u.name })),
-                                  ],
-                                }]}
-                              />
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      <p className="nsp-hint">
-                        {meta.canManage
-                          ? <>Исполнитель привязан к категории: <b>{current.assigneeName || 'не назначен'}</b>. Смена категории переназначает исполнителя; передачу можно изменить вручную.</>
-                          : <>Передано: <b>{current.assigneeName || 'не назначено'}</b>. Категорию и исполнителя меняет администратор.</>}
-                      </p>
-
-                      <dl className="nsp-info">
-                        <div><dt>Турист</dt><dd>{current.touristName || '—'}</dd></div>
-                        <div><dt>Контакт</dt><dd>{current.touristContact || '—'}</dd></div>
-                        <div><dt>Создал</dt><dd>{current.managerName || '—'}</dd></div>
-                        <div><dt>Передано</dt><dd>{current.assigneeName || 'Не назначено'}</dd></div>
-                        <div><dt>Категория</dt><dd>{current.categoryLabel}</dd></div>
-                        <div><dt>Создано</dt><dd>{formatTicketDate(current.createdAt)}</dd></div>
-                        {current.resolvedAt && <div><dt>Решено</dt><dd>{formatTicketDate(current.resolvedAt)}</dd></div>}
-                      </dl>
-
-                      <div className="nsp-actions">
-                        {current.status === 'in_progress' && (
-                          <>
-                            <button type="button" className="nx-primary" disabled={busy} onClick={() => update(current, { status: 'resolved' })}>
-                              <Check size={14} aria-hidden="true" /> Решено
-                            </button>
-                            <button type="button" className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'closed' })}>
-                              <Archive size={14} aria-hidden="true" /> Закрыть
-                            </button>
-                          </>
-                        )}
-                        {current.status === 'resolved' && (
-                          <>
-                            <button type="button" className="nx-primary" disabled={busy} onClick={() => update(current, { status: 'closed' })}>
-                              <Archive size={14} aria-hidden="true" /> Закрыть
-                            </button>
-                            <button type="button" className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'in_progress' })}>
-                              <RotateCcw size={14} aria-hidden="true" /> Вернуть в работу
-                            </button>
-                          </>
-                        )}
-                        {current.status === 'closed' && (
-                          <button type="button" className="nx-ghost" disabled={busy} onClick={() => update(current, { status: 'in_progress' })}>
-                            <RotateCcw size={14} aria-hidden="true" /> Вернуть в работу
-                          </button>
-                        )}
-                      </div>
-
-                      <section className="nsp-thread-wrap" aria-label="Переписка по обращению">
-                        <h3 className="nsp-thread-title">Переписка</h3>
-                        {messagesLoading && messagesTicketId === String(current.id) ? (
-                          <div className="nsp-thread-loading"><Spinner size={18} label="Загружаю переписку" /></div>
-                        ) : shown.length === 0 ? (
-                          <p className="nsp-muted">Сообщений пока нет — напишите специалисту или менеджеру.</p>
-                        ) : (
-                          <div className="nsp-thread">
-                            {shown.map((msg) => {
-                              const role = messageRole(current, msg.authorId);
-                              return (
-                                <article key={msg.id || 'legacy'} className="nsp-msg" data-role={role.role}>
-                                  <header className="nsp-msg-head">
-                                    <span className="nsp-msg-author">{msg.authorName || 'Участник'}</span>
-                                    <span className="nx-tag" data-tone={role.role === 'specialist' ? 'accent' : undefined}>{role.label}</span>
-                                    <time dateTime={msg.createdAt}>{formatTicketDate(msg.createdAt)}</time>
-                                  </header>
-                                  <p className="nsp-msg-text">{msg.text}</p>
-                                </article>
-                              );
-                            })}
-                          </div>
-                        )}
-                        <form className="nsp-reply" onSubmit={sendReply}>
-                          <textarea
-                            rows={2}
-                            value={reply}
-                            maxLength={4000}
-                            placeholder={replyPlaceholder}
-                            aria-label="Сообщение по обращению"
-                            disabled={sending}
-                            onChange={(e) => setReply(e.target.value)}
-                          />
-                          <div className="nsp-reply-actions">
-                            <span className="nsp-hint">Уведомление уйдёт второй стороне обращения.</span>
-                            <button type="submit" className="nx-primary" disabled={sending || !reply.trim()}>
-                              {sending ? 'Отправляем…' : 'Отправить'}
-                            </button>
-                          </div>
-                        </form>
-                        {messagesError && <p className="nx-error" role="alert">{messagesError}</p>}
-                      </section>
+                      <p>{listError || 'Обращение не найдено в текущем списке.'}</p>
+                      <button type="button" className="nx-ghost" onClick={() => { clearSelection(); refresh(); }}>К списку</button>
                     </>
-                  );
-                })()}
-              </section>
-            </div>
+                  )}
+                </div>
+              ) : (
+                <TicketView key={current.id} ticket={current} meta={meta} busy={busy} revision={revision}
+                  onBack={clearSelection} onChange={(change) => update(current, change)} onSent={refresh} />
+              )}
+            </section>
           </>
         )}
       </div>

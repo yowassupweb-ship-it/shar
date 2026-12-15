@@ -123,7 +123,7 @@ export default function AssigneesSheet({ meta, onClose, onSaved, onMeta }: {
           </div>
         ))}
         {!meta.users.length && <p className="nx-note">Нет сотрудников с доступом к техподдержке.</p>}
-        <p className="nx-note">В список исполнителей попадают сотрудники с доступом к инструменту «Техподдержка»; выдать доступ можно в админке.</p>
+        <p className="nx-note">В список исполнителей попадают сотрудники с доступом к «Заявкам»; выдать доступ можно в админке.</p>
         {error && <p className="nx-error" role="alert">{error}</p>}
       </div>
     </Sheet>

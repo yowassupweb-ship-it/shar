@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from typing import Any, Dict, Optional
 
@@ -33,10 +34,11 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.core import schema
 from app.core.db import db
+from app.core.db.connection import Json
 from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity, require_admin
 from app.modules.leads.routing import can_work as can_work_leads
-from app.modules.workspace.store import table_ready
+from app.modules.workspace.store import column_ready, table_ready
 
 router = APIRouter()
 log = logging.getLogger("shar.support")
@@ -46,6 +48,7 @@ CATEGORIES = (
     ("auth", "Авторизация"),
     ("interface", "Интерфейс"),
     ("availability", "Доступность сайта"),
+    ("other", "Другое"),
 )
 STATUSES = (
     ("in_progress", "В работе"),
@@ -75,6 +78,8 @@ MAX_NAME = 120
 MAX_CONTACT = 160
 MAX_CATEGORY = 80
 MAX_MESSAGE = 4000
+MAX_ATTACHMENTS = 10
+_UPLOAD_URL_RE = re.compile(r"^/api/uploads/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 
 schema.register("support_tickets", """
 CREATE TABLE IF NOT EXISTS support_tickets (
@@ -123,8 +128,10 @@ CREATE TABLE IF NOT EXISTS support_messages (
     ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
     author_id TEXT NOT NULL,
     text TEXT NOT NULL,
+    attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE support_messages ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages (ticket_id, created_at, id);
 INSERT INTO support_messages (ticket_id, author_id, text, created_at)
 SELECT t.id, t.manager_id, t.description, t.created_at
@@ -171,6 +178,10 @@ def _messages_ready() -> bool:
     return table_ready("support_messages")
 
 
+def _attachments_ready() -> bool:
+    return _messages_ready() and column_ready("support_messages", "attachments")
+
+
 def _require_messages_ready() -> None:
     if not _messages_ready():
         raise HTTPException(503, "Переписка по обращениям ещё не включена на сервере — нужна миграция схемы")
@@ -191,13 +202,16 @@ def _normalize_filter_status(status: str) -> str:
 def _all_categories() -> Dict[str, str]:
     """id → название: сначала встроенные, затем свои из support_categories."""
     categories = dict(CATEGORIES)
+    seen = {label.strip().casefold().replace("ё", "е") for label in categories.values()}
     if _categories_ready():
         rows = db.conn.fetch_all("SELECT id, label FROM support_categories ORDER BY created_at, id") or []
         for row in rows:
             cid = str(row.get("id") or "")
-            label = str(row.get("label") or "")
-            if cid and label and cid not in categories:
+            label = str(row.get("label") or "").strip()
+            key = label.casefold().replace("ё", "е")
+            if cid and label and cid not in categories and key not in seen:
                 categories[cid] = label
+                seen.add(key)
     return categories
 
 
@@ -297,14 +311,57 @@ def _ticket_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]], categori
     }
 
 
+def _clean_attachments(raw: Any) -> list[dict]:
+    """Вложения сообщения — только наши загрузки /api/uploads/…, не больше 10 на сообщение."""
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list):
+        raise HTTPException(400, "Неверный список вложений")
+    if len(raw) > MAX_ATTACHMENTS:
+        raise HTTPException(400, f"Не больше {MAX_ATTACHMENTS} вложений в одном сообщении")
+    result: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "Неверное вложение")
+        url = str(item.get("url") or "").strip()
+        if not _UPLOAD_URL_RE.fullmatch(url):
+            raise HTTPException(400, "Неверная ссылка на вложение")
+        if url in seen:
+            continue
+        seen.add(url)
+        name = str(item.get("name") or item.get("filename") or "файл").strip()[:255] or "файл"
+        mime = str(item.get("mime") or item.get("mimeType") or "").strip()[:120]
+        try:
+            size = max(0, int(item.get("size") or 0))
+        except (TypeError, ValueError):
+            size = 0
+        kind = str(item.get("type") or "").strip().lower()
+        if kind not in ("image", "file"):
+            kind = "image" if mime.startswith("image/") else "file"
+        attachment: Dict[str, Any] = {"url": url, "name": name, "mime": mime, "size": size, "type": kind}
+        for dimension in ("width", "height"):
+            try:
+                value = int(item.get(dimension) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                attachment[dimension] = value
+        result.append(attachment)
+    return result
+
+
 def _message_view(row: Dict[str, Any], users: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     author_id = str(row.get("author_id") or "")
+    raw_attachments = row.get("attachments")
+    attachments = raw_attachments if isinstance(raw_attachments, list) else []
     return {
         "id": int(row["id"]),
         "ticketId": int(row["ticket_id"]),
         "authorId": author_id,
         "authorName": _display_name(users.get(author_id), "Недоступный сотрудник"),
         "text": row.get("text") or "",
+        "attachments": attachments,
         "createdAt": _dt(row.get("created_at")),
     }
 
@@ -379,6 +436,8 @@ def _notify_changed() -> None:
 
 
 def _counts() -> Dict[str, int]:
+    # «Все» — это рабочий список активных обращений; решённые и закрытые
+    # уходят в архив (вкладки «Решено» / «Закрыты») и в общий счётчик не входят.
     counts = {"all": 0, **{key: 0 for key, _ in STATUSES}}
     rows = db.conn.fetch_all("SELECT status, count(*) AS n FROM support_tickets GROUP BY status") or []
     for row in rows:
@@ -386,7 +445,8 @@ def _counts() -> Dict[str, int]:
         n = int(row.get("n") or 0)
         if status in counts:
             counts[status] += n
-        counts["all"] += n
+        if status in OPEN_STATUSES:
+            counts["all"] += n
     return counts
 
 
@@ -544,6 +604,11 @@ def list_tickets(
         else:
             where.append("status = %s")
             params.append(normalized)
+    else:
+        # Без явного фильтра («Все») показываем только активные обращения:
+        # решённые и закрытые архивные не должны засорять рабочий список.
+        where.append("status = ANY(%s)")
+        params.append(list(OPEN_STATUSES))
     if category:
         if category not in categories:
             raise HTTPException(400, "Неизвестная категория")
@@ -645,23 +710,42 @@ def add_message(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity =
     _require_ready()
     _require_messages_ready()
     row = _get_ticket_row(ticket_id)
+    attachments = _clean_attachments(body.get("attachments"))
+    if attachments and not _attachments_ready():
+        raise HTTPException(503, "Вложения станут доступны после обновления схемы базы")
     text = _clean_text(body.get("text"), MAX_MESSAGE, "Сообщение")
-    if not text:
-        raise HTTPException(400, "Напишите сообщение")
-    msg = db.conn.fetch_one(
-        "INSERT INTO support_messages (ticket_id, author_id, text) VALUES (%s, %s, %s) RETURNING *",
-        (ticket_id, me.user_id, text),
-    )
+    if not text and not attachments:
+        raise HTTPException(400, "Напишите сообщение или прикрепите файл")
+    if _attachments_ready():
+        msg = db.conn.fetch_one(
+            "INSERT INTO support_messages (ticket_id, author_id, text, attachments) VALUES (%s, %s, %s, %s) RETURNING *",
+            (ticket_id, me.user_id, text, Json(attachments)),
+        )
+    else:
+        msg = db.conn.fetch_one(
+            "INSERT INTO support_messages (ticket_id, author_id, text) VALUES (%s, %s, %s) RETURNING *",
+            (ticket_id, me.user_id, text),
+        )
     if not msg:
         raise HTTPException(500, "Не удалось сохранить сообщение")
     db.conn.execute_query("UPDATE support_tickets SET updated_at = NOW() WHERE id = %s", (ticket_id,))
+    if attachments:
+        try:
+            from app.modules.files.uploads import mark_uploads_used  # поздний импорт: тянет файлы
+            mark_uploads_used(attachments)
+        except Exception:  # noqa: BLE001 — реестр загрузок не должен ронять отправку
+            log.warning("support ticket %s: mark uploads used failed", ticket_id, exc_info=True)
 
     users = _users_map()
     author_name = _display_name(users.get(me.user_id), me.display_name)
     manager_id = str(row.get("manager_id") or "")
     assignee_id = str(row.get("assignee_id") or "")
     recipients = {uid for uid in (manager_id, assignee_id) if uid and uid != me.user_id}
-    preview = text if len(text) <= 220 else f"{text[:217]}…"
+    if text:
+        preview = text if len(text) <= 220 else f"{text[:217]}…"
+    else:
+        names = ", ".join(str(item.get("name") or "файл") for item in attachments[:3])
+        preview = f"📎 {names}{'…' if len(attachments) > 3 else ''}"
     for uid in recipients:
         _notify_user(uid, f"Техподдержка · обращение #{ticket_id}: {author_name}: {preview}", ticket_id)
     _notify_changed()
@@ -676,6 +760,8 @@ def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity
 
     if ("category" in body or "assigneeId" in body) and not me.is_admin:
         raise HTTPException(403, "Передачу обращения может менять только администратор")
+    if "assigneeId" in body:
+        raise HTTPException(400, "Технический специалист назначается по категории в настройках")
 
     updates: Dict[str, Any] = {}
     users = _users_map()
@@ -701,18 +787,6 @@ def update_ticket(ticket_id: int, body: Dict[str, Any] = Body(...), me: Identity
         assignee_id = _assignees().get(category)
         target = users.get(assignee_id) if assignee_id else None
         updates["assignee_id"] = assignee_id if target and _can_access(target) else None
-    if "assigneeId" in body:
-        raw_assignee = body.get("assigneeId")
-        if raw_assignee in (None, ""):
-            updates["assignee_id"] = None
-        else:
-            uid = str(raw_assignee)
-            user = users.get(uid)
-            if not user:
-                raise HTTPException(400, "Сотрудник не найден")
-            if not _can_access(user):
-                raise HTTPException(400, "У выбранного сотрудника нет доступа к техподдержке")
-            updates["assignee_id"] = uid
     if "problem" in body:
         problem = _clean_text(body.get("problem"), MAX_PROBLEM, "Проблема")
         if not problem:
