@@ -1356,11 +1356,11 @@ button.cxm-status { cursor: pointer; }
     left: 0;
     right: 0;
     z-index: -1;
-    height: calc(env(safe-area-inset-top, 0px) + 58px);
+    height: calc(env(safe-area-inset-top, 0px) + 50px);
     background: linear-gradient(to bottom,
-      var(--bg-color) 0,
-      color-mix(in srgb, var(--bg-color) 88%, transparent) calc(env(safe-area-inset-top, 0px) + 28px),
-      color-mix(in srgb, var(--bg-color) 46%, transparent) calc(env(safe-area-inset-top, 0px) + 44px),
+      color-mix(in srgb, var(--bg-color) 72%, transparent) 0,
+      color-mix(in srgb, var(--bg-color) 56%, transparent) calc(env(safe-area-inset-top, 0px) + 24px),
+      color-mix(in srgb, var(--bg-color) 22%, transparent) calc(env(safe-area-inset-top, 0px) + 38px),
       transparent 100%);
     pointer-events: none;
   }
