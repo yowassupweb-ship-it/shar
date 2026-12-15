@@ -596,7 +596,11 @@ def list_tickets(
     categories = _all_categories()
     where: list[str] = []
     params: list[Any] = []
-    if status:
+    if status == "all":
+        # Явный запрос всего списка (включая архив) — интерфейс держит его
+        # локально, чтобы переключение вкладок и поиск были мгновенными.
+        pass
+    elif status:
         normalized = _normalize_filter_status(status)
         if normalized == "in_progress":
             where.append("status = ANY(%s)")

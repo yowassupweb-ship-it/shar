@@ -89,16 +89,14 @@ export default function SupportScreen() {
       return undefined;
     }
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      setListError('');
-      listSupportTickets({ status, category, priority, scope, q }, controller.signal)
-        .then(setData)
-        .catch((e: Error) => { if (!controller.signal.aborted) setListError(e.message); })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    }, q ? 200 : 0);
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [meta?.ready, status, category, priority, scope, q, revision]);
+    setLoading(true);
+    setListError('');
+    listSupportTickets({ all: true }, controller.signal)
+      .then(setData)
+      .catch((e: Error) => { if (!controller.signal.aborted) setListError(e.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [meta?.ready, revision]);
 
   // Обращение из архива (или открытое по ссылке из уведомления) может не быть
   // в текущем списке «Все» — догружаем его карточку отдельно.
@@ -136,7 +134,7 @@ export default function SupportScreen() {
       || (extraTicket && String(extraTicket.id) === selectedId ? extraTicket : null)
     : null;
 
-  function inCurrentList(ticket: SupportTicket): boolean {
+  function matchesList(ticket: SupportTicket): boolean {
     if (status === '' || status === 'in_progress') {
       if (ticket.status !== 'in_progress') return false;
     } else if (ticket.status !== status) {
@@ -146,8 +144,18 @@ export default function SupportScreen() {
     if (priority && ticket.priority !== priority) return false;
     if (scope === 'unassigned' && ticket.assigneeId) return false;
     if (scope === 'mine' && meta && ticket.managerId !== meta.me.id && ticket.assigneeId !== meta.me.id) return false;
+    const term = q.trim().toLowerCase();
+    if (term) {
+      const haystack = [
+        ticket.id, ticket.problem, ticket.description, ticket.touristName, ticket.touristContact,
+        ticket.categoryLabel, ticket.priorityLabel, ticket.statusLabel, ticket.managerName, ticket.assigneeName,
+      ].join(' ').toLowerCase();
+      if (!haystack.includes(term)) return false;
+    }
     return true;
   }
+
+  const visibleTickets = data ? data.tickets.filter(matchesList) : [];
 
   function filterBy(key: 'status' | 'category' | 'priority' | 'scope', value: string) {
     setParams((previous) => {
@@ -171,7 +179,7 @@ export default function SupportScreen() {
     setBusy(true);
     updateSupportTicket(ticket.id, change)
       .then(({ ticket: updated }) => {
-        const stillListed = inCurrentList(updated);
+        const stillListed = matchesList(updated);
         setData((existing) => {
           if (!existing) return existing;
           const tickets = stillListed
@@ -337,7 +345,7 @@ export default function SupportScreen() {
                   </div>
                 ) : !data && loading ? (
                   <div className="nx-state"><Spinner size={22} label="Загружаю обращения" /></div>
-                ) : data && data.tickets.length === 0 ? (
+                ) : data && visibleTickets.length === 0 ? (
                   <div className="nx-state">
                     <ToolSupport size={64} aria-hidden="true" />
                     <p>{filtered
@@ -355,7 +363,7 @@ export default function SupportScreen() {
                   </div>
                 ) : (
                   <div className="nsp-rows">
-                    {data?.tickets.map((ticket) => (
+                    {visibleTickets.map((ticket) => (
                       <button
                         key={ticket.id}
                         type="button"

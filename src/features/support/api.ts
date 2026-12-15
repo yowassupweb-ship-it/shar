@@ -93,6 +93,8 @@ export interface SupportTicketDetail {
 }
 
 export interface SupportFilters {
+  /** Весь список, включая архив, — для мгновенной фильтрации на клиенте. */
+  all?: boolean;
   status?: SupportStatus | '';
   category?: string;
   priority?: SupportPriority | '';
@@ -143,7 +145,8 @@ export const loadSupportMeta = (signal?: AbortSignal) =>
 
 export function listSupportTickets(filters: SupportFilters, signal?: AbortSignal) {
   const qs = new URLSearchParams();
-  if (filters.status) qs.set('status', filters.status);
+  if (filters.all) qs.set('status', 'all');
+  else if (filters.status) qs.set('status', filters.status);
   if (filters.category) qs.set('category', filters.category);
   if (filters.priority) qs.set('priority', filters.priority);
   if (filters.scope) qs.set('scope', filters.scope);

@@ -236,6 +236,9 @@ def test_ticket_claim_transfer_messages_and_statuses(users, admin, anna, boris, 
     assert archive_all["counts"]["all"] == archive_all["counts"]["in_progress"] == 1
     closed_list = anna.get("/api/support/tickets", params={"status": "closed"}).json()["tickets"]
     assert [item["id"] for item in closed_list] == [tid]
+    all_list = anna.get("/api/support/tickets", params={"status": "all"}).json()
+    assert {item["id"] for item in all_list["tickets"]} == {tid, second["id"]}
+    assert all_list["counts"]["all"] == 1
 
     # Поиск и фильтры (по умолчанию — по активным; в архиве — с фильтром статуса).
     search = anna.get("/api/support/tickets", params={"q": "ольга"}).json()["tickets"]
