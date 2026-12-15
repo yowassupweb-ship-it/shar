@@ -33,7 +33,9 @@
   border-right: 1px solid var(--border-color);
 }
 .nmb-head { display: grid; gap: var(--space-3); padding: 0 var(--space-2) var(--space-1); }
-.nmb-head h1 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
+.nmb-head-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.nmb-head-top h1 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
+.nmb-head-top .nx-icon-btn { flex: none; }
 .nmb-compose { justify-content: center; gap: 6px; }
 .nmb-account { margin: 0; padding: 0 var(--space-2); font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nmb-accounts { margin: 0 var(--space-1); }
@@ -72,8 +74,10 @@
 .nml-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-1); }
 .nml-title h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; white-space: nowrap; }
 .nml-unread { flex: 1; min-width: 0; font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nml-refresh { margin-left: auto; }
-.nml-unread + .nml-refresh { margin-left: 0; }
+/* Поиск и кнопки в одной строке — как в остальных разделах. */
+.nml-search-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.nml-search-row > .nx-search { flex: 1; min-width: 0; }
+.nml-search-row > .nx-icon-btn, .nml-search-row > .nx-primary-round { flex: none; }
 .nml-refresh[data-busy="true"] svg { animation: nx-spin 0.9s linear infinite; }
 /* contain: strict — размер панели задаёт сетка, не содержимое; так смена письма и отметки в строках
    не раскладывают заново весь экран (было ~2500 объектов на каждое письмо). */

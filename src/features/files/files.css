@@ -312,15 +312,35 @@ button.nf-row { cursor: pointer; }
 /* ── Телефон ───────────────────────────────────────────────────────── */
 
 @media (max-width: 759.98px) {
-  .nf-switch { flex: 1 1 100%; grid-auto-columns: 1fr; }
-  .nf-bar { padding-top: calc(var(--space-2) + env(safe-area-inset-top)); }
-  .nf-bar { padding-right: max(var(--space-3), env(safe-area-inset-right)); padding-bottom: var(--space-2); padding-left: max(var(--space-3), env(safe-area-inset-left)); border-bottom: 0; }
-  .nf-crumbs { flex-basis: 100%; }
+  /* Телефон: сверху «Разделы» + путь, ниже поиск делит строку с кнопками — как в остальных разделах. */
+  .nf-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
+    border-bottom: 0;
+  }
+  .nf-left { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--space-2); min-width: 0; }
+  .nf-crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; }
   .nf-crumb { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
   .nf-crumb-wrap:not(:last-child) .nf-crumb,
   .nf-crumbs > .nf-crumb:not([aria-current]) { font-size: var(--text-sm); font-weight: var(--weight-medium); }
-  .nf-tools { flex-basis: 100%; justify-content: flex-start; }
-  .nf-search { flex: 1 1 140px; width: auto; }
+  .nf-search { grid-column: 1; grid-row: 2; width: 100%; min-width: 0; }
+  .nf-tools {
+    display: flex;
+    grid-column: 2;
+    grid-row: 2;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+    max-width: 60vw;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nf-tools::-webkit-scrollbar { display: none; }
   .nf-tools .nx-segment { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .nf-scroll { padding-left: max(var(--space-3), env(safe-area-inset-left)); padding-right: max(var(--space-3), env(safe-area-inset-right)); }
   .nf-items.nf-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; }
@@ -398,20 +418,6 @@ button.nf-row { cursor: pointer; }
 .nf-grid .nf-file .nf-thumb:not([data-kind="image"]) { background: none; }
 .nf-grid .nf-file .nf-thumb .nf-glyph { width: auto !important; height: 78%; }
 .nf-grid .nf-file .nf-thumb .nf-glyph svg { width: auto; height: 100%; }
-
-/* Телефон: шапка в три строки, а не в пять — переключатель и кнопки
-   (значками) сверху, путь, поиск, затем фильтры. */
-@media (max-width: 759.98px) {
-  .nf-bar { gap: var(--space-2); }
-  .nf-tools, .nf-left { display: contents; }
-  .nf-switch { order: 1; flex: 1 1 0; }
-  .nf-act { order: 2; flex: none; width: var(--control-h); min-width: var(--control-h); padding: 0; justify-content: center; }
-  .nf-btn-label { display: none; }
-  .nf-crumbs { order: 3; }
-  .nf-crumbs:empty { display: none; }
-  .nf-search { order: 4; flex: 1 1 100%; }
-  .nf-tools .nx-segment:not(.nf-switch) { order: 5; }
-}
 
 /* Просмотр документа поверх раздела (DocOverlay): панель справа, свои стили — CSS чата здесь может быть не загружен. */
 /* Сверху — под заголовком окна десктопа: он рисуется поверх страницы и закрывал имя файла и крестик. */
@@ -621,9 +627,9 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
   .nf-rseg { padding: 2px; }
   .nf-rseg button { width: 38px; height: 30px; }
   .nf-rseg button svg { width: 18px; height: 18px; }
-  /* Телефон: кнопки — в одну строку с «Мои файлы» (шапка раскладывается через display: contents). Вид — одной кнопкой:
+  /* Телефон: кнопки — в одну строку с поиском. Вид — одной кнопкой:
      показываем только невыбранный вариант, нажатие переключает. */
-  .nf-bar:has(.nf-tools-round) { gap: 5px; }
+  .nf-bar:has(.nf-tools-round) { row-gap: var(--space-2); }
   .nf-rbtn, .nf-rseg { order: 2; }
   .nf-rbtn { width: 34px; height: 34px; }
   .nf-rbtn-wide { width: 34px; }

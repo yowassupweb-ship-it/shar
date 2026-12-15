@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react';
 import { useLayoutMode } from '@/shared/layout/policy';
 import {
-  AlertCircle, Archive, ArrowLeft, ChevronDown, Forward, Inbox, KeyRound, Mail, MailOpen, Paperclip,
+  AlertCircle, Archive, ArrowLeft, ChevronDown, Forward, Inbox, KeyRound, Mail, MailOpen, Menu as MenuIcon, Paperclip,
   PenSquare, Reply, ReplyAll, RotateCw, ShieldAlert, Star, Trash2, Settings2, X,
 } from 'lucide-react';
 import { BOX_ICON } from './mailIcons';
@@ -374,8 +374,15 @@ export default function MailScreen() {
   const sidebar = (
     <aside className="nmb" aria-label="Ящики">
       <div className="nmb-head">
-        <h1>Почта</h1>
-        {overlayBoxes && boxesOpen && <button type="button" className="nx-icon-btn" onClick={() => setBoxesOpen(false)} aria-label="Закрыть ящики"><X size={16} /></button>}
+        <div className="nmb-head-top">
+          {narrow && (
+            <button type="button" className="nx-icon-btn" onClick={() => setPane('list')} aria-label="Назад к письмам" title="Назад к письмам">
+              <ArrowLeft size={18} />
+            </button>
+          )}
+          <h1>Почта</h1>
+          {overlayBoxes && boxesOpen && <button type="button" className="nx-icon-btn" onClick={() => setBoxesOpen(false)} aria-label="Закрыть ящики"><X size={16} /></button>}
+        </div>
         <button type="button" className="nx-primary nmb-compose" onClick={() => setCompose({ kind: 'new' })} title="Новое письмо (N)">
           <PenSquare size={15} aria-hidden="true" /> Написать
         </button>
@@ -427,18 +434,20 @@ export default function MailScreen() {
       <div className="nml-head">
         <div className="nml-title">
           {(narrow || overlayBoxes) && (
-            <button type="button" className="nx-icon-btn" onClick={() => (narrow ? setPane('boxes') : setBoxesOpen(true))} aria-label="Ящики" aria-expanded={overlayBoxes ? boxesOpen : undefined}>
-              <Inbox size={17} />
+            <button type="button" className="nx-icon-btn nml-menu-btn" onClick={() => (narrow ? setPane('boxes') : setBoxesOpen(true))} aria-label="Папки и ящики" title="Папки и ящики" aria-expanded={overlayBoxes ? boxesOpen : undefined}>
+              <MenuIcon size={18} />
             </button>
           )}
           <h2>{box?.title || 'Входящие'}</h2>
           {box?.role === 'inbox' && totalUnread > 0 && <span className="nml-unread">{totalUnread} непрочитанных</span>}
+        </div>
+        <div className="nml-search-row">
+          <SearchField value={query} onChange={setQuery} placeholder="Поиск по письмам" label="Поиск по письмам" />
           <button type="button" className="nx-icon-btn nml-refresh" onClick={() => void syncFolder(folder)} aria-label="Проверить почту" title="Проверить почту" data-busy={syncing ? 'true' : undefined}>
             <RotateCw size={15} />
           </button>
           {narrow && <button type="button" className="nx-primary-round" onClick={() => setCompose({ kind: 'new' })} aria-label="Новое письмо"><PenSquare size={16} /></button>}
         </div>
-        <SearchField value={query} onChange={setQuery} placeholder="Поиск по письмам" label="Поиск по письмам" />
       </div>
       <div ref={listRef} className="nml-list nx-scroll-y">
         {phase === 'loading' && !rows.length ? (
