@@ -4,6 +4,7 @@ import {
   Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, Phone, UserMinus, UserPlus, Video, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
+import { SearchField } from '@/shared/ui/SearchField';
 import type { User } from '@/shared/types/chat';
 import LinkPreview, { previewText, warmPreviews } from '@/features/chat/bubbles/LinkPreview';
 import type { ViewerItem } from '@/shared/ui/ImageViewer';
@@ -381,12 +382,13 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
               )
         )}
 
-        {(tab === 'files' || tab === 'links') && (
-          <label className="nx-field cxf-link-search" data-variant="filter">
-            <SearchIcon size={14} aria-hidden="true" />
-            <span className="nx-sr">{tab === 'files' ? 'Поиск по файлам' : 'Поиск по ссылкам'}</span>
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tab === 'files' ? 'Поиск по файлам' : 'Поиск по ссылкам'} />
-          </label>
+        {tab === 'files' && (files.length > 0 || query) && (
+          <SearchField className="cxf-search" value={query} onChange={setQuery}
+            placeholder="Поиск по файлам" label="Поиск по файлам" />
+        )}
+        {tab === 'links' && (links.length > 0 || query) && (
+          <SearchField className="cxf-search" value={query} onChange={setQuery}
+            placeholder="Поиск по ссылкам" label="Поиск по ссылкам" />
         )}
 
         {tab === 'files' && (
@@ -426,19 +428,13 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
         {tab === 'members' && group && (
           <section className="cxf-members" aria-label="Участники">
             {members.length > 3 && (
-              <label className="nx-field cxf-member-search" data-variant="filter">
-                <SearchIcon size={14} aria-hidden="true" />
-                <span className="nx-sr">Поиск по участникам</span>
-                <input
-                  type="search"
-                  value={memberQuery}
-                  onChange={(e) => setMemberQuery(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Escape') setMemberQuery(''); }}
-                  placeholder={`Поиск среди ${n} ${plural(n, ['участника', 'участников', 'участников'])}`}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
+              <SearchField
+                className="cxf-search cxf-member-search"
+                value={memberQuery}
+                onChange={setMemberQuery}
+                placeholder={`Поиск среди ${n} ${plural(n, ['участника', 'участников', 'участников'])}`}
+                label="Поиск по участникам"
+              />
             )}
             {memberQuery.trim() && !shownMembers.length && <p className="nx-hint cxf-member-empty">Никого не нашёл — попробуйте имя, должность или отдел.</p>}
             {canManage && !memberQuery.trim() && (
@@ -449,11 +445,7 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
             )}
             {adding && (
               <div className="cxf-add-box">
-                <label className="nx-field" data-variant="filter">
-                  <SearchIcon size={14} aria-hidden="true" />
-                  <span className="nx-sr">Кого добавить</span>
-                  <input type="search" value={addQuery} onChange={(e) => setAddQuery(e.target.value)} placeholder="Кого добавить" autoFocus />
-                </label>
+                <SearchField className="cxf-search cxf-add-search" value={addQuery} onChange={setAddQuery} placeholder="Кого добавить" label="Кого добавить" autoFocus />
                 <div className="cxf-add-list nx-scroll-y">
                   {candidates.length === 0 && <p className="nx-hint">Все уже в группе.</p>}
                   {candidates.map((u) => (
