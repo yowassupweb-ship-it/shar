@@ -30,7 +30,7 @@ export function ReactionPicker({ onReact }: { onReact: (emoji: string, source?: 
     <div className="cxm-rp">
       <div className="cxm-rp-head">
         <b>{editing ? 'Закреплённые реакции' : 'Реакция'}</b>
-        <button type="button" className="cxm-rp-toggle" aria-pressed={editing} onClick={() => setEditing((v) => !v)} title={editing ? 'Готово' : 'Настроить закреплённые'}>
+        <button type="button" className="cxm-rp-toggle" aria-pressed={editing} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => setEditing((v) => !v)} title={editing ? 'Готово' : 'Настроить закреплённые'}>
           {editing ? 'Готово' : <><Settings2 size={13} aria-hidden="true" /> Настроить</>}
         </button>
       </div>
@@ -41,9 +41,9 @@ export function ReactionPicker({ onReact }: { onReact: (emoji: string, source?: 
               <span key={e} className="cxm-rp-slot" role="listitem">
                 <img src={getAppleEmojiUrl(e)} alt={e} draggable={false} />
                 <span className="cxm-rp-slot-tools">
-                  <button type="button" aria-label="Сдвинуть влево" disabled={i === 0} onClick={() => move(i, -1)}><ArrowLeft size={11} /></button>
-                  <button type="button" aria-label="Убрать" onClick={() => setPinnedReactions(pinned.filter((x) => x !== e))}><X size={11} /></button>
-                  <button type="button" aria-label="Сдвинуть вправо" disabled={i === pinned.length - 1} onClick={() => move(i, 1)}><ArrowRight size={11} /></button>
+                  <button type="button" aria-label="Сдвинуть влево" disabled={i === 0} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => move(i, -1)}><ArrowLeft size={11} /></button>
+                  <button type="button" aria-label="Убрать" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => setPinnedReactions(pinned.filter((x) => x !== e))}><X size={11} /></button>
+                  <button type="button" aria-label="Сдвинуть вправо" disabled={i === pinned.length - 1} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => move(i, 1)}><ArrowRight size={11} /></button>
                 </span>
               </span>
             ))}
@@ -51,7 +51,7 @@ export function ReactionPicker({ onReact }: { onReact: (emoji: string, source?: 
           </div>
           <p className="cxm-rp-hint">
             {pinned.length >= MAX_PINNED ? `Закреплено ${MAX_PINNED} — уберите лишнюю, чтобы добавить новую.` : 'Нажмите на эмодзи ниже, чтобы закрепить его.'}
-            {!isDefault && <button type="button" className="cxm-rp-reset" onClick={resetPinnedReactions}><RotateCcw size={11} aria-hidden="true" /> По умолчанию</button>}
+            {!isDefault && <button type="button" className="cxm-rp-reset" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={resetPinnedReactions}><RotateCcw size={11} aria-hidden="true" /> По умолчанию</button>}
           </p>
         </div>
       )}

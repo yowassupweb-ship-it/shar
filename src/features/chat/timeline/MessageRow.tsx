@@ -153,6 +153,8 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
             data-mine={mine ? 'true' : undefined}
             data-enter={entering.has(emoji) ? 'true' : undefined}
             aria-label={`${emoji}: ${ids.length}${mine ? ', вы тоже' : ''}`}
+            onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               setTip(null);
               const btn = e.currentTarget;

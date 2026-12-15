@@ -34,12 +34,15 @@ export function QuickReactions({ emojis, mine, origin, onPick, onMore }: {
           className="cxm-quick-btn"
           aria-pressed={mine.has(emoji)}
           aria-label={emoji}
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => onPick(emoji, e.currentTarget)}
         >
           <img src={getAppleEmojiUrl(emoji)} alt="" draggable={false} />
         </button>
       ))}
-      <button type="button" className="cxm-quick-btn cxm-quick-more" aria-label="Все эмодзи" title="Все эмодзи" onClick={onMore}>
+      <button type="button" className="cxm-quick-btn cxm-quick-more" aria-label="Все эмодзи" title="Все эмодзи"
+        onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onMore}>
         <Plus size={18} aria-hidden="true" />
       </button>
     </div>

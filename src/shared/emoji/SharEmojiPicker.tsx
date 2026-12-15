@@ -19,7 +19,8 @@ const readRecents = (): string[] => {
 const Cell = memo(function Cell({ item, onPick }: { item: EmojiItem; onPick: (value: string, source: HTMLElement) => void }) {
   const url = getAppleEmojiUrl(item.v);
   return (
-    <button type="button" className="nem-cell" title={item.k} aria-label={item.k || item.v} onClick={(e) => onPick(item.v, e.currentTarget)}>
+    <button type="button" className="nem-cell" title={item.k} aria-label={item.k || item.v}
+      onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={(e) => onPick(item.v, e.currentTarget)}>
       {url ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span>{item.v}</span>}
     </button>
   );
@@ -57,7 +58,7 @@ export function SharEmojiPicker({ onPick, autoFocus = true }: { onPick: (emoji: 
       {!found && (
         <div className="nem-tabs" role="tablist" aria-label="Категории">
           {sections.map((s) => (
-            <button key={s.id} type="button" role="tab" title={s.label} onClick={() => jump(s.id)}>
+            <button key={s.id} type="button" role="tab" title={s.label} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => jump(s.id)}>
               <img src={getAppleEmojiUrl(s.items[0]?.v ?? '')} alt="" draggable={false} />
             </button>
           ))}
