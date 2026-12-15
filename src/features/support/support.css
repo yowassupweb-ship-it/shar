@@ -1,0 +1,111 @@
+/*
+ * Техподдержка: обращения туристов. Только токены Шара — как «Заявки» и остальные
+ * разделы: плотные строки-карточки слева, карточка обращения справа, на телефоне
+ * одно окно за раз (data-open).
+ */
+
+.nsp-head-tools { flex-wrap: wrap; }
+
+.nsp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nsp-bar .nx-search { flex: 1 1 13rem; min-width: 10rem; }
+.nsp-bar .nx-select { width: auto; min-width: 0; max-width: 100%; }
+.nsp-bar .nx-segment { max-width: 100%; }
+.nsp-count { margin-left: var(--space-1); font-variant-numeric: tabular-nums; color: var(--text-muted); font-weight: var(--weight-medium); }
+
+.nsp-workspace { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: var(--space-4); }
+.nsp-list { display: grid; gap: var(--space-2); min-width: 0; }
+.nsp-rows { display: grid; gap: var(--space-2); min-width: 0; }
+.nsp-detail {
+  display: grid; align-content: start; gap: var(--space-4); min-width: 0;
+  padding: var(--space-4); border-radius: var(--radius-lg);
+  background: var(--surface-panel); box-shadow: 0 0 0 1px var(--border-color);
+}
+
+.nsp-row {
+  display: grid; gap: var(--space-1); width: 100%; min-width: 0;
+  padding: var(--space-3); border: 0; border-radius: var(--radius-md);
+  background: var(--surface-panel); color: var(--text-main); font: inherit; text-align: start;
+  cursor: pointer; box-shadow: 0 0 0 1px var(--border-color);
+}
+.nsp-row[aria-pressed="true"] { background: var(--surface-selected); box-shadow: 0 0 0 1px var(--accent-color); }
+.nsp-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.nsp-row-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.nsp-row-id { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.nsp-row-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.nsp-row-title { font-size: var(--text-reading); font-weight: var(--weight-semibold); line-height: var(--leading-tight); overflow-wrap: anywhere; }
+.nsp-row-meta { font-size: var(--text-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.nsp-row-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); font-size: var(--text-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.nsp-row-label { color: var(--text-muted); }
+.nsp-row-foot time { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.nsp-detail-back { justify-self: start; }
+.nsp-detail-head { display: grid; gap: var(--space-2); min-width: 0; }
+.nsp-meta { margin: 0; font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.nsp-detail-head h2 { margin: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); letter-spacing: -0.01em; color: var(--text-main); overflow-wrap: anywhere; }
+.nsp-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+
+.nsp-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.nsp-fields .nx-label > .nx-select { width: 100%; }
+.nsp-hint { margin: 0; font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--text-muted); }
+.nsp-hint b { color: var(--text-2); font-weight: var(--weight-semibold); }
+.nsp-description {
+  margin: 0; padding: var(--space-3); border-radius: var(--radius-md);
+  background: var(--bg-sunken); color: var(--text-main);
+  font-size: var(--text-reading); line-height: var(--leading-normal);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.nsp-muted { margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
+
+.nsp-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }
+.nsp-info > div { display: grid; gap: 2px; min-width: 0; }
+.nsp-info dt { font-size: var(--text-xs); color: var(--text-muted); }
+.nsp-info dd { margin: 0; font-size: var(--text-md); color: var(--text-main); overflow-wrap: anywhere; }
+
+.nsp-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* Формы в шторках */
+.nsp-sheet-form { padding: var(--space-2) var(--space-1) var(--space-1); }
+.nsp-sheet-form .nx-label > .nx-select { width: 100%; }
+.nsp-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.nsp-chip {
+  min-height: 28px; padding: 0 10px; border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill); background: var(--element-bg); color: var(--text-2);
+  font: inherit; font-size: var(--text-xs); font-weight: var(--weight-medium); cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.nsp-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+  color: var(--accent-color);
+}
+.nsp-chip:disabled { opacity: .6; cursor: default; }
+.nsp-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.nsp-assignee-row {
+  display: grid; gap: var(--space-2); padding: var(--space-3);
+  border-radius: var(--radius-md); background: var(--surface-hover);
+}
+.nsp-assignee-row .nx-select { width: 100%; }
+.nsp-assignee-name { font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--text-main); }
+
+@media (hover: hover) {
+  .nsp-row:not([aria-pressed="true"]):hover { background: var(--surface-hover); }
+  .nsp-chip:not([aria-pressed="true"]):not(:disabled):hover { background: var(--surface-hover); color: var(--text-main); }
+}
+
+@media (max-width: 759.98px) {
+  .nsp-workspace { grid-template-columns: minmax(0, 1fr); }
+  .nsp-workspace:not([data-open]) .nsp-detail,
+  .nsp-workspace[data-open] .nsp-list { display: none; }
+  .nsp-bar:has(+ .nsp-workspace[data-open]) { display: none; }
+  .nsp-bar .nx-segment { overflow: auto; max-width: 100%; }
+  .nsp-head-tools { width: 100%; margin-left: 0; }
+  .nsp-head-tools > * { flex: 1 1 auto; }
+  .nsp-fields, .nsp-info { grid-template-columns: minmax(0, 1fr); }
+  .nsp-detail { padding: var(--space-3); }
+  .nsp-detail-head h2 { font-size: var(--text-xl); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nsp-chip { transition: none; }
+}

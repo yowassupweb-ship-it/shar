@@ -17,6 +17,7 @@ export const toolBadgesTotal = (counts: ToolBadges) => Object.values(counts).red
 const SOURCES: { tool: string; url: string; events: string[] }[] = [
   { tool: 'social', url: '/api/social/waiting', events: ['social_changed', 'social_message'] },
   { tool: 'site-leads', url: '/api/leads/waiting', events: ['leads_changed'] },
+  { tool: 'support', url: '/api/support/waiting', events: ['support_changed'] },
 ];
 
 const timers: Record<string, number> = {};

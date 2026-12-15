@@ -25,6 +25,7 @@ const LeadsScreen = lazy(() => import('@/features/leads/LeadsScreen'));
 const LeadManagementScreen = lazy(() => import('@/features/leads/LeadManagementScreen'));
 const LeadSettingsScreen = lazy(() => import('@/features/leads/LeadSettingsScreen'));
 const SocialScreen = lazy(() => import('@/features/social/SocialScreen'));
+const SupportScreen = lazy(() => import('@/features/support/SupportScreen'));
 const CoreScreen = lazy(() => import('@/features/core/CoreScreen'));
 const StudioScreen = lazy(() => import('@/features/studio/StudioScreen'));
 const GuideScreen = lazy(() => import('@/features/guide/GuideScreen'));
@@ -67,6 +68,7 @@ export const routes: RouteObject[] = [
           { path: paths.leadManagement, element: <LeadManagementScreen /> },
           { path: paths.leadSettings, element: <LeadSettingsScreen /> },
           { path: paths.social, element: <SocialScreen /> },
+          { path: paths.support, element: <SupportScreen /> },
           { path: paths.core, element: <CoreScreen /> },
           { path: paths.studio, element: <StudioScreen /> },
           { path: paths.guide, element: <GuideScreen /> },

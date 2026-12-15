@@ -20,6 +20,7 @@ export const paths = {
   leadManagement: '/lead-management',
   leadSettings: '/lead-settings',
   social: '/social',
+  support: '/support',
   core: '/core',
   studio: '/studio',
   guide: '/how-to-shar',

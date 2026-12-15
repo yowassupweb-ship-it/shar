@@ -9,7 +9,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
  */
 const featureNames = [
   'chat', 'tasks', 'calendar', 'contacts', 'files', 'mail', 'more', 'settings',
-  'admin', 'utm', 'guide', 'leads', 'social', 'core', 'studio', 'workspace',
+  'admin', 'utm', 'guide', 'leads', 'social', 'support', 'core', 'studio', 'workspace',
   'spotlight', 'birthdays',
 ];
 
