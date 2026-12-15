@@ -1358,9 +1358,9 @@ button.cxm-status { cursor: pointer; }
     z-index: -1;
     height: calc(env(safe-area-inset-top, 0px) + 50px);
     background: linear-gradient(to bottom,
-      color-mix(in srgb, var(--bg-color) 72%, transparent) 0,
-      color-mix(in srgb, var(--bg-color) 56%, transparent) calc(env(safe-area-inset-top, 0px) + 24px),
-      color-mix(in srgb, var(--bg-color) 22%, transparent) calc(env(safe-area-inset-top, 0px) + 38px),
+      color-mix(in srgb, var(--bg-color) 86%, transparent) 0,
+      color-mix(in srgb, var(--bg-color) 67%, transparent) calc(env(safe-area-inset-top, 0px) + 24px),
+      color-mix(in srgb, var(--bg-color) 26%, transparent) calc(env(safe-area-inset-top, 0px) + 38px),
       transparent 100%);
     pointer-events: none;
   }
