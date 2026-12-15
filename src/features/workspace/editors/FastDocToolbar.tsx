@@ -145,7 +145,7 @@ export function FastDocToolbar({ editor, defaults, onPicture, onPick, onLink, zo
   onPick: (kind: 'emoji' | 'symbol', at: { x: number; y: number }) => void;
   onLink: () => void;
   /** Масштаб листа — выпадающим списком в панели, как «100%» у Google. */
-  zoom: { value: number; fit: boolean; pick: (z: number | 'fit') => void; options: number[] };
+  zoom: { value: number; fit: boolean; pick: (z: number | 'fit') => void; options: number[]; locked?: boolean };
 }) {
   const st = useEditorState({
     editor,
@@ -265,9 +265,11 @@ export function FastDocToolbar({ editor, defaults, onPicture, onPick, onLink, zo
             const { $from } = editor.state.selection;
             setPainter({ marks: editor.state.storedMarks || $from.marks(), align: ($from.parent.attrs.textAlign as string) || null, ps: ($from.parent.attrs.ps as Ps) || null });
           })}
-          <button type="button" className="fdoc-drop fdoc-drop-zoom" onMouseDown={(e) => e.preventDefault()} onClick={open('zoom')} aria-expanded={pop?.kind === 'zoom'} aria-haspopup="dialog" title="Масштаб (Ctrl+колесо)">
-            <span>{Math.round(zoom.value * 100)}%</span><OChevronDown size={14} aria-hidden="true" />
-          </button>
+          {!zoom.locked && (
+            <button type="button" className="fdoc-drop fdoc-drop-zoom" onMouseDown={(e) => e.preventDefault()} onClick={open('zoom')} aria-expanded={pop?.kind === 'zoom'} aria-haspopup="dialog" title="Масштаб (Ctrl+колесо)">
+              <span>{Math.round(zoom.value * 100)}%</span><OChevronDown size={14} aria-hidden="true" />
+            </button>
+          )}
     </>,
     <>
           <button type="button" className="fdoc-drop fdoc-drop-style" onMouseDown={(e) => e.preventDefault()} onClick={open('style')} aria-expanded={pop?.kind === 'style'} aria-haspopup="dialog" title="Стиль абзаца">

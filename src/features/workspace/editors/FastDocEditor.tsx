@@ -17,6 +17,7 @@ import { FindBar } from './FindBar';
 import { HorizontalRuler, VerticalRuler, type IndentKey, type Indents, type MarginKey, type PageBox } from './DocRulers';
 import { PageSetupSheet } from './PageSetupSheet';
 import { FastDocToolbar, Palette, Pop } from './FastDocToolbar';
+import { useMediaQuery } from '@/shared/layout/policy';
 import { OClearFormat } from '@/shared/ui/OfficeIcons';
 import { DocNavigation } from './DocNavigation';
 import { DocLinkSheet } from './DocLinkSheet';
@@ -82,6 +83,8 @@ function readZoom(): number | 'fit' {
 
 /** Промежуток между листами (в пикселях листа), как в Google Документах. */
 const PAGE_GAP = 16;
+/** Телефон: тот же порог, что у CSS-раскладки листа (fastDoc.css). */
+const DOC_COMPACT_QUERY = '(max-width: 600px), (pointer: coarse) and (max-width: 900px)';
 
 const NO_QUOTES: string[] = [];
 const NO_ZONES: OverlayZone[] = [];
@@ -406,9 +409,13 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     setRoom(el.clientWidth);
     return () => ro.disconnect();
   }, []);
+  // Телефон: лист всегда вписан в ширину (масштаб 1) — иначе его можно утащить влево и оставить пустоту.
+  const compactDoc = useMediaQuery(DOC_COMPACT_QUERY);
+  const compactDocRef = useRef(compactDoc);
+  compactDocRef.current = compactDoc;
   // Поля прокрутки и вертикальная линейка — 72 px; «по ширине» не уменьшает меньше 50% и не увеличивает больше 100%.
-  const zoom = zoomPick === 'fit' ? (room ? Math.max(0.5, Math.min(1, (room - 72) / page.width)) : 1) : zoomPick;
-  const pickZoom = (z: number | 'fit') => { setZoomPick(z); try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* без памяти */ } };
+  const zoom = compactDoc ? 1 : zoomPick === 'fit' ? (room ? Math.max(0.5, Math.min(1, (room - 72) / page.width)) : 1) : zoomPick;
+  const pickZoom = (z: number | 'fit') => { if (compactDocRef.current) return; setZoomPick(z); try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* без памяти */ } };
   const pickZoomRef = useRef(pickZoom);
   pickZoomRef.current = pickZoom;
   // Ctrl+колесо (и щипок на тачпаде) — масштаб листа, а не всего окна, как в Google Документах.
@@ -419,6 +426,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     if (!el) return undefined;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
+      if (compactDocRef.current) return;
       e.preventDefault();
       const next = Math.round(Math.min(2, Math.max(0.5, zoomNow.current * Math.exp(-e.deltaY * 0.0015))) * 100) / 100;
       if (next !== zoomNow.current) { zoomNow.current = next; pickZoom(next); }
@@ -430,6 +438,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
   // Пинч двумя пальцами по листу — свой масштаб, как Ctrl+колесо. Страницу целиком
   // не раззумируем: интерфейс остаётся на месте, меняется только лист.
   useEffect(() => {
+    if (compactDoc) return undefined;
     const el = scrollRef.current;
     if (!el) return undefined;
     let pinch: { d: number; scale: number; mx: number; my: number; cx: number; cy: number } | null = null;
@@ -469,7 +478,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
       el.removeEventListener('touchend', onEnd);
       el.removeEventListener('touchcancel', onEnd);
     };
-  }, []);
+  }, [compactDoc]);
 
   // ── Листы: пересчёт разбивки после паузы в наборе, смены полей, масштаба, ширины окна, шрифтов и картинок ─────
   const geometry = useRef({ pageHeight: 1124, marginTop: 72, marginBottom: 72, gap: PAGE_GAP, zoom: 1 });
@@ -687,7 +696,7 @@ export default function FastDocEditor({ content, onContent, readOnly, loadKey, l
     <div className="fdoc" data-readonly={readOnly ? 'true' : undefined}>
       {!readOnly && editor && <FastDocToolbar editor={editor} defaults={{ font, fontSize, lineSpacing }} onPicture={() => pictureInput.current?.click()} onPick={(kind, at) => setPicker({ kind, at })}
         onLink={() => commands['doc.operation.show-hyper-link-edit-popup']?.()}
-        zoom={{ value: zoom, fit: zoomPick === 'fit', pick: pickZoom, options: ZOOMS }} />}
+        zoom={{ value: zoom, fit: compactDoc || zoomPick === 'fit', pick: pickZoom, options: ZOOMS, locked: compactDoc }} />}
       <input ref={pictureInput} type="file" accept="image/*" hidden onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; if (f.length) insertPictures.current(f); }} />
       {find.open && (
         <div className="fdoc-find-bar">

@@ -560,8 +560,9 @@
 .ntd-repeat-time .nx-ghost { height: 28px; padding: 0 8px; font-size: var(--text-xs); }
 
 /* ── Список деревом (как «Документы»): папки — ветки, задачи внутри; группы сворачиваются ─────────────── */
-.ntl-tools { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ntl-tools > .nx-search, .ntl-tools > label, .ntl-tools > div:not(.ntl-tool) { flex: 1; min-width: 0; }
+.ntl-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ntl-tools > .nx-search, .ntl-tools > label { flex: 1; min-width: 0; }
+.ntl-tool-island { display: flex; align-items: center; gap: 2px; flex: none; }
 .ntl-tool { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-md); }
 .ntl-tool[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-color); }
 
@@ -693,14 +694,59 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 @media (min-width: 641px) {
   .ntd-shell { overflow-x: clip; } /* выезжающая панель не показывается за правым краем */
 }
+@keyframes ntd-cm-sheet-open { from { transform: translateY(102%); } to { transform: translateY(0); } }
+@keyframes ntd-cm-sheet-close { from { transform: translateY(0); opacity: 1; } to { transform: translateY(102%); opacity: .6; } }
+@keyframes ntd-cm-scrim-in { from { opacity: 0; } }
+@keyframes ntd-cm-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+.ntd-cm-scrim { display: none; }
 @media (max-width: 759.98px) {
   .ntn[data-pane="list"] > .ntd-shell { display: none; }
-  .ntd-shell > .nws-cm { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); z-index: 20; box-shadow: -8px 0 24px rgba(0, 0, 0, .25); padding-bottom: env(safe-area-inset-bottom);
-    animation: ntd-cm-slide .28s cubic-bezier(.2, .8, .2, 1); }
-  .ntd-shell > .nws-cm[data-closing] { animation-name: ntd-cm-unslide; }
-  /* Панель поверх всей задачи, от самого верха экрана: шапка — ниже статус-бара, иначе «Закрыть» под часами
-     iPhone не нажать, и из комментариев не выйти. */
-  .ntd-shell > .nws-cm .nws-cm-head { padding-top: calc(var(--space-3) + env(safe-area-inset-top)); }
+  /* Телефон: комментарии — компактная выдвижная шторка снизу (задача остаётся видна сверху), а не второй экран. */
+  .ntd-cm-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgb(0 0 0 / .32);
+    touch-action: none;
+    animation: ntd-cm-scrim-in .2s var(--ease-out);
+  }
+  .ntd-cm-scrim[data-closing] { animation: ntd-cm-scrim-out .22s var(--ease-out) forwards; pointer-events: none; }
+  .ntd-shell > .nws-cm {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: auto;
+    height: min(58dvh, 520px);
+    min-height: 240px;
+    max-height: calc(100% - 56px);
+    z-index: 21;
+    overflow: hidden;
+    border-left: 0;
+    border-top: 1px solid var(--border-color);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, .3);
+    padding-bottom: 0;
+    animation: ntd-cm-sheet-open .28s cubic-bezier(.2, .8, .2, 1);
+  }
+  .ntd-shell > .nws-cm[data-closing] { animation-name: ntd-cm-sheet-close; }
+  /* Ручка-полоска сверху шторки — видно, что панель выдвижная и её можно закрыть. */
+  .ntd-shell > .nws-cm::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    width: 38px;
+    height: 4px;
+    margin-left: -19px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--text-main) 26%, transparent);
+    pointer-events: none;
+  }
+  .ntd-shell > .nws-cm .nws-cm-head { padding: 18px var(--space-2) var(--space-2) var(--space-4); flex: none; }
+  .ntd-shell > .nws-cm .nws-cm-head h2 { font-size: var(--text-md); }
+  .ntd-shell > .nws-cm .nws-cm-new { padding: 0 var(--space-3) var(--space-2); flex: none; }
+  .ntd-shell > .nws-cm .nws-cm-tabs { margin-bottom: var(--space-2); flex: none; }
+  .ntd-shell > .nws-cm .nws-cm-list { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
 }
 .ntd-cm-btn { position: relative; }
 .ntd-cm-btn[aria-pressed="true"] { color: var(--accent-color); background: var(--surface-selected); }
@@ -785,4 +831,29 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
 /* Незакрытые ветки без новых: число видно всегда, но не спорит с непрочитанными. */
 .ntl-badge-comments[data-open] { background: var(--surface-hover); color: var(--text-2); }
 
-@media (prefers-reduced-motion: reduce) { .ntd-shell > .nws-cm, .ntd-shell > .nws-cm[data-closing] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ntd-shell > .nws-cm, .ntd-shell > .nws-cm[data-closing], .ntd-cm-scrim, .ntd-cm-scrim[data-closing] { animation: none; } }
+
+/* ── Телефон: «Задачи» — без счётчика, поиск без капсулы, «+» в одном островке с кнопками ── */
+@media (max-width: 759.98px) {
+  .ntl-total { display: none; }
+  .ntl-head { padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-left)) var(--space-2) max(var(--space-3), env(safe-area-inset-right)); gap: var(--space-2); }
+  .ntl-title { padding: 0 var(--space-1); }
+  .ntl-tools { gap: var(--space-2); }
+  .ntl-tools > .nx-search { min-height: 44px; padding-left: 2px; background: transparent; box-shadow: none; }
+  .ntl-tools > .nx-search:focus-within {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+  }
+  .ntl-tool-island {
+    gap: 0; padding: 2px; border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  }
+  .ntl-tool-island .ntl-tool { width: 36px; height: 36px; border-radius: 50%; }
+  .ntl-tool-island .ntl-tool[aria-pressed="true"] { background: transparent; color: var(--accent-color); }
+  .ntl-tool-island .ntl-tool-new { color: var(--accent-color); }
+}
+
+/* Поиск в панели задач — без капсулы и на ПК, и на телефоне. */
+.ntl-tools > .nx-search { background: transparent; box-shadow: none; padding-left: 2px; }
+.ntl-tools > .nx-search:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent);
+}

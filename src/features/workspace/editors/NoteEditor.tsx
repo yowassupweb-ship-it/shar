@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
-import { Bold, CheckSquare, Plus, Redo2, Undo2, X, Code2, FileCode2, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Quote, Smile, Strikethrough, Underline } from 'lucide-react';
+import { Bold, CheckSquare, MoreVertical, Plus, Redo2, Undo2, X, Code2, FileCode2, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Quote, Smile, Strikethrough, Underline } from 'lucide-react';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { uploadFileWithProgress } from '@/shared/api/uploadFile';
 import { actionOfMarker, formatLines } from '@/shared/markdown/lines';
 import { richMarkdown } from '@/shared/markdown/richMarkdown';
@@ -8,7 +9,7 @@ import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
 import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
 import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { SharEmojiPicker } from '@/shared/emoji/SharEmojiPicker';
-import { askConfirm, Menu, type MenuAnchor } from '@/shared/ui/overlay';
+import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { merge3, shiftCaret } from '../lib/merge';
 import { highlightMarkdown } from '../lib/mdHighlight';
 import { showLineInField, showLineInView, topLineOfField, topLineOfView } from '../lib/viewPosition';
@@ -175,6 +176,9 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [emojiAt, setEmojiAt] = useState<MenuAnchor | null>(null);
+  const compact = useCompactLayout();
+  const [toolsMenu, setToolsMenu] = useState<MenuAnchor | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const view = useRef<HTMLElement>(null);
@@ -613,7 +617,13 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
             <button type="button" className="nx-icon-btn" title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить" disabled={!canRedo} onClick={() => travel(false)}><Redo2 size={16} /></button>
           </div>
         )}
-        {editing && (
+        {editing && (compact ? (
+          <div className="nws-tools">
+            <button ref={moreRef} type="button" className="nx-icon-btn" title="Форматирование" aria-label="Форматирование" aria-haspopup="menu" aria-expanded={Boolean(toolsMenu)}
+              onClick={() => setToolsMenu(toolsMenu ? null : moreRef.current ? { element: moreRef.current, align: 'end' } : null)}><MoreVertical size={18} /></button>
+            <input ref={files} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void insertImages(e.target.files); e.target.value = ''; }} />
+          </div>
+        ) : (
           <div className="nws-tools">
             {TOOLS.map(({ id, label, icon: Icon, wrap }) => (
               <button key={id} type="button" className="nx-icon-btn" title={label} aria-label={label} onClick={() => apply(wrap)}><Icon size={16} /></button>
@@ -622,7 +632,7 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
             <button type="button" className="nx-icon-btn" title="Эмодзи" aria-label="Вставить эмодзи" aria-haspopup="dialog" aria-expanded={Boolean(emojiAt)} onClick={(e) => setEmojiAt(emojiAt ? null : { element: e.currentTarget, align: 'start' })}><Smile size={16} /></button>
             <input ref={files} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void insertImages(e.target.files); e.target.value = ''; }} />
           </div>
-        )}
+        ))}
         {busy && <span className="nws-hint"><Spinner size={14} label="Загружаю картинку" /></span>}
         {error && <span className="nws-error" role="alert">{error}</span>}
       </div>
@@ -630,6 +640,16 @@ export function NoteEditor({ content, onContent, readOnly, loadKey, cursors = []
       {emojiAt && (
         <Menu anchor={emojiAt} label="Эмодзи" onClose={() => setEmojiAt(null)}>
           <SharEmojiPicker onPick={insertEmoji} />
+        </Menu>
+      )}
+      {toolsMenu && (
+        <Menu anchor={toolsMenu} label="Форматирование" onClose={() => setToolsMenu(null)} tall>
+          {TOOLS.map(({ id, label, icon: Icon, wrap }) => (
+            <MenuItem key={id} icon={<Icon size={16} />} onSelect={() => { setToolsMenu(null); window.setTimeout(() => apply(wrap), 0); }}>{label}</MenuItem>
+          ))}
+          <div className="nx-menu-sep" />
+          <MenuItem icon={<ImagePlus size={16} />} disabled={busy} onSelect={() => { setToolsMenu(null); files.current?.click(); }}>Картинка</MenuItem>
+          <MenuItem icon={<Smile size={16} />} onSelect={() => { setToolsMenu(null); window.setTimeout(() => { if (moreRef.current) setEmojiAt({ element: moreRef.current, align: 'end' }); }, 0); }}>Эмодзи</MenuItem>
         </Menu>
       )}
 

@@ -584,27 +584,43 @@ export default function TasksScreen() {
           <div className="ntl-title">
             <h1>Задачи</h1>
             <span className="ntl-total">{groups.openCount} {plural(groups.openCount, ['открытая', 'открытых', 'открытых'])}</span>
-            <button type="button" className="nx-primary ntl-new" onClick={() => create()}>
-              <Plus size={16} aria-hidden="true" /> Задача
-            </button>
+            {!narrow && (
+              <button type="button" className="nx-primary ntl-new" onClick={() => create()}>
+                <Plus size={16} aria-hidden="true" /> Задача
+              </button>
+            )}
           </div>
           <div className="ntl-tools">
-            {/* Новая папка — первой: на виду, сколько бы папок ни было. Папка — это и проект: большая задача из этапов. */}
-            <button type="button" className="nx-ghost ntl-tool" title="Новая папка (проект из нескольких задач)" aria-label="Новая папка" onClick={() => setFolderSheet({})}>
-              <FolderPlus size={16} aria-hidden="true" />
-            </button>
-            <SearchField value={query} onChange={setQuery} placeholder="Поиск по задачам" />
-            <button type="button" className="nx-ghost ntl-tool" title={`Группировка: ${GROUPINGS.find((g) => g.id === grouping)!.label.toLowerCase()}`} aria-label="Группировка" aria-haspopup="menu"
-              onClick={(e) => setViewMenu({ element: e.currentTarget, align: 'end' })}>
-              <GroupIcon size={16} aria-hidden="true" />
-            </button>
-            <button type="button" className="nx-ghost ntl-tool" aria-pressed={selecting} title={selecting ? 'Закончить выделение' : 'Выбрать задачи — объединить в цепочку (или Ctrl+щелчок)'}
-              aria-label="Выбрать задачи" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
-              <SquareCheck size={16} aria-hidden="true" />
-            </button>
-            <button type="button" className="nx-ghost ntl-tool" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
-              <ListTree size={16} aria-hidden="true" />
-            </button>
+            {!narrow && (
+              /* Новая папка — первой: на виду, сколько бы папок ни было. Папка — это и проект: большая задача из этапов. */
+              <button type="button" className="nx-icon-btn ntl-tool" title="Новая папка (проект из нескольких задач)" aria-label="Новая папка" onClick={() => setFolderSheet({})}>
+                <FolderPlus size={16} aria-hidden="true" />
+              </button>
+            )}
+            <SearchField value={query} onChange={setQuery} placeholder={narrow ? 'Поиск задач' : 'Поиск по задачам'} />
+            <div className="ntl-tool-island">
+              {narrow && (
+                <button type="button" className="nx-icon-btn ntl-tool ntl-tool-new" title="Новая задача" aria-label="Новая задача" onClick={() => create()}>
+                  <Plus size={20} aria-hidden="true" />
+                </button>
+              )}
+              {narrow && (
+                <button type="button" className="nx-icon-btn ntl-tool" title="Новая папка (проект из нескольких задач)" aria-label="Новая папка" onClick={() => setFolderSheet({})}>
+                  <FolderPlus size={20} aria-hidden="true" />
+                </button>
+              )}
+              <button type="button" className="nx-icon-btn ntl-tool" title={`Группировка: ${GROUPINGS.find((g) => g.id === grouping)!.label.toLowerCase()}`} aria-label="Группировка" aria-haspopup="menu"
+                onClick={(e) => setViewMenu({ element: e.currentTarget, align: 'end' })}>
+                <GroupIcon size={narrow ? 20 : 16} aria-hidden="true" />
+              </button>
+              <button type="button" className="nx-icon-btn ntl-tool" aria-pressed={selecting} title={selecting ? 'Закончить выделение' : 'Выбрать задачи — объединить в цепочку (или Ctrl+щелчок)'}
+                aria-label="Выбрать задачи" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                <SquareCheck size={narrow ? 20 : 16} aria-hidden="true" />
+              </button>
+              <button type="button" className="nx-icon-btn ntl-tool" aria-pressed={compact} title={compact ? 'Обычный список' : 'Компактный список деревом'} aria-label={compact ? 'Обычный список' : 'Компактный список деревом'} onClick={toggleCompact}>
+                <ListTree size={narrow ? 20 : 16} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </header>
         <div className="ntl-list nx-scroll-y">{body}</div>

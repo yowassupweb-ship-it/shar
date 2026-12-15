@@ -1,5 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+import { MoreVertical } from 'lucide-react';
+import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { markdownExtensions } from './extensions';
 import {
   FmtBold, FmtBullets, FmtChecklist, FmtCode, FmtHeading1, FmtHeading2, FmtHeading3, FmtImage, FmtItalic,
@@ -38,6 +41,9 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   const emitted = useRef(value);
   const upload = useRef(uploadImage);
   upload.current = uploadImage;
+  // Телефон: вся панель оформления прячется в вертикальное «…» — один значок вместо ряда кнопок.
+  const compact = useCompactLayout();
+  const [more, setMore] = useState<MenuAnchor | null>(null);
 
   const editor = useEditor({
     extensions: markdownExtensions(placeholder || ''),
@@ -136,6 +142,10 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     <button key={title} type="button" className="nx-icon-btn" title={title} aria-label={title} aria-pressed={active} disabled={disabled}
       onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</button>
   );
+  const menuBtn = (label: string, icon: ReactNode, run: () => void, disabled?: boolean) => (
+    <MenuItem key={label} icon={icon} disabled={disabled}
+      onSelect={() => { setMore(null); window.setTimeout(run, 0); }}>{label}</MenuItem>
+  );
   const chain = () => editor.chain().focus();
   /** Выделили несколько строк одного абзаца (перенос строки) и жмём «Список»/«Цитата»: каждая строка — отдельный пункт. */
   const blockChain = () => editor.chain().focus().command(({ state, tr }) => {
@@ -156,7 +166,40 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
 
   return (
     <div className="nve" data-readonly={readOnly || undefined}>
-      {showBar && !readOnly && (
+      {showBar && !readOnly && compact && (
+      <div className="nve-bar-compact" role="toolbar" aria-label="Форматирование">
+        <button type="button" className="nx-icon-btn" title="Форматирование" aria-label="Форматирование" aria-haspopup="menu" aria-expanded={Boolean(more)}
+          onMouseDown={(e) => e.preventDefault()} onClick={(e) => setMore(more ? null : { element: e.currentTarget, align: 'end' })}>
+          <MoreVertical size={20} />
+        </button>
+        {more && (
+          <Menu anchor={more} label="Форматирование" onClose={() => setMore(null)} tall>
+            {menuBtn('Заголовок 1', <FmtHeading1 size={18} />, () => chain().toggleHeading({ level: 1 }).run())}
+            {menuBtn('Заголовок 2', <FmtHeading2 size={18} />, () => chain().toggleHeading({ level: 2 }).run())}
+            {menuBtn('Заголовок 3', <FmtHeading3 size={18} />, () => chain().toggleHeading({ level: 3 }).run())}
+            {menuBtn('Обычный текст', <FmtParagraph size={18} />, () => chain().setParagraph().run())}
+            <div className="nx-menu-sep" />
+            {menuBtn('Жирный', <FmtBold size={18} />, () => chain().toggleBold().run())}
+            {menuBtn('Курсив', <FmtItalic size={18} />, () => chain().toggleItalic().run())}
+            {menuBtn('Зачёркнутый', <FmtStrike size={18} />, () => chain().toggleStrike().run())}
+            {menuBtn('Код', <FmtCode size={18} />, () => chain().toggleCode().run())}
+            <div className="nx-menu-sep" />
+            {menuBtn('Чек-лист', <FmtChecklist size={18} />, () => blockChain().toggleTaskList().run())}
+            {menuBtn('Список', <FmtBullets size={18} />, () => blockChain().toggleBulletList().run())}
+            {menuBtn('Нумерованный список', <FmtNumbers size={18} />, () => blockChain().toggleOrderedList().run())}
+            {menuBtn('Цитата', <FmtQuote size={18} />, () => blockChain().toggleBlockquote().run())}
+            {menuBtn('Ссылка', <FmtLink size={18} />, setLink)}
+            {uploadImage && menuBtn('Картинка', <FmtImage size={18} />, pickImage)}
+            {extraTools && extraTools.length > 0 && <div className="nx-menu-sep" />}
+            {extraTools?.map((t) => menuBtn(t.title, t.icon, t.onClick))}
+            <div className="nx-menu-sep" />
+            {menuBtn('Отменить', <FmtUndo size={18} />, () => chain().undo().run(), !editor.can().undo())}
+            {menuBtn('Повторить', <FmtRedo size={18} />, () => chain().redo().run(), !editor.can().redo())}
+          </Menu>
+        )}
+      </div>
+      )}
+      {showBar && !readOnly && !compact && (
       <div className="nve-bar" role="toolbar" aria-label="Форматирование">
         {btn('Заголовок 1', <FmtHeading1 size={18} />, () => chain().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}
         {btn('Заголовок 2', <FmtHeading2 size={18} />, () => chain().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}

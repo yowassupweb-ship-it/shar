@@ -787,8 +787,11 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       )}
     </section>
       {cmMounted && !draft && (
-        <CommentsPanel comments={comments} kind="task" canModerate={String(task.authorId || '') === myId()} getAnchor={getCommentAnchor}
-          onJump={jumpToQuote} focusTick={cmFocus} focusCell={cmThread} onClose={() => setCmOpen(false)} closing={!cmOpen} />
+        <>
+          <div className="ntd-cm-scrim" data-closing={!cmOpen || undefined} aria-hidden="true" onClick={() => setCmOpen(false)} />
+          <CommentsPanel comments={comments} kind="task" canModerate={String(task.authorId || '') === myId()} getAnchor={getCommentAnchor}
+            onJump={jumpToQuote} focusTick={cmFocus} focusCell={cmThread} onClose={() => setCmOpen(false)} closing={!cmOpen} />
+        </>
       )}
       {textMenu && <TaskTextMenu at={textMenu} editable={editing && !viewOnly} root={pageRef.current} onComment={draft ? undefined : startComment} onClose={() => setTextMenu(null)} />}
     </div>

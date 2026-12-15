@@ -5,6 +5,21 @@
   border-radius: var(--radius-md); background: var(--surface-panel, var(--element-bg, #26272b)); box-shadow: 0 0 0 1px var(--border-color);
   position: sticky; top: 0; z-index: 2;
 }
+.nve-bar-compact {
+  display: flex;
+  justify-content: flex-end;
+  align-self: flex-end;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 var(--space-2);
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel, var(--element-bg, #26272b));
+  box-shadow: 0 0 0 1px var(--border-color);
+}
+.nve-bar-compact .nx-icon-btn { width: 40px; height: 40px; }
+.nve-bar-compact .nx-icon-btn[aria-expanded="true"] { background: var(--surface-selected); color: var(--accent-color); }
 .nve-bar .nx-icon-btn { width: 30px; height: 30px; }
 .nve-bar .nx-icon-btn[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent-color); }
 .nve-bar .nx-icon-btn:disabled { opacity: 0.35; }
