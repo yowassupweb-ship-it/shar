@@ -62,7 +62,6 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
   const [forwarding, setForwarding] = useState<Msg[] | null>(null);
   const [text, setText] = useState(() => readDraft(chatId));
   const [caret, setCaret] = useState<number | null>(null);
-  const [mentions, setMentions] = useState<string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
   const meId = useChatStore((s) => String(s.me?.id || ''));
@@ -186,7 +185,6 @@ ${d.text}` : d.text));
     const insert = `@${name} `;
     const next = text.slice(0, mentionMatch.start) + insert + text.slice(mentionMatch.end);
     setText(next);
-    setMentions((prev) => (prev.includes(String(user.id)) ? prev : [...prev, String(user.id)]));
     setMentionDismissed(null);
     setMentionIndex(0);
     const nextCaret = mentionMatch.start + insert.length;
@@ -194,12 +192,24 @@ ${d.text}` : d.text));
     requestAnimationFrame(() => ref.current?.caretTo(nextCaret));
   }
 
-  function usedMentionIds(value: string): string[] {
-    return mentions.filter((id) => {
+  /** ID участников, которых текст реально упоминает через @Имя.
+   *  Считаем по тексту, а не по кликам в меню: так упоминание не теряется
+   *  после смены чата (черновик), правки текста или ручного ввода @Имя. */
+  function mentionIdsForText(value: string): string[] {
+    const ids = chat?.participantIds?.length ? chat.participantIds : Object.keys(users);
+    const found: string[] = [];
+    for (const rawId of ids) {
+      const id = String(rawId);
+      if (!id || id === meId) continue;
       const user = users[id];
-      const name = user ? (user.name || user.username || user.email?.split('@')[0] || id).trim() : '';
-      return Boolean(name) && value.includes(`@${name}`);
-    });
+      if (!user) continue;
+      const name = (user.name || user.username || user.email?.split('@')[0] || '').trim();
+      if (!name) continue;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![\\p{L}\\p{N}_])@${escaped}(?![\\p{L}\\p{N}_])`, 'u');
+      if (re.test(value)) found.push(id);
+    }
+    return found;
   }
 
   const hasText = text.trim().length > 0;
@@ -226,7 +236,7 @@ ${d.text}` : d.text));
     // Свои слова и файлы уходят после пересылаемых — в том же порядке, как их видно в композере.
     const ownText = text;
     const ownFiles = files;
-    const ownMentions = usedMentionIds(ownText);
+    const ownMentions = mentionIdsForText(ownText);
     const sendOwn = () => {
       if (ownFiles.length) void sendFiles(chatId, ownFiles, ownText, ownMentions);
       else if (ownText.trim()) sendText(chatId, ownText, undefined, ownMentions);
@@ -240,7 +250,6 @@ ${d.text}` : d.text));
     }
     setFiles([]);
     setText('');
-    setMentions([]);
     setCaret(null);
     setMentionDismissed(null);
     writeDraft(chatId, '');
@@ -253,6 +262,7 @@ ${d.text}` : d.text));
   async function scheduleAt(at: Date) {
     const ownText = text.trim();
     const ownFiles = files;
+    const ownMentions = mentionIdsForText(ownText);
     const replyToId = compose?.replyToId;
     if (!ownText && !ownFiles.length) return;
     // Поле очищается сразу, как при обычной отправке; не вышло — текст и файлы возвращаются.
@@ -264,7 +274,7 @@ ${d.text}` : d.text));
     try {
       if (ownFiles.length) showToast('Загружаю файлы…', 'info');
       const attachments = ownFiles.length ? await uploadForLater(ownFiles) : undefined;
-      const item = await scheduleMessage(chatId, at, { content: ownText, replyToId, attachments });
+      const item = await scheduleMessage(chatId, at, { content: ownText, replyToId, attachments, mentions: ownMentions });
       showToast(`Сообщение уйдёт ${whenLabel(item.sendAt)}`, 'success');
     } catch (cause) {
       setText((cur) => cur || ownText);

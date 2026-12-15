@@ -137,33 +137,30 @@ function linkify(text: string, query: string, key: string, mentions?: string[]):
   return out;
 }
 
-const MENTION_RE = /(^|[\s([{"'«])@([\p{L}\p{N}_.-]{1,64})/gu;
+const MENTION_BEFORE = '(?<![\\p{L}\\p{N}_])';
+const MENTION_AFTER = '(?![\\p{L}\\p{N}_])';
 
-/** Текст с эмодзи Apple и подсвеченными @упоминаниями. */
+/** Текст с эмодзи Apple и подсвеченными @упоминаниями.
+ *  Имена из метаданных сообщения (могут быть с пробелами) идут первыми и
+ *  сортируются от длинных к коротким; одиночные @токены (ручной ввод, старые
+ *  сообщения) подсвечиваются тем же проходом. */
 function renderEmojiWithMentions(text: string, key: string, mentionNames?: string[]): ReactNode {
   const out: ReactNode[] = [];
-  const names = (mentionNames || []).map((name) => name.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
-  const namedRe = names.length
-    ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${names.map((name) => `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).join('|')})`, 'gu')
-    : null;
-  const re = namedRe || MENTION_RE;
+  const names = Array.from(new Set((mentionNames || []).map((name) => name.trim()).filter(Boolean)))
+    .sort((a, b) => b.length - a.length);
+  const alternatives = names.map((name) => `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${MENTION_AFTER}`);
+  alternatives.push('@[\\p{L}\\p{N}_.-]{1,64}');
+  const re = new RegExp(`${MENTION_BEFORE}(?:${alternatives.join('|')})`, 'gu');
   let last = 0;
   let part = 0;
-  re.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) {
       out.push(<Fragment key={`${key}-t${part}`}>{renderTextWithEmoji(text.slice(last, m.index), `${key}-t${part}`, '1.15em')}</Fragment>);
       part += 1;
     }
-    if (namedRe) {
-      out.push(<span key={`${key}-u${part}`} className="cxm-mention">{m[0]}</span>);
-      last = m.index + m[0].length;
-    } else {
-      if (m[1]) out.push(<Fragment key={`${key}-p${part}`}>{renderTextWithEmoji(m[1], `${key}-p${part}`, '1.15em')}</Fragment>);
-      out.push(<span key={`${key}-u${part}`} className="cxm-mention">@{m[2]}</span>);
-      last = m.index + m[0].length;
-    }
+    out.push(<span key={`${key}-u${part}`} className="cxm-mention">{m[0]}</span>);
+    last = m.index + m[0].length;
     part += 1;
   }
   if (last < text.length) {

@@ -11,6 +11,8 @@ export interface NotificationData {
   messageId?: string;
   url?: string;
   kind?: 'message' | 'task' | 'event' | 'system';
+  /** Сообщение адресовано текущему пользователю через @упоминание — не глушится мьютом чата. */
+  mentioned?: boolean;
 }
 
 export interface WindowControls {

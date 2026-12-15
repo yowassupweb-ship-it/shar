@@ -48,7 +48,7 @@ export async function loadScheduled(chatId: string) {
   } catch { /* старый сервер без отложенной отправки — просто ничего не показываем */ }
 }
 
-export async function scheduleMessage(chatId: string, sendAt: Date, message: { content: string; replyToId?: string; attachments?: OutAttachment[] }) {
+export async function scheduleMessage(chatId: string, sendAt: Date, message: { content: string; replyToId?: string; attachments?: OutAttachment[]; mentions?: string[] }) {
   const { item } = await call<{ item: Scheduled }>(`/api/chats/${encodeURIComponent(chatId)}/scheduled`, 'POST', { sendAt: sendAt.toISOString(), message });
   put(chatId, [...(useScheduled.getState().byChat[chatId] || []).filter((x) => x.id !== item.id), item].sort((a, b) => a.sendAt.localeCompare(b.sendAt)));
   return item;

@@ -78,7 +78,7 @@ class MessagesRepo:
         # тысяч широких строк с metadata/attachments, со сбросом на диск) ради одной строки.
         query = """
             SELECT m.chat_id, m.id, m.content, m.author_id, m.author_name,
-                   m.created_at, m.attachments, m.metadata, m.is_system_message,
+                   m.created_at, m.attachments, m.mentions, m.metadata, m.is_system_message,
                    m.notification_type, m.linked_task_id, m.linked_post_id
             FROM unnest(%s::text[]) AS c(chat_id)
             CROSS JOIN LATERAL (

@@ -218,6 +218,8 @@ def test_muted_chat_skips_web_push_immediately(users, anna, boris, private_chat,
     r = send(boris, private_chat, "@Анна привет", mentions=[users.ids["anna"]])
     assert r.status_code == 200 and r.json()["mentions"] == [users.ids["anna"]]
     assert len(pushes) == 1 and users.ids["anna"] in pushes[0][0]
+    # Список упомянутых уходит в web-push, чтобы SW показал уведомление в замьюченном чате.
+    assert pushes[0][1].get("mentions") == [users.ids["anna"]]
     # Возвращаем чат в исходное состояние для остальных тестов.
     anna.post(f"/api/chats/{private_chat}/mute", json={"muted": False})
 

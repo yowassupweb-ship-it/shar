@@ -4,7 +4,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 
@@ -67,6 +67,24 @@ def get_message_window(chat_id: str, messageId: str, direction: Literal['around'
     return {"messages": [_externalize_message(snake_to_camel(msg)) for msg in messages], "hasOlder": older, "hasNewer": newer}
 
 
+def _clean_mentions(raw: Any, chat: dict) -> List[str]:
+    """Упоминания — только уникальные ID участников этого чата (не больше 100)."""
+    if not raw:
+        return []
+    roster = {str(uid) for uid in (chat.get('participant_ids') or chat.get('participantIds') or []) if uid}
+    out: List[str] = []
+    seen: set[str] = set()
+    for value in raw:
+        uid = str(value or '').strip()
+        if not uid or uid not in roster or uid in seen:
+            continue
+        seen.add(uid)
+        out.append(uid)
+        if len(out) >= 100:
+            break
+    return out
+
+
 @router.post("/api/chats/{chat_id}/messages")
 def send_message(chat_id: str, message_data: MessageCreate, background_tasks: BackgroundTasks, me: Identity = Depends(current_identity)):
     """Отправить сообщение в чат. Автор — всегда вошедший: authorId/authorName из тела игнорируются."""
@@ -94,6 +112,8 @@ def send_message(chat_id: str, message_data: MessageCreate, background_tasks: Ba
 
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
+
+    message_data.mentions = _clean_mentions(message_data.mentions, chat)
 
     # Имя автора берём из сессии (она уже в кэше — лишнего запроса в базу нет):
     # присланному клиентом имени верить нельзя, иначе можно писать «от имени» коллеги.
@@ -318,15 +338,15 @@ def send_message(chat_id: str, message_data: MessageCreate, background_tasks: Ba
 def _send_message_web_push(chat: dict, chat_id: str, message_data, author_name: str, msg_id: str) -> None:
     """Web Push для не подключённых получателей (фон, после ответа отправителю)."""
     try:
-        recipient_ids = [
-            str(uid) for uid in (chat.get('participant_ids') or chat.get('participantIds') or [])
-            if str(uid) != str(message_data.authorId)
-        ]
+        roster_ids = {
+            str(uid) for uid in (chat.get('participant_ids') or chat.get('participantIds') or []) if uid
+        }
+        recipient_ids = [uid for uid in roster_ids if uid != str(message_data.authorId)]
         # Filter out recipients who muted this chat — UNLESS the message is marked
         # important with a leading '!': such messages must reach everyone, including
         # those who muted the chat (mirrors the chat-header mute toggle / SW / client).
         is_important = (message_data.content or '').lstrip().startswith('!')
-        mentioned = {str(uid) for uid in (message_data.mentions or []) if uid}
+        mentioned = {str(uid) for uid in (message_data.mentions or []) if uid} & roster_ids
         if not is_important:
             muted_by_user = chat.get('muted_by_user') or chat.get('mutedByUser') or {}
             # Упомянутый через @ человек получает пуш даже в замьюченном чате.
@@ -349,6 +369,7 @@ def _send_message_web_push(chat: dict, chat_id: str, message_data, author_name: 
             tag=f"chat-{chat_id}",
             chatId=str(chat_id),
             senderName=author_name,
+            mentions=sorted(mentioned),
             online=online,
         )
         # Прочтёт на любом устройстве — уведомление снимется и на остальных (receipts.mark-read → service.dismiss).

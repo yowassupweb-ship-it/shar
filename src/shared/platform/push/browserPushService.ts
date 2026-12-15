@@ -327,7 +327,7 @@ export class BrowserPushService {
       const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
       if (String(meta.source || '') === 'manager' && !cardOwnsSound) {
         const chatId = String(data.chatId || '');
-        const important = String(msg.content || '').trimStart().startsWith('!');
+        const important = String(msg.content || '').trimStart().startsWith('!') || this.messageMentionsMe(msg);
         try { playBellStrike({ chatId, important }); } catch { /* audio unavailable */ }
       }
     }
@@ -408,6 +408,13 @@ export class BrowserPushService {
    *  сразу. Проверки повторяют те же, что в опросе: своё сообщение, открытый
    *  чат, «без звука». Ключ дедупликации берём тот же (`msg:<чат>:<id>`) —
    *  подоспевший следом опрос увидит его как показанный и не продублирует. */
+  /** Адресован ли сообщение мне через @упоминание. */
+  private messageMentionsMe(msg: LooseRecord): boolean {
+    if (!this.userId || !Array.isArray(msg.mentions)) return false;
+    const me = String(this.userId);
+    return (msg.mentions as unknown[]).some((id) => String(id) === me);
+  }
+
   private async notifyFromWsEvent(chatId: string, msg: LooseRecord): Promise<void> {
     if (!this.isPrimed || this.silentCatchUpMode) return;
 
@@ -434,12 +441,13 @@ export class BrowserPushService {
 
     const snippet = String(msg.content || '').trim() || 'Вложение';
     const isImportantMsg = snippet.startsWith('!');
+    const isMentioned = this.messageMentionsMe(msg);
     const display = this.chatDisplayCache.get(chatId);
     const isMutedLocally = (() => {
       if (!this.userId) return false;
       try { return localStorage.getItem(`chat_muted:${chatId}:${this.userId}`) === 'true'; } catch { return false; }
     })();
-    if ((display?.mutedByServer || isMutedLocally) && !isImportantMsg) return;
+    if ((display?.mutedByServer || isMutedLocally) && !isImportantMsg && !isMentioned) return;
 
     const isGroupChat = Boolean(display?.isGroup);
     const chatTitle = display?.title || '';
@@ -460,6 +468,7 @@ export class BrowserPushService {
       // then a deterministic DiceBear avatar for this exact sender.
       avatar: this.resolveAuthorAvatar(authorId, authorName, msg),
       requireInteraction: true,
+      mentioned: isMentioned,
     });
   }
 
@@ -1099,12 +1108,13 @@ export class BrowserPushService {
         try { return localStorage.getItem(`chat_muted:${chatId}:${this.userId}`) === 'true'; } catch { return false; }
       })();
       const isImportantMsg = String(snippet || '').trimStart().startsWith('!');
-      if ((isMutedByServer || isMutedLocally) && !isImportantMsg) continue;
+      const isMentioned = this.messageMentionsMe(lastMessage);
+      if ((isMutedByServer || isMutedLocally) && !isImportantMsg && !isMentioned) continue;
 
       // In-app bell for «Колокольчик» notifications while the tab is focused (we've
       // already skipped the hidden-tab case above, which the SW push covers).
       const cardOwnsSound = this.mainRealtimeHandlesMessages && isElectronRuntime();
-      if (isNotifChat && !cardOwnsSound) { try { playBellStrike({ chatId, important: isImportantMsg }); } catch { /* audio unavailable */ } }
+      if (isNotifChat && !cardOwnsSound) { try { playBellStrike({ chatId, important: isImportantMsg || isMentioned }); } catch { /* audio unavailable */ } }
 
       const notifTitle = isNotifChat ? '🔔 Колокольчик' : (isGroupChat && title ? `${authorName} → ${title}` : authorName);
       const notifBody = isGroupChat ? snippet : snippet;
@@ -1126,6 +1136,7 @@ export class BrowserPushService {
         chatName: title,
         avatar: avatarCandidate || undefined,
         requireInteraction: true,
+        mentioned: isMentioned,
       });
     }
 
@@ -1573,6 +1584,7 @@ export class BrowserPushService {
       avatar?: string;
       badge?: number;
       requireInteraction?: boolean;
+      mentioned?: boolean;
     }
   ): Promise<void> {
     console.log(`[BrowserPushService] 🔔 showNotification вызван: "${title}"`);
@@ -1621,6 +1633,7 @@ export class BrowserPushService {
           messageId: options.messageId,
           url: options.url,
           kind,
+          mentioned: options.mentioned === true,
         });
         console.log(`[BrowserPushService] отдано в Electron (окно ${typeof document !== 'undefined' ? document.visibilityState : '?'})`);
         return;

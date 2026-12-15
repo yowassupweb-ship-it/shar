@@ -605,6 +605,8 @@ async function connectMainRealtime() {
       const messageId = String(message.id || message.messageId || message.message_id || '').trim();
       if (!messageId || !claimMainRealtimeMessage(`msg:${chatId}:${messageId}`)) return;
       const authorName = String(message.authorName || message.author_name || message.senderName || 'Новое сообщение');
+      const mentionIds = Array.isArray(message.mentions) ? message.mentions.map((id) => String(id)) : [];
+      const mentionedMe = Boolean(mainRealtimeUserId && mentionIds.includes(String(mainRealtimeUserId)));
       const avatar = String(authorAvatarCache.get(authorId) || message.authorAvatar || message.author_avatar || '').trim()
         || dicebearUrl(authorName || authorId || 'user');
       win.webContents.send('realtime:notification-poke', { chatId, at: Date.now() });
@@ -620,7 +622,7 @@ async function connectMainRealtime() {
         // Значок считает страница (число чатов с непрочитанным). Раньше главный
         // процесс добавлял к нему «+1» за каждое событие, и для чата, который уже
         // был непрочитан, число раздувалось до следующего пересчёта.
-        createNotificationWindow({ title: authorName, senderName: authorName, message: String(message.content || 'Вложение'), avatar, chatId, messageId, source: 'main-ws', url: `/account?tab=messages&chat=${encodeURIComponent(chatId)}`, kind: 'message', timestamp: Date.now() }, win);
+        createNotificationWindow({ title: authorName, senderName: authorName, message: String(message.content || 'Вложение'), avatar, chatId, messageId, source: 'main-ws', url: `/account?tab=messages&chat=${encodeURIComponent(chatId)}`, kind: 'message', timestamp: Date.now(), mentioned: mentionedMe }, win);
       }
     });
     // Only the current socket may trigger a reconnect.  An old socket closed by
@@ -1242,6 +1244,8 @@ function isMutedMessageCard(data) {
   }
   const isMessage = kind === 'message' || (!!chatId && /[?&]chat=/.test(url) && kind !== 'task' && kind !== 'event');
   if (!isMessage) return false;
+  // Упоминание через @ пробивает мьют чата — карточка и звук должны дойти.
+  if (data?.mentioned === true) return false;
   if (!chatId || !mutedChatIds.has(chatId)) return false;
   return !String(data?.message || '').trimStart().startsWith('!');
 }

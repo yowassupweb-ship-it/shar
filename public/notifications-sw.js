@@ -477,10 +477,14 @@ self.addEventListener('push', (event) => {
     if (hasVisibleClient) return skip();
 
     // Skip if the user muted this chat — UNLESS the message is marked important with
-    // a leading '!', which must reach everyone regardless of mute. Звонки не
-    // глушатся мьютом переписки: у них свой сценарий входящего вызова.
+    // a leading '!' or explicitly @mentions this user, which must reach them even in
+    // a muted chat. Звонки не глушатся мьютом переписки: у них свой сценарий входящего вызова.
     const isImportant = String(payload.body || '').trimStart().startsWith('!');
-    if (kind === 'message' && chatId && !isImportant && isChatMutedForAnyUser(chatId)) return skip();
+    const mentionedIds = Array.isArray(payload.mentions) ? payload.mentions.map(String) : [];
+    const isMentionedForMutedUser = Boolean(chatId) && mentionedIds.some(
+      (uid) => mutedChatsByUser[uid] && mutedChatsByUser[uid].has(String(chatId))
+    );
+    if (kind === 'message' && chatId && !isImportant && !isMentionedForMutedUser && isChatMutedForAnyUser(chatId)) return skip();
 
     // Same 3s grace period as the bottom-nav badge's own "appearing" rule — if a
     // close-notifications message for this chat arrives before the wait is up (the
