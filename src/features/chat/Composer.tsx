@@ -539,10 +539,12 @@ ${d.text}` : d.text));
               ref={sendBtnRef}
               type="submit"
               className="cxn-send"
+              data-no-press
               disabled={!canSend}
               aria-label={editing ? 'Сохранить изменение' : 'Отправить'}
               title={canLater && !coarse ? 'Правый щелчок — отправить позже' : undefined}
               onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
               onContextMenu={(e) => { if (!canLater) return; e.preventDefault(); openLater({ element: e.currentTarget, align: 'end', side: 'above' }); }}
               {...sendHold}
             >

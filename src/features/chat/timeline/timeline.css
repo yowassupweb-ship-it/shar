@@ -1796,6 +1796,9 @@ button.cxm-status { cursor: pointer; }
     padding-top: env(safe-area-inset-top);
     animation: nx-rise var(--duration-base) var(--ease-out);
   }
+  /* Профиль на телефоне перетекает из пилюли шапки — анимацией управляет profileMorph. */
+  .cxv[data-panel="profile"] .cxp[data-morphing] { animation: none; will-change: transform, opacity, border-radius; }
+  .cxv[data-panel="profile"] .cxp[data-morphing] > .cxp-body { will-change: transform, opacity; }
 }
 
 /* «Инесса печатает…» — строка прямо над полем ввода, поверх ленты:

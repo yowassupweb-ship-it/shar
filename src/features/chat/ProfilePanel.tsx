@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
   Bell, BellOff, Camera, Check, Copy, Image as ImageIcon, Link as LinkIcon, MessageCircle, MessageSquareText, Phone, UserMinus, UserPlus, Video, X,
@@ -26,6 +26,7 @@ import { Spinner } from '@/shared/ui/Spinner';
 import { useProgressive } from '@/shared/ui/useProgressive';
 import { MailLink } from '@/features/mail';
 import { PROFILE_PHOTO_H, useProfileCover } from './useProfileCover';
+import { profileMorph, type ProfileMorph } from './profileMorph';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 
@@ -77,6 +78,22 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
   const inCall = useCallStore((s) => s.phase !== 'idle');
   const startCall = useCallStore((s) => s.startCall);
   const cover = useProfileCover();
+  const panelRef = useRef<HTMLElement>(null);
+  const morphRef = useRef<ProfileMorph | null>(null);
+  // На телефоне профиль раскрывается из пилюли шапки чата и так же стягивается обратно.
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!el || !window.matchMedia('(max-width: 759.98px)').matches) return undefined;
+    const origin = document.querySelector<HTMLElement>('.cxh-pill.cxh-id') || document.querySelector<HTMLElement>('.cxh-who');
+    const m = profileMorph(el, origin, () => setPanel(null));
+    morphRef.current = m;
+    m.open();
+    return () => { morphRef.current = null; m.destroy(); };
+  }, []);
+  const closePanel = useCallback(() => {
+    const m = morphRef.current;
+    if (m) m.close(); else setPanel(null);
+  }, []);
 
   const [tab, setTab] = useState<Tab>(group ? 'members' : 'media');
   const [media, setMedia] = useState<Entry[] | null>(null);
@@ -245,8 +262,8 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
   const avatarScale = coverShown ? 1 - Math.min(0.12, (cover.height / 110) * 0.12) : 1;
 
   return (
-    <aside className="cxp" aria-label="Профиль">
-      <button type="button" className="cxf-float cxf-float-close" onClick={() => setPanel(null)} aria-label="Закрыть панель"><X size={20} /></button>
+    <aside ref={panelRef} className="cxp" aria-label="Профиль">
+      <button type="button" className="cxf-float cxf-float-close" onClick={closePanel} aria-label="Закрыть панель"><X size={20} /></button>
       <div ref={cover.bodyRef} className="cxp-body nx-scroll-y cxf" data-cover-dragging={cover.dragging || undefined}>
         <div className="cxf-top" style={{ height: Math.max(PROFILE_PHOTO_H, cover.height) }}>
           <div className="cxf-cover" aria-hidden="true" data-fallback={!photo || undefined} style={{ height: cover.height }}>

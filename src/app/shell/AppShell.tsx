@@ -131,6 +131,8 @@ function railAnchor(el: HTMLElement, rail: boolean): MenuAnchor {
 
 const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, agent, navSide, navLabels }: Omit<AppShellProps, 'children' | 'navHidden' | 'side'> & { navSide: boolean; navLabels: boolean }) {
   const listRef = useRef<HTMLUListElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const indRef = useRef<HTMLSpanElement>(null);
   // Тревога у скрытого раздела иначе пропала бы — переносим её на «Ещё», откуда он открывается.
   const alerts = useMemo(() => {
     if (!rawAlerts) return rawAlerts;
@@ -229,8 +231,59 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
     return () => ro.disconnect();
   }, [navSide, navLabels, visibleTabs, navTools?.length]);
 
+  // Активная пилюля нижнего меню перетекает к выбранному разделу: один общий элемент
+  // под списком, который едет и меняет ширину вслед за пунктом (и при смене подписи).
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const ind = indRef.current;
+    const list = listRef.current;
+    if (!nav || !ind || !list) return undefined;
+    let frame = 0;
+    let first = ind.dataset.ready !== 'true';
+    const place = () => {
+      const active = list.querySelector<HTMLElement>('.nx-nav-item[aria-current="page"]');
+      if (!active) { ind.style.opacity = '0'; return; }
+      const nr = nav.getBoundingClientRect();
+      const ar = active.getBoundingClientRect();
+      const x = ar.left - nr.left - nav.clientLeft;
+      const y = ar.top - nr.top - nav.clientTop;
+      if (first) {
+        ind.style.transition = 'none';
+        ind.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        ind.style.width = `${ar.width}px`;
+        ind.style.height = `${ar.height}px`;
+        ind.style.opacity = '1';
+        ind.getBoundingClientRect();
+        ind.style.transition = '';
+        ind.dataset.ready = 'true';
+        first = false;
+        return;
+      }
+      ind.style.opacity = '1';
+      ind.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      ind.style.width = `${ar.width}px`;
+      ind.style.height = `${ar.height}px`;
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
+    const onScroll = () => { if (first) place(); else schedule(); };
+    place();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onScroll) : null;
+    ro?.observe(nav);
+    ro?.observe(list);
+    for (const item of Array.from(list.children)) ro?.observe(item);
+    list.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro?.disconnect();
+      list.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [section, compact, visibleTabs, navTools, navSide, navLabels, pathname, account]);
+
   return (
     <nav
+      ref={navRef}
       className="nx-nav"
       aria-label="Разделы"
       data-compact={compact ? 'true' : undefined}
@@ -244,6 +297,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
         if (id && onNavToolDrop) { e.preventDefault(); onNavToolDrop(id); }
       }}
     >
+      <span ref={indRef} className="nx-nav-ind" aria-hidden="true" />
       <ul ref={listRef} className="nx-nav-list">
         {/* «Ещё» всегда последним: инструменты, закреплённые в меню, встают до него — это добивка к разделам,
             а «Ещё» закрывает список. Открытый сейчас раздел виден, даже если скрыт, — иначе не понять, где ты. */}

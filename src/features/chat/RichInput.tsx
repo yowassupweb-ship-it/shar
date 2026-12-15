@@ -181,6 +181,24 @@ const RichInput = forwardRef<RichInputHandle, Props>(function RichInput(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || value === emitted.current) return;
+    // На iPhone очистка contenteditable через textContent сбрасывает фокус и закрывает
+    // клавиатуру (после отправки сообщения). Удаляем содержимое выделением и delete,
+    // как это делает сам пользователь: поле остаётся активным, клавиатура на месте.
+    if (value === '' && document.activeElement === el && serialize(el) !== '') {
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { document.execCommand('delete', false); } catch { /* ниже обычная перерисовка */ }
+      }
+      if (!isBlank(el, serialize(el))) render(el, '');
+      setEmpty(el, '');
+      emitted.current = '';
+      placeCaret(el, 0);
+      return;
+    }
     render(el, value);
     setEmpty(el, value);
     emitted.current = value;

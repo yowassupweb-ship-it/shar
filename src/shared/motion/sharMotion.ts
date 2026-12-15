@@ -197,12 +197,13 @@ export function press(el: HTMLElement, { speed = () => 1, amount = 0.04 }: Motio
   }
   const release = () => to(false);
   el.addEventListener('pointerdown', (e) => {
-    if (e.button === 0 && e.isPrimary && !reduced()) {
-      el.setPointerCapture?.(e.pointerId);
-      to(true);
-    }
+    if (e.button === 0 && e.isPrimary && !reduced()) to(true);
   }, o);
+  // Отпускание слушаем на window: без захвата указателя (на iOS он мешал
+  // фокусу поля ввода — клавиатура закрывалась при отправке).
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) el.addEventListener(type, release, o);
+  window.addEventListener('pointerup', release, o);
+  window.addEventListener('pointercancel', release, o);
   el.addEventListener('keydown', (e) => { if (!e.repeat && !reduced() && ['Enter', ' '].includes(e.key)) to(true); }, o);
   el.addEventListener('keyup', release, o);
   return () => { stop(run); ac.abort(); el.style.removeProperty('scale'); };

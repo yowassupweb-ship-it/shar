@@ -17,6 +17,7 @@
 
 /* ── Десктоп: нижняя полоса ───────────────────────────────────────────── */
 .nx-nav {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -25,7 +26,26 @@
   border-top: 1px solid var(--border-color);
 }
 
+/* Перетекающая подложка активного пункта меню (едет и меняет ширину за выбранным разделом). */
+.nx-nav-ind {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  opacity: 0;
+  will-change: transform, width, height;
+  transition: transform .38s cubic-bezier(.3, 1.18, .35, 1), width .38s cubic-bezier(.3, 1.18, .35, 1), height .38s cubic-bezier(.3, 1.18, .35, 1), opacity .18s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) { .nx-nav-ind { transition: none; } }
+
 .nx .nx-nav-list {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -62,7 +82,7 @@
 /* Нажатие на пункт меню не «вдавливает» его: отклик даёт только значок (сдвиг детали, NavIcons.tsx),
    иначе капсула целиком дёргалась бы на каждой смене раздела. */
 .nx-nav-item[aria-current="page"] {
-  background: var(--surface-selected);
+  background: transparent;
   color: var(--accent-color);
 }
 

@@ -357,6 +357,7 @@
 }
 @media (hover: hover) { .cxn-send:hover { background: var(--accent-fill-hover); } }
 .cxn-send:focus-visible { box-shadow: var(--focus-ring); }
+.cxn-send:active { background: var(--accent-fill-hover); }
 
 /* Фото и стикеры без подложки — время лежит поверх картинки */
 .cxn-bubble[data-media="true"] { --bubble-bg: transparent; padding: 0; }

@@ -6,6 +6,8 @@ Trash2, Users,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { PALETTES, useTheme } from '@/shared/theme/ThemeContext';
+import { useCompactLayout } from '@/shared/layout/policy';
+import MobileChatsHead from './MobileChatsHead';
 
 const PALETTE_NAMES = { light: 'Светлая', gray: 'Серая', graphite: 'Графитовая', black: 'Чёрная' } as const;
 import { ThemeIcon } from '@/shared/ui/ThemeIcon';
@@ -114,6 +116,8 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const [bootSpin, setBootSpin] = useState(true);
   // Десктоп (Electron): бренд живёт в заголовке окна, поиск — в шапке списка.
   const [desktop] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.platform === 'electron');
+  const mobile = useCompactLayout();
+  const [scrolled, setScrolled] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setNotif(notificationState()); }, []);
@@ -259,10 +263,24 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   }
 
   return (
-    <aside className="cxl" aria-label="Чаты">
-      {/* Шапка как тулбар macOS в одну строку: знак слева, поиск-капсула
-          посередине, кнопки-квадраты без рамки справа. */}
+    <aside className="cxl" aria-label="Чаты" data-shar-head={mobile ? 'true' : undefined}>
+      {mobile ? (
+        <MobileChatsHead
+          key={archiveView ? 'archive' : 'active'}
+          query={query}
+          onQuery={setQuery}
+          archiveView={archiveView}
+          onArchiveBack={() => { setQuery(''); setArchiveView(false); }}
+          toolsAnchor={toolsAnchor}
+          onToolsAnchor={setToolsAnchor}
+          status={status}
+          scrolled={scrolled}
+          inputRef={searchRef}
+        />
+      ) : (
       <header className="cxl-head">
+        {/* Шапка как тулбар macOS в одну строку: знак слева, поиск-капсула
+            посередине, кнопки-квадраты без рамки справа. */}
         <div className="cxl-bar">
           {!desktop && (
             // Электрон: знак и «ШАР» — в заголовке окна (ElectronShell).
@@ -314,13 +332,14 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           </div>
         </div>
       </header>
+      )}
       {/* Поиск — парящая стеклянная капсула над списком, как композер над
           перепиской: список уезжает под неё. Отступ списка сверху равен её
           реальной высоте (--cxl-float-h), вместе с полосой архива. */}
       <div ref={stageRef} className="cxl-stage">
-        <div ref={floatRef} className="cxl-float" data-empty={!archiveView ? 'true' : undefined}>
+        <div ref={floatRef} className="cxl-float" data-empty={!archiveView || mobile ? 'true' : undefined}>
           {!archiveView && <BirthdayBanner />}
-          {archiveView && (
+          {archiveView && !mobile && (
             <button type="button" className="cxl-archive-bar" onClick={() => setArchiveView(false)}>
               <Archive size={14} aria-hidden="true" /> Архив · вернуться к активным чатам
             </button>
@@ -330,6 +349,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
         <div
           ref={listRef}
           className="cxl-list nx-scroll-y"
+          onScroll={(e) => { if (mobile) setScrolled(e.currentTarget.scrollTop > 1); }}
           onTouchStart={onPullStart}
           onTouchMove={onPullMove}
           onTouchEnd={onPullEnd}
@@ -361,7 +381,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
 
       {toolsAnchor && (
         <Menu anchor={toolsAnchor} label="Меню списка" onClose={() => setToolsAnchor(null)}>
-          <MenuItem icon={<Archive size={16} />} onSelect={() => { setArchiveView(!archiveView); setToolsAnchor(null); }}>
+          <MenuItem icon={<Archive size={16} />} onSelect={() => { setQuery(''); setArchiveView(!archiveView); setToolsAnchor(null); }}>
             {archiveView ? 'Активные чаты' : 'Архив'}
           </MenuItem>
           {/* Тема — весь набор, а не «светлая/тёмная»: у нас четыре палитры и «как в системе», и у каждой свой значок. */}
