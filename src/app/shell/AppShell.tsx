@@ -373,6 +373,16 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
 export default function AppShell({ section, children, badges, alerts, visibleTabs, navHidden, onReselect, account, navTools, onNavToolDrop, onNavToolRemove, side, agent }: AppShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const layout = useLayoutMode();
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    let stopPress: (() => void) | undefined;
+    let alive = true;
+    void import('@/shared/motion/pressBinder').then(({ startPressMotion }) => {
+      if (alive) stopPress = startPressMotion(root);
+    });
+    return () => { alive = false; stopPress?.(); };
+  }, []);
   // Настройка внешнего вида (Настройки → Внешний вид): читается синхронно, поэтому полоса
   // появляется сразу сбоку, без кадра «снизу». На телефоне её гасит media query в shell.css.
   const navSide = useNavSide((s) => s.side);

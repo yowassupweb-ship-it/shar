@@ -367,7 +367,7 @@ export default function MailScreen() {
       if (compose || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (document.querySelector('.nx-scrim, .nx-menu')) return;
+      if (document.querySelector('.nx-scrim, .nx-menu, dialog.sm-dialog[open]')) return;
       const idx = rows.findIndex((r) => r.id === openId);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();

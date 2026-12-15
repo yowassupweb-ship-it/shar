@@ -76,7 +76,7 @@ html.nx-locked body {
 .nx button:not(:disabled):not([data-no-press]) {
   transition: var(--btn-transition, transform 0.08s ease);
 }
-.nx button:not(:disabled):not([data-no-press]):active {
+.nx button:not(:disabled):not([data-no-press]):not([data-shar-press]):active {
   transform: var(--press, scale(.97));
 }
 

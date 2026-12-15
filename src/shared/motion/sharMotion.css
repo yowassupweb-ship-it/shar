@@ -1,0 +1,105 @@
+/* Шар · Отклик — окна, раскрывающиеся из кнопки (модуль 6.3 Astra, адаптировано под токены Шара). */
+
+dialog.sm-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-main, #fff);
+  font: inherit;
+  overflow: visible;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100dvh - 28px);
+  outline: none;
+  isolation: isolate;
+}
+
+/* Лист открывается немодальным диалогом внутри своего затемнения: так меню,
+   списки выбора и подтверждения из листа остаются поверх него, как и раньше. */
+.nx-scrim.nx-sheet-scrim {
+  background: rgb(0 0 0 / calc(.36 * var(--sm-dim, 1)));
+  animation: none;
+}
+
+.sm-dialog [data-sm-surface] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--sm-panel, #25272d);
+  border-radius: 22px;
+  box-shadow: 0 12px 42px -4px rgb(3 6 16 / .23), 0 0 0 1px var(--sm-stroke, rgb(255 255 255 / .1)) inset;
+  transform-origin: 50% 50%;
+}
+
+.sm-dialog [data-sm-layer] {
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.sm-dialog [data-sm-hero] {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* ── Наш общий лист (Sheet) внутри окна: поверхность рисует surface, содержимое — layer ── */
+dialog.nx-sheet-dialog {
+  width: min(460px, calc(100vw - 28px));
+  --sm-panel: var(--surface-panel, #fff);
+  --sm-stroke: var(--border-color, rgb(0 0 0 / .12));
+}
+dialog.nx-sheet-dialog.nx-sheet-dialog-wide { width: min(900px, calc(100vw - 28px)); }
+.nx-sheet-dialog [data-sm-surface] {
+  background: var(--surface-panel, #fff);
+  box-shadow: var(--float);
+}
+.nx-sheet-dialog [data-sm-layer].nx-sheet-layer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  max-height: min(640px, 86dvh);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.nx-sheet-dialog .nx-sheet-layer.nx-sheet-wide {
+  width: 100%;
+  max-height: min(760px, 90dvh);
+}
+
+@media (max-width: 759.98px) {
+  dialog.nx-sheet-dialog,
+  dialog.nx-sheet-dialog.nx-sheet-dialog-wide {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100dvh;
+    margin: 0;
+    inset: auto 0 0 0;
+    top: auto;
+    bottom: 0;
+  }
+  .nx-sheet-dialog [data-sm-surface],
+  .nx-sheet-dialog .nx-sheet-layer.nx-sheet-layer {
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+  .nx-sheet-dialog [data-sm-layer].nx-sheet-layer,
+  .nx-sheet-dialog .nx-sheet-layer.nx-sheet-wide {
+    max-height: 100dvh;
+  }
+  .nx-sheet-dialog [data-sm-layer].nx-sheet-layer {
+    padding-bottom: var(--nx-safe-bottom, 0px);
+  }
+}
+
+/* Меню с анимацией модуля (popover): собственная CSS-анимация не нужна. */
+.nx-menu[data-motion-popover] { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sm-dialog * { transition: none !important; animation: none !important; }
+}

@@ -227,7 +227,7 @@ export default function CalendarScreen() {
       if (editor || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (document.querySelector('.nx-scrim, .nx-menu')) return;
+      if (document.querySelector('.nx-scrim, .nx-menu, dialog.sm-dialog[open]')) return;
       const code = e.code;
       if (code === 'ArrowLeft') { e.preventDefault(); step(-1); } else if (code === 'ArrowRight') { e.preventDefault(); step(1); } else if (code === 'KeyT') goToday();
       else if (code === 'KeyD') setView('day');
@@ -247,7 +247,7 @@ export default function CalendarScreen() {
     let start: { x: number; y: number; t: number; id: number; horizontal: boolean | null } | null = null;
     const onStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) { start = null; return; }
-      if (document.querySelector('.nx-scrim, .nx-menu')) { start = null; return; }
+      if (document.querySelector('.nx-scrim, .nx-menu, dialog.sm-dialog[open]')) { start = null; return; }
       const t = e.touches[0];
       start = { x: t.clientX, y: t.clientY, t: performance.now(), id: t.identifier, horizontal: null };
     };

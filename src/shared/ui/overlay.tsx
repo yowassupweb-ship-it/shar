@@ -7,6 +7,7 @@ import { X } from 'lucide-react';
 import { visibleBox } from '@/shared/platform/viewport';
 import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { SearchField } from './SearchField';
+import SharMotion, { takeLastMotionTrigger, type MotionDialog } from '@/shared/motion/sharMotion';
 
 /**
  * Оверлеи нового шара: меню, диалог подтверждения, лист.
@@ -36,6 +37,7 @@ function useEscape(onClose: () => void) {
     const dismiss = () => close();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || escapeHandlers.at(-1) !== dismiss) return;
+      e.preventDefault();
       e.stopImmediatePropagation();
       dismiss();
     };
@@ -260,10 +262,21 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
     items[next].focus();
   };
 
+  // Появление меню — «Отклик»: пружина, лёгкий подъём и поочерёдные строки.
+  useLayoutEffect(() => {
+    if (style.visibility === 'hidden') return undefined;
+    const el = ref.current;
+    if (!el) return undefined;
+    el.hidden = true;
+    const pop = SharMotion.popover(el);
+    pop.show();
+    return () => pop.destroy();
+  }, [style.visibility]);
+
   const root = overlayRoot();
   if (!root) return null;
   return createPortal(
-    <div ref={ref} className="nx-menu" data-size={compact ? 'compact' : undefined} data-tall={tall ? 'true' : undefined} role={search ? 'dialog' : 'menu'} aria-label={label} style={style} onKeyDown={onKeyDown}>
+    <div ref={ref} className="nx-menu" data-motion-popover="true" data-size={compact ? 'compact' : undefined} data-tall={tall ? 'true' : undefined} role={search ? 'dialog' : 'menu'} aria-label={label} style={style} onKeyDown={onKeyDown}>
       {search ? <>
         <div className="nx-menu-search">
           <SearchField placeholder={search.label} value={search.value} onChange={search.onChange} />
@@ -378,21 +391,52 @@ export function Sheet({ title, onClose, children, footer, busy, wide }: {
   title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; busy?: boolean; wide?: boolean;
 }) {
   useRestoreFocus();
-  useEscape(onClose);
+  const dlgRef = useRef<HTMLDialogElement>(null);
+  const motionRef = useRef<MotionDialog | null>(null);
+  const closingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // Закрытие крестиком, Esc и кликом по фону — с обратным переходом окна в кнопку.
+  const requestClose = useCallback(() => {
+    const md = motionRef.current;
+    if (!md || closingRef.current) return;
+    closingRef.current = true;
+    md.close('cancel');
+  }, []);
+  useEscape(requestClose);
+  useLayoutEffect(() => {
+    const el = dlgRef.current;
+    if (!el) return undefined;
+    const md = SharMotion.dialog(el, { onClosed: () => { onCloseRef.current(); } });
+    motionRef.current = md;
+    md.open(takeLastMotionTrigger());
+    return () => {
+      md.destroy();
+      motionRef.current = null;
+    };
+  }, []);
   const root = overlayRoot();
   if (!root) return null;
   return createPortal(
-    <div className="nx-scrim" data-kind="sheet" {...scrimDismiss(onClose)}>
-      <section className={`nx-sheet${wide ? ' nx-sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined}>
-        <header className="nx-sheet-head" {...swipeDownHandlers(onClose)}>
-          <h2>{title}</h2>
-          <button type="button" className="nx-icon-btn" onClick={onClose} aria-label="Закрыть">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="nx-sheet-body nx-scroll-y">{children}</div>
-        {footer && <footer className="nx-sheet-foot">{footer}</footer>}
-      </section>
+    <div className="nx-scrim nx-sheet-scrim" data-kind="sheet" {...scrimDismiss(requestClose)}>
+      <dialog
+        ref={dlgRef}
+        className={`sm-dialog nx-sheet-dialog${wide ? ' nx-sheet-dialog-wide' : ''}`}
+        aria-label={title}
+        aria-busy={busy || undefined}
+      >
+        <div data-sm-surface />
+        <section data-sm-layer className={`nx-sheet nx-sheet-layer${wide ? ' nx-sheet-wide' : ''}`}>
+          <header className="nx-sheet-head" {...swipeDownHandlers(requestClose)}>
+            <h2>{title}</h2>
+            <button type="button" className="nx-icon-btn" onClick={requestClose} aria-label="Закрыть">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+          <div className="nx-sheet-body nx-scroll-y">{children}</div>
+          {footer && <footer className="nx-sheet-foot">{footer}</footer>}
+        </section>
+      </dialog>
     </div>,
     root,
   );

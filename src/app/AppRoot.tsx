@@ -34,6 +34,7 @@ import CorePanel, { CORE_PANEL_ID } from '@/features/core/CorePanel';
 import { closeCorePanel, setCorePanelThread, toggleCorePanel, useCorePanel } from '@/features/core/panel';
 import { setAgentAvailable } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
+import { installMotionTrigger } from '@/shared/motion/sharMotion';
 
 /**
  * Корень Шара v2 — живёт над всеми разделами и не пересоздаётся при переходе
@@ -73,6 +74,8 @@ type DesktopBridge = {
 function Workspace({ me }: { me: User }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  // Запоминаем кнопку/строку, из которой открыли окно: из неё окно и раскрывается.
+  useEffect(() => { installMotionTrigger(); }, []);
   const section = sectionFor(pathname);
   const chatFrame = useSyncExternalStore(subscribeChatFrame, chatFrameOpen, () => false);
   const [opts, setOpts] = useState<ShellOptions>({});
