@@ -51,6 +51,7 @@ export function spawnReactionGhost(el: HTMLElement): void {
   const ghost = el.cloneNode(true) as HTMLElement;
   ghost.removeAttribute('data-reaction');
   ghost.removeAttribute('data-mine');
+  ghost.removeAttribute('data-enter');
   ghost.classList.add('cxm-reaction-leaving');
   ghost.setAttribute('aria-hidden', 'true');
   Object.assign(ghost.style, {

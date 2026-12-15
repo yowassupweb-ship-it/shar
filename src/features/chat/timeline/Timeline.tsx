@@ -289,7 +289,9 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const toBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+    // Прямое присваивание scrollTop (без scrollTo behavior: instant) — Safari
+    // надёжнее докручивает ленту до низа сразу после смены окна сообщений.
+    el.scrollTop = el.scrollHeight;
     lastScroll.current = el.scrollTop;
   }, []);
 
@@ -347,6 +349,9 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       setJump(false);
       setMissed(0);
       toBottom();
+      // Safari после подмены окна истории может отыграть якорение прокрутки
+      // обратно на старую позицию — докручиваем ещё раз после раскладки кадра.
+      requestAnimationFrame(() => { if (atBottom.current) toBottom(); });
       markActiveRead();
       savePosition(chatId, null);
     } else if (!opened.current && thread.ids.length) {

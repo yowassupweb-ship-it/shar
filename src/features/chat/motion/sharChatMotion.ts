@@ -227,7 +227,9 @@ const ns = 'http://www.w3.org/2000/svg';
 function sheet(fixed: boolean) {
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('aria-hidden', 'true');
-  svg.style.cssText = 'display:block;position:' + (fixed ? 'fixed' : 'absolute') + ';left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:' + (fixed ? '2147483599' : '-1');
+  // Safari плохо рисует и клипает SVG-слой 1×1 px при overflow:visible — даём ему
+  // реальный размер (для перелёта реакции — весь экран), чтобы путь не дёргался.
+  svg.style.cssText = 'display:block;position:' + (fixed ? 'fixed' : 'absolute') + ';left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:' + (fixed ? '2147483599' : '-1') + (fixed ? ';will-change:opacity;' : '');
   function path(fill: string) {
     const p = document.createElementNS(ns, 'path');
     p.setAttribute('fill', fill);
@@ -296,32 +298,45 @@ export function enter(el: HTMLElement, { mine = false, from = null, content = nu
 export function menu(el: HTMLElement, { opening = true, origin = 'left bottom', items = Array.from(el.children) as HTMLElement[], done }: MenuOptions = {}): Stop {
   lanes.get(el)?.();
   el.hidden = false;
-  const restore = styleBag(el, ['opacity', 'clipPath', 'transition']);
+  const restore = styleBag(el, ['opacity', 'transform', 'transformOrigin', 'transition', 'willChange']);
   const list = items as HTMLElement[];
   const saved = list.map((e) => styleBag(e, ['transform', 'opacity', 'transition']));
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
   const fromRight = origin.includes('right');
+  // Вместо покадрового clip-path: path() (Safari его тяжело перерисовывает и он дёргается)
+  // раскрываем пилюлю обычным transform: scale — это делает композитор браузера.
   el.style.transition = 'none';
-  list.forEach((e) => { e.style.transition = 'none'; });
+  el.style.transformOrigin = fromRight ? 'right bottom' : 'left bottom';
+  el.style.willChange = 'transform, opacity';
+  list.forEach((e) => { e.style.transition = 'none'; e.style.willChange = 'transform, opacity'; });
   return tween(el, opening ? Math.max(306, 220 + Math.min(list.length, 9) * 13) : 146, (t) => {
     const k = picker(t, opening);
-    const sw = w * k.sx;
-    const sh = h * k.sy;
-    const edge = fromRight ? w - sw : 0;
     el.style.opacity = String(k.alpha);
-    const d = surface(edge, (h - sh) / 2, sw, sh, h / 2, Math.sin(Math.PI * P(t, 0, 145)), fromRight ? -1 : 1);
-    el.style.clipPath = 'path("' + d + '")';
+    el.style.transform = 'translate3d(0,' + k.y + 'px,0) scale(' + k.sx + ',' + k.sy + ')';
     list.forEach((v, i) => {
       const s = symbol(opening ? t : 1000, Math.min(8, fromRight ? list.length - 1 - i : i));
       v.style.opacity = opening ? String(s.opacity) : String(1 - ease(t, 0, 82));
-      v.style.transform = 'translateY(' + s.y + 'px) scale(' + s.s + ')';
+      v.style.transform = 'translate3d(0,' + s.y + 'px,0) scale(' + s.s + ')';
     });
   }, () => { restore(); saved.forEach((f) => f()); el.hidden = !opening; done?.(); });
 }
 
 export function pulse(el: HTMLElement, add = true): Stop {
   lanes.get(el)?.();
+  if (!canMove()) return () => {};
+  if (typeof el.animate === 'function') {
+    const frames = Array.from({ length: 13 }, (_, i) => {
+      const p = i / 12;
+      return { transform: 'scale(' + reaction(p * 258, add).size + ')', offset: p };
+    });
+    let anim: Animation | null = null;
+    try { anim = el.animate(frames, { duration: 258, easing: 'linear' }); } catch { anim = null; }
+    if (anim) {
+      const stop = () => { lanes.delete(el); try { anim!.cancel(); } catch { /* уже завершена */ } };
+      anim.onfinish = () => { if (lanes.get(el) === stop) lanes.delete(el); };
+      lanes.set(el, stop);
+      return stop;
+    }
+  }
   const restore = styleBag(el, ['transform']);
   return tween(el, 258, (t) => { const f = reaction(t, add); el.style.transform = 'scale(' + f.size + ')'; }, restore);
 }
@@ -330,13 +345,18 @@ export function pulse(el: HTMLElement, add = true): Stop {
 export function fly(source: HTMLElement | null, target: HTMLElement | null, { dir, done, fill = '#334c75', startFill = '#373a4b' }: FlyOptions = {}): Stop {
   if (!source || !target || !canMove()) { done?.(); return () => {}; }
   const origin = center(source.getBoundingClientRect());
+  // Цель запоминаем один раз: getBoundingClientRect каждый кадр заставлял Safari
+  // пересчитывать раскладку и ронял плавность перелёта.
   const end = center(target.getBoundingClientRect());
   const ghost = source.cloneNode(true) as HTMLElement;
   const skin = sheet(true);
   const pull = skin.path(startFill);
   const landing = skin.path(fill);
-  const drop = skin.path(startFill);
-  const ink = skin.path(fill);
+  const drop = document.createElementNS(ns, 'circle');
+  drop.setAttribute('fill', startFill);
+  const ink = document.createElementNS(ns, 'circle');
+  ink.setAttribute('fill', fill);
+  skin.svg.append(drop, ink);
   ghost.removeAttribute('id');
   ghost.setAttribute('aria-hidden', 'true');
   ghost.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
@@ -344,18 +364,28 @@ export function fly(source: HTMLElement | null, target: HTMLElement | null, { di
     position: 'fixed', display: 'grid', placeItems: 'center', zIndex: '2147483600', left: '0', top: '0',
     width: '26px', height: '26px', fontSize: '24px', margin: '0', padding: '0', pointerEvents: 'none',
     opacity: '1', transformOrigin: 'center', transition: 'none',
+    willChange: 'transform, opacity', backfaceVisibility: 'hidden',
   });
   document.body.append(skin.svg, ghost);
   const side = dir ?? (end.x < innerWidth / 2 ? -1 : 1);
+  let pullOn = true;
+  let landingOn = false;
   return tween(ghost, 256, (t) => {
-    const b = target.isConnected ? center(target.getBoundingClientRect()) : end;
-    const f = flight(t, origin.x, origin.y, b.x, b.y, side);
+    const f = flight(t, origin.x, origin.y, end.x, end.y, side);
     const rad = f.radius;
-    pull.setAttribute('d', neck(origin.x, origin.y, 15, f.x, f.y, rad, f.lift));
-    landing.setAttribute('d', neck(f.x, f.y, rad, b.x, b.y, 12, f.sink));
-    const d = surface(f.x - rad, f.y - rad, rad * 2, rad * 2, rad);
-    drop.setAttribute('d', d);
-    ink.setAttribute('d', d);
+    if (f.lift < 0.999) pull.setAttribute('d', neck(origin.x, origin.y, 15, f.x, f.y, rad, f.lift));
+    else if (pullOn) { pullOn = false; pull.remove(); }
+    if (f.sink < 0.999) {
+      const d = neck(f.x, f.y, rad, end.x, end.y, 12, f.sink);
+      if (d) { landingOn = true; landing.setAttribute('d', d); }
+      else if (landingOn) { landingOn = false; landing.setAttribute('d', ''); }
+    }
+    drop.setAttribute('cx', String(f.x));
+    drop.setAttribute('cy', String(f.y));
+    drop.setAttribute('r', String(rad));
+    ink.setAttribute('cx', String(f.x));
+    ink.setAttribute('cy', String(f.y));
+    ink.setAttribute('r', String(rad));
     ink.style.opacity = String(ease(t, 58, 204));
     skin.svg.style.opacity = String(f.alpha);
     ghost.style.transform = 'translate3d(' + (f.x - 13) + 'px,' + (f.y - 13) + 'px,0) rotate(' + f.angle + 'deg) scale(' + f.size / 26 + ')';

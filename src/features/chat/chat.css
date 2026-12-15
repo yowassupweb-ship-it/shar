@@ -77,6 +77,9 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  /* Отключаем якорение прокрутки: при смене окна сообщений Safari/Chrome
+     иначе возвращали ленту на старую позицию после прыжка «вниз». */
+  overflow-anchor: none;
 }
 
 .cxn-timeline {

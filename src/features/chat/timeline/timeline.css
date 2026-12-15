@@ -871,9 +871,9 @@ button.cxm-status { cursor: pointer; }
 .cxm-rp-slot-tools button:disabled { opacity: .3; cursor: default; }
 .cxm-rp-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 4px 0; color: var(--text-muted); font-size: var(--text-xs); }
 .cxm-rp-reset { display: inline-flex; align-items: center; gap: 3px; flex: none; border: 0; background: none; color: var(--accent-color); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-/* Без fill-mode: «both» оставляет закончившуюся анимацию живой, кнопка висит на
-   отдельном композитном слое, и эмодзи на экранах с масштабом 125–150% размыты. */
-.cxm-quick-btn { animation: nx-pop .2s var(--ease-spring); }
+/* Кнопки быстрых реакций анимирует motion.menu (transform/opacity) — CSS-анимация
+   nx-pop конфликтовала с ней и в Safari давала рывок при раскрытии. */
+.cxm-quick-btn { will-change: transform, opacity; }
 
 /* ── Композер: бейдж ответа / правки ───────────────────────────────────
    Компактная стеклянная пилюля над полем, ровно по его ширине. */
@@ -2374,18 +2374,24 @@ button.cxm-status { cursor: pointer; }
   to { opacity: 1; scale: 1; }
 }
 
-/* Капсула новой реакции появляется с пружиной; снятая на миг стягивается к значку. */
-.cxm-reaction[data-enter="true"] { animation: cxm-reaction-in .286s var(--ease-spring); }
+/* Капсула новой реакции появляется с пружиной (эмодзи внутри — чтобы не спорить с pulse
+   на самой капсуле); снятая на миг стягивается к значку. Только transform/opacity —
+   Safari анимирует их на композиторе без перерисовки. */
+.cxm-reaction-emoji { display: inline-block; transform-origin: center; }
+.cxm-reaction[data-enter="true"] .cxm-reaction-emoji { animation: cxm-reaction-in .286s var(--ease-spring); }
 @keyframes cxm-reaction-in {
-  from { opacity: 0; scale: .5; }
+  from { opacity: 0; transform: scale(.45); }
+  to { opacity: 1; transform: scale(1); }
 }
 .cxm-reaction-leaving {
   pointer-events: none;
   transform-origin: left center;
+  will-change: transform, opacity;
   animation: cxm-reaction-collapse .175s var(--ease-out) forwards;
 }
 @keyframes cxm-reaction-collapse {
-  to { opacity: 0; scale: .35; }
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(.35); }
 }
 
 /* Быстрые реакции в меню: пока панель раскрывается, строка не дёргает раскладку меню. */
