@@ -359,6 +359,11 @@
 @media (min-width: 641px) {
   .cxl-fab { display: none; }
 }
+/* В браузере на широком экране шапка как в мобильной версии — «+» остаётся плавающей кнопкой. */
+.cxl[data-shar-head="true"] .cxl-fab { display: inline-grid; }
+@media (min-width: 760px) {
+  .cxl-mhead { padding-top: 10px; }
+}
 @media (max-width: 759.98px) {
   .cxl-compose { display: none; }
   .cxl-tool { width: 40px; height: 40px; border-radius: var(--radius-md); }
@@ -522,7 +527,7 @@
   transition: border-color .15s var(--ease-out), box-shadow .15s var(--ease-out);
 }
 .cxl-mhead[data-scrolled="true"] label,
-.cxl-mhead[data-scrolled="true"] .cxl-mmore { box-shadow: 0 4px 18px -4px rgb(0 0 0 / .24), var(--glass-shadow); }
+.cxl-mhead[data-scrolled="true"] .cxl-mmore { box-shadow: 0 4px 18px -4px rgb(0 0 0 / .24), 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow); }
 .cxl-mhead form[data-active="true"] label { border-color: color-mix(in srgb, var(--accent-fill) 65%, var(--border-color)); }
 .cxl-mhead canvas {
   flex: none;
@@ -586,7 +591,7 @@
   border: 0;
   border-radius: 24px;
   background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
-  box-shadow: var(--glass-shadow);
+  box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
   backdrop-filter: blur(16px) saturate(1.2);
   opacity: calc(1 - var(--u) * 1.6);

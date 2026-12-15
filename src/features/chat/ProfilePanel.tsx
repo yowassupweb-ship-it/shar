@@ -25,7 +25,6 @@ import {
 import { Spinner } from '@/shared/ui/Spinner';
 import { useProgressive } from '@/shared/ui/useProgressive';
 import { MailLink } from '@/features/mail';
-import { PROFILE_PHOTO_H, useProfileCover } from './useProfileCover';
 import { profileMorph, type ProfileMorph } from './profileMorph';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
@@ -77,7 +76,6 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
   const photo = attachmentUrl(chat?.avatar || other?.avatar || '');
   const inCall = useCallStore((s) => s.phase !== 'idle');
   const startCall = useCallStore((s) => s.startCall);
-  const cover = useProfileCover();
   const panelRef = useRef<HTMLElement>(null);
   const morphRef = useRef<ProfileMorph | null>(null);
   // На телефоне профиль раскрывается из пилюли шапки чата и так же стягивается обратно.
@@ -257,28 +255,14 @@ export default function ProfilePanel({ chatId, onSearch, onJump, onPerson }: {
     onJump(id, createdAt ?? media?.find((item) => item.messageId === id)?.createdAt);
   };
 
-  const coverShown = cover.height > 0;
-  const avatarFade = coverShown ? Math.max(0, 1 - cover.height / 110) : 1;
-  const avatarScale = coverShown ? 1 - Math.min(0.12, (cover.height / 110) * 0.12) : 1;
-
   return (
     <aside ref={panelRef} className="cxp" aria-label="Профиль">
       <button type="button" className="cxf-float cxf-float-close" onClick={closePanel} aria-label="Закрыть панель"><X size={20} /></button>
-      <div ref={cover.bodyRef} className="cxp-body nx-scroll-y cxf" data-cover-dragging={cover.dragging || undefined}>
-        <div className="cxf-top" style={{ height: Math.max(PROFILE_PHOTO_H, cover.height) }}>
-          <div className="cxf-cover" aria-hidden="true" data-fallback={!photo || undefined} style={{ height: cover.height }}>
-            {photo
-              ? <img src={photo} alt="" draggable={false} />
-              : <Avatar name={title} seed={chatId} person={Boolean(chat && !group && !kind)} kind={kind} size={168} />}
-          </div>
+      <div className="cxp-body nx-scroll-y cxf">
+        <div className="cxf-top">
           {/* Круглое фото по центру, как в «Контактах» iOS: не зависит от ширины
-              панели — ничего не обрезается и не растягивается. Нажатие — фото целиком.
-              Потянули вниз — поверх раскрывается полная фотография (useProfileCover). */}
-          <div
-            className="cxf-photo"
-            data-kind={kind}
-            style={{ opacity: avatarFade, transform: `scale(${avatarScale})`, pointerEvents: cover.height > 50 ? 'none' : undefined }}
-          >
+              панели — ничего не обрезается и не растягивается. Нажатие — фото целиком. */}
+          <div className="cxf-photo" data-kind={kind}>
             <span className="cxf-photo-frame">
               {/* Тот же Avatar, что в шапке и списке: фото → рисованный аватар →
                   инициалы. Раньше здесь грузилась картинка напрямую, и при битом фото

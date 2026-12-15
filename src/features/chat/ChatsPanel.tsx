@@ -6,7 +6,6 @@ Trash2, Users,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { PALETTES, useTheme } from '@/shared/theme/ThemeContext';
-import { useCompactLayout } from '@/shared/layout/policy';
 import MobileChatsHead from './MobileChatsHead';
 
 const PALETTE_NAMES = { light: 'Светлая', gray: 'Серая', graphite: 'Графитовая', black: 'Чёрная' } as const;
@@ -116,7 +115,6 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   const [bootSpin, setBootSpin] = useState(true);
   // Десктоп (Electron): бренд живёт в заголовке окна, поиск — в шапке списка.
   const [desktop] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.platform === 'electron');
-  const mobile = useCompactLayout();
   const [scrolled, setScrolled] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const headRef = useRef<HTMLElement>(null);
@@ -182,7 +180,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
     if (head) ro.observe(head);
     sync();
     return () => ro.disconnect();
-  }, [mobile, archiveView]);
+  }, [desktop, archiveView]);
   const pillRef = useRef<HTMLDivElement>(null);
   const pull = useRef({ startY: 0, active: false, dist: 0, lastY: 0, lastT: 0, vel: 0 });
   const [pullStage, setPullStage] = useState<PullStage>('idle');
@@ -271,8 +269,8 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   }
 
   return (
-    <aside className="cxl" aria-label="Чаты" data-shar-head={mobile ? 'true' : undefined}>
-      {mobile ? (
+    <aside className="cxl" aria-label="Чаты" data-shar-head={!desktop ? 'true' : undefined}>
+      {!desktop ? (
         <MobileChatsHead
           key={archiveView ? 'archive' : 'active'}
           query={query}
@@ -346,9 +344,9 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
           перепиской: список уезжает под неё. Отступ списка сверху равен её
           реальной высоте (--cxl-float-h), вместе с полосой архива. */}
       <div ref={stageRef} className="cxl-stage">
-        <div ref={floatRef} className="cxl-float" data-empty={!archiveView || mobile ? 'true' : undefined}>
+        <div ref={floatRef} className="cxl-float" data-empty={!archiveView || !desktop ? 'true' : undefined}>
           {!archiveView && <BirthdayBanner />}
-          {archiveView && !mobile && (
+          {archiveView && desktop && (
             <button type="button" className="cxl-archive-bar" onClick={() => setArchiveView(false)}>
               <Archive size={14} aria-hidden="true" /> Архив · вернуться к активным чатам
             </button>
@@ -358,7 +356,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
         <div
           ref={listRef}
           className="cxl-list nx-scroll-y"
-          onScroll={(e) => { if (mobile) setScrolled(e.currentTarget.scrollTop > 1); }}
+          onScroll={(e) => { if (!desktop) setScrolled(e.currentTarget.scrollTop > 1); }}
           onTouchStart={onPullStart}
           onTouchMove={onPullMove}
           onTouchEnd={onPullEnd}
