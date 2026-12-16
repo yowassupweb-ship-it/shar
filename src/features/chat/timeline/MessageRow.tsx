@@ -1,7 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Component, memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Bell, Check, CornerUpLeft, Forward, Globe } from 'lucide-react';
-import type { Message, User } from '@/shared/types/chat';
+import type { Message, MessageReactions, User } from '@/shared/types/chat';
 import LinkPreview from '@/features/chat/bubbles/LinkPreview';
 import StickerBubble from '@/features/chat/bubbles/StickerBubble';
 import VoiceMessagePlayer from '@/features/chat/bubbles/VoiceMessagePlayer';
@@ -13,7 +13,7 @@ import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { Avatar } from '@/shared/ui/Avatar';
 import { formatTime, tintFor } from '@/shared/ui/format';
 import { previewText, type Msg } from '../store';
-import { motion, spawnReactionGhost, takeSendOrigin } from '../motion/chatMotion';
+import { animateReactions, motion, resizeReactionBubble, spawnReactionGhost, takeSendOrigin } from '../motion/chatMotion';
 import {
   CallLine, classify, FileCard, firstUrl, Media, MeetingInviteCard, meetingInviteOf, NoticeCard, notificationInfo, readerName,
   RichText, SharedItemCard,
@@ -107,25 +107,10 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const entries = Object.entries(m.metadata?.reactions || {}).filter(([, ids]) => Array.isArray(ids) && ids.length) as ReactionEntry[];
-  const sig = entries.map(([emoji, ids]) => `${emoji}:${ids.map(String).join(',')}`).join('|');
-  const prevEmojis = useRef<Set<string>>(new Set(entries.map(([emoji]) => emoji)));
-  const [entering, setEntering] = useState<Set<string>>(() => new Set());
-  const timers = useRef<number[]>([]);
-  useEffect(() => () => { for (const id of timers.current) window.clearTimeout(id); }, []);
-  // Новая капсула реакции появляется с пружиной (снятая стягивается призраком в обработчике клика).
   useLayoutEffect(() => {
-    const prev = prevEmojis.current;
-    const next = new Set(entries.map(([emoji]) => emoji));
-    const added = [...next].filter((emoji) => !prev.has(emoji));
-    prevEmojis.current = next;
-    if (!added.length) return;
+    window.clearTimeout(timer.current);
     setTip(null);
-    setEntering((cur) => new Set([...cur, ...added]));
-    const id = window.setTimeout(() => {
-      setEntering((cur) => { const out = new Set(cur); added.forEach((e) => out.delete(e)); return out; });
-    }, 360);
-    timers.current.push(id);
-  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [m.metadata?.reactions]);
   if (!entries.length) return null;
   const shown = entries.slice(0, 3);
   // Небольшая задержка — список не мелькает, когда мышь просто проходит над лентой.
@@ -151,15 +136,12 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
             className="cxm-reaction"
             data-reaction={emoji}
             data-mine={mine ? 'true' : undefined}
-            data-enter={entering.has(emoji) ? 'true' : undefined}
             aria-label={`${emoji}: ${ids.length}${mine ? ', вы тоже' : ''}`}
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               setTip(null);
-              const btn = e.currentTarget;
-              if (mine && ids.length <= 1) spawnReactionGhost(btn);
-              else void motion.pulse(btn, !mine);
+              if (mine && ids.length === 1) spawnReactionGhost(e.currentTarget);
               ctx.onReact(m, emoji);
             }}
             {...hover([[emoji, ids]])}
@@ -179,6 +161,32 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
   );
 }
 
+type LineProps = { reactions?: MessageReactions; children: ReactNode };
+
+// Снимаем реальный размер до перестановки времени и реакций. Так же работает
+// для изменений с другого устройства, где локального клика не было.
+class MessageLine extends Component<LineProps, object, DOMRect | null> {
+  private line: HTMLDivElement | null = null;
+  private attach = (el: HTMLDivElement | null) => { this.line = el; };
+
+  getSnapshotBeforeUpdate(prev: LineProps) {
+    if (prev.reactions === this.props.reactions || !motion.canMove()) return null;
+    if (Object.keys(prev.reactions ?? {}).length === Object.keys(this.props.reactions ?? {}).length) return null;
+    return this.line?.querySelector('.cxm-bubble')?.getBoundingClientRect() ?? null;
+  }
+
+  componentDidUpdate(prev: LineProps, _state: object, box: DOMRect | null) {
+    const row = this.line?.parentElement;
+    if (!row || prev.reactions === this.props.reactions) return;
+    if (box) resizeReactionBubble(row, box);
+    animateReactions(row, prev.reactions, this.props.reactions);
+  }
+
+  render() {
+    return <div ref={this.attach} className="cxm-line">{this.props.children}</div>;
+  }
+}
+
 export const MessageRow = memo(function MessageRow({
   m, prev, next, reply, enter, ctx,
 }: {
@@ -190,22 +198,27 @@ export const MessageRow = memo(function MessageRow({
   const textRef = useRef<HTMLDivElement>(null);
   const metaRef = useRef<HTMLSpanElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
-  const enteredRef = useRef(false);
-  // Появление нового сообщения: своё вытекает из кнопки отправки, входящее раскрывается на месте.
-  useEffect(() => {
-    if (!enter || enteredRef.current) return undefined;
+  // Отправку запускаем после привязки ленты к низу, перед первым кадром.
+  // StrictMode отменяет пробный кадр, поэтому точка старта не теряется.
+  useLayoutEffect(() => {
+    if (!enter || !motion.canMove()) return;
     const row = rowRef.current;
     const bubble = bubbleRef.current;
     const text = textRef.current;
     if (!row || !bubble || !text || row.dataset.motionEnter !== 'true') return undefined;
-    enteredRef.current = true;
-    const mineMsg = row.dataset.mine === 'true';
-    const origin = mineMsg ? takeSendOrigin(String(m.chatId)) : null;
-    const stop = motion.enter(bubble, { mine: mineMsg, from: origin, content: text, meta: metaRef.current, radius: 18 });
+    const visibility = bubble.style.visibility;
+    bubble.style.visibility = 'hidden';
+    let stop: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => {
+      bubble.style.visibility = visibility;
+      const mine = row.dataset.mine === 'true';
+      const from = mine ? takeSendOrigin(String(m.chatId)) : null;
+      stop = motion.enter(bubble, { mine, from, content: text, meta: metaRef.current, radius: 18 });
+    });
     return () => {
-      stop();
-      // StrictMode в разработке перезапускает эффект: даём анимации проиграться заново.
-      enteredRef.current = false;
+      cancelAnimationFrame(frame);
+      bubble.style.visibility = visibility;
+      stop?.();
     };
   }, [enter, m.chatId]);
   if (isCall) {
@@ -376,10 +389,10 @@ export const MessageRow = memo(function MessageRow({
               text={m.content}
               query={ctx.query}
               id={m.id}
-              mentions={(m.mentions || []).map((uid) => {
+              mentions={(m.mentions || []).flatMap((uid) => {
                 const user = ctx.users[String(uid)];
-                return user ? readerName(user) : '';
-              }).filter(Boolean)}
+                return user ? [{ id: String(uid), name: readerName(user), avatar: user.avatar }] : [];
+              })}
             />
             {inlineMeta && <span className="cxm-meta-spacer" data-edited={m.isEdited ? 'true' : undefined} aria-hidden="true" />}
           </div>
@@ -452,7 +465,7 @@ export const MessageRow = memo(function MessageRow({
       data-motion-enter={enter && motionEligible ? 'true' : undefined}
       data-selected={ctx.selected?.has(String(m.id)) ? 'true' : undefined}
     >
-      <div className="cxm-line">
+      <MessageLine reactions={m.metadata?.reactions}>
         {ctx.selected && !m._status && (
           <span className="cxm-check" aria-hidden="true">
             {ctx.selected.has(String(m.id)) && <Check size={13} strokeWidth={3} />}
@@ -499,8 +512,7 @@ export const MessageRow = memo(function MessageRow({
             </button>
           </span>
         )}
-      </div>
-
+      </MessageLine>
     </div>
   );
 });

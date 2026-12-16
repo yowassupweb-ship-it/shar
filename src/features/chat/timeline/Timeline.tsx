@@ -32,9 +32,9 @@ import { MessageRow, type RowCtx } from './MessageRow';
 import { Spinner } from '@/shared/ui/Spinner';
 import { ReactionPicker } from './ReactionPicker';
 import { QuickReactions } from './QuickReactions';
-import { computedBg, motion, spawnReactionGhost, waitFor } from '../motion/chatMotion';
+import { motion, prepareReaction } from '../motion/chatMotion';
 import { usePinnedReactions } from '../reactionPrefs';
-import { BubbleFocus, focusAnchor, focusShot, type FocusShot } from './BubbleFocus';
+import { BubbleFocus, focusShot, type FocusShot } from './BubbleFocus';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
@@ -205,23 +205,26 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   // Раскладка телефона: узкое окно или тесно рядом со списком (ChatsScreen → compact).
   const mobile = mobileMq || compact;
   const [width, setWidth] = useState(0);
-  const [menu, setMenu] = useState<{ msg: Msg; at: { x: number; y: number }; image: string | null } | null>(null);
-  // Телефон: нажатое сообщение поверх размытой переписки (BubbleFocus). Живёт чуть дольше меню —
-  // пока сообщение возвращается на место.
-  // Полный выбор эмодзи для реакции: открывается кнопкой «+» в ряду быстрых, у той же точки.
-  const [moreReact, setMoreReact] = useState<{ id: string; at: { x: number; y: number } } | null>(null);
-  const [focus, setFocus] = useState<{ shot: FocusShot; closing: boolean } | null>(null);
+  type MessageMenu = {
+    msg: Msg;
+    at: { x: number; y: number };
+    image: string | null;
+    shot?: FocusShot | null;
+    palette?: boolean;
+    closing?: boolean;
+  };
+  const [menu, updateMenu] = useState<MessageMenu | null>(null);
+  const setMenu = useCallback((next: MessageMenu | null) => {
+    if (next || !motion.canMove()) updateMenu(next);
+    else updateMenu((cur) => cur && !cur.closing ? { ...cur, closing: true } : cur);
+  }, []);
+  const closing = menu?.closing;
+  const shot = menu?.shot;
   useEffect(() => {
-    if (!menu && focus && !focus.closing) setFocus({ ...focus, closing: true });
-  }, [menu, focus]);
-  // Убираем копию отдельным эффектом: раньше таймер жил в том же эффекте, что ставит closing, — смена focus
-  // перезапускала эффект, очистка снимала таймер, и копия сообщения оставалась поверх ленты навсегда.
-  const focusClosing = Boolean(focus?.closing);
-  useEffect(() => {
-    if (!focusClosing) return undefined;
-    const t = window.setTimeout(() => setFocus((cur) => (cur?.closing ? null : cur)), 230);
-    return () => window.clearTimeout(t);
-  }, [focusClosing]);
+    if (!closing) return;
+    const timer = window.setTimeout(() => updateMenu((cur) => cur?.closing ? null : cur), shot ? 185 : 125);
+    return () => window.clearTimeout(timer);
+  }, [closing, shot]);
   const [forwarding, setForwarding] = useState<Message[] | null>(null);
   const [pollEdit, setPollEdit] = useState<Msg | null>(null);
   const selection = useChatStore((s) => (s.selection?.chatId === chatId ? s.selection.ids : null));
@@ -588,62 +591,10 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   // ── Действия, стабильные для memo строк ─────────────────────────────────
   const ctxRef = useRef<RowCtx | null>(null);
   const usersMap = useMemo(() => new Map(Object.entries(users)), [users]);
-  // Выбрали реакцию в панели: сразу обновляем данные, а слой движения летит от значка к капсуле сообщения.
-  const pickReaction = useCallback((messageId: string, emoji: string, sourceEl: HTMLElement | null) => {
-    const st = useChatStore.getState();
-    const msg = st.threads[chatId]?.byId[messageId];
-    const uid = String(st.me?.id ?? '');
-    const prevReactions = (msg?.metadata?.reactions || {}) as Record<string, unknown>;
-    const prevIds = Array.isArray(prevReactions[emoji]) ? (prevReactions[emoji] as unknown[]).map(String) : [];
-    const adding = !prevIds.includes(uid);
-    const rect = sourceEl?.getBoundingClientRect() ?? null;
-    const startFill = computedBg(sourceEl?.closest('.nx-menu') ?? null, '#373a4b');
-    const sourceImg = sourceEl?.querySelector('img')?.cloneNode(true) as HTMLImageElement | null;
-    if (!adding && prevIds.length <= 1) {
-      const rowBefore = scrollRef.current?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(messageId)}"]`);
-      const chipBefore = rowBefore ? Array.from(rowBefore.querySelectorAll<HTMLElement>('.cxm-reaction')).find((el) => el.dataset.reaction === emoji) : null;
-      if (chipBefore) spawnReactionGhost(chipBefore);
-    }
+  const pickReaction = useCallback((messageId: string, emoji: string, source: HTMLElement | null) => {
+    const row = scrollRef.current?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(messageId)}"]`);
+    if (row) prepareReaction(row, emoji, source);
     void toggleReaction(chatId, messageId, emoji);
-    const findTarget = () => {
-      const row = scrollRef.current?.querySelector<HTMLElement>(`.cxm-row[data-msg-id="${CSS.escape(messageId)}"]`);
-      if (!row) return null;
-      const chip = Array.from(row.querySelectorAll<HTMLElement>('.cxm-reaction')).find((el) => el.dataset.reaction === emoji) ?? null;
-      if (!chip) return null;
-      const icon = chip.querySelector<HTMLElement>('.cxm-reaction-emoji') ?? chip;
-      return { chip, icon };
-    };
-    if (adding && rect) {
-      waitFor(findTarget, (target) => {
-        if (!target) return;
-        const fill = computedBg(target.chip, '#334c75');
-        const proxy = document.createElement('span');
-        proxy.style.cssText = `position:fixed;left:${rect.left + rect.width / 2 - 13}px;top:${rect.top + rect.height / 2 - 13}px;width:26px;height:26px;display:grid;place-items:center;pointer-events:none;`;
-        if (sourceImg) {
-          sourceImg.style.width = '26px';
-          sourceImg.style.height = '26px';
-          sourceImg.style.objectFit = 'contain';
-          proxy.append(sourceImg);
-        } else {
-          proxy.textContent = emoji;
-        }
-        document.body.append(proxy);
-        const sourceX = rect.left + rect.width / 2;
-        const targetRect = target.icon.getBoundingClientRect();
-        const dir: -1 | 1 = targetRect.left + targetRect.width / 2 < sourceX ? -1 : 1;
-        motion.fly(proxy, target.icon, {
-          dir,
-          startFill,
-          fill,
-          done: () => { if (target.chip.isConnected) void motion.pulse(target.chip, true); },
-        });
-        proxy.remove();
-      });
-    } else if (!adding) {
-      waitFor(findTarget, (target) => {
-        if (target?.chip.isConnected) void motion.pulse(target.chip, false);
-      });
-    }
   }, [chatId]);
   const ctx = useMemo<RowCtx>(() => ({
     myId,
@@ -688,7 +639,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     onJump: jumpTo,
     onAvatar,
     selected: selectedSet,
-  }), [chatId, myId, users, usersMap, isGroup, notificationsChat, mobile, width, query, jumpTo, onAvatar, selectedSet, historyView]);
+  }), [chatId, myId, users, usersMap, isGroup, notificationsChat, mobile, width, query, jumpTo, onAvatar, selectedSet, historyView, setMenu]);
   ctxRef.current = ctx;
 
   // ── Жесты (делегирование на контейнер) ──────────────────────────────────
@@ -725,8 +676,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         const img = target.closest<HTMLImageElement>('img.cxm-photo');
         const bubble = target.closest<HTMLElement>('.cxm-bubble');
         const shot = g.row && bubble ? focusShot(g.row, bubble) : null;
-        if (shot) setFocus({ shot, closing: false });
-        setMenu({ msg, at: shot ? focusAnchor(shot) : { x: t.clientX, y: t.clientY }, image: img?.src ?? null });
+        setMenu({ msg, shot, at: { x: t.clientX, y: t.clientY }, image: img?.src ?? null });
       }, LONG_PRESS_MS);
     }
   };
@@ -812,7 +762,13 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     const msg = msgFrom(target);
     if (!msg || msg._status || selection) return;
     e.preventDefault();
-    setMenu({ msg, at: { x: e.clientX, y: e.clientY }, image: target.closest<HTMLImageElement>('img.cxm-photo')?.src ?? null });
+    if (gesture.current.fired && menu?.shot) return;
+    const touch = (e.nativeEvent as PointerEvent).pointerType === 'touch';
+    const row = target.closest<HTMLElement>('.cxm-row');
+    const bubble = target.closest<HTMLElement>('.cxm-bubble');
+    if (touch) window.clearTimeout(gesture.current.timer);
+    setMenu({ msg, at: { x: e.clientX, y: e.clientY }, image: target.closest<HTMLImageElement>('img.cxm-photo')?.src ?? null,
+      shot: touch && row && bubble ? focusShot(row, bubble) : null });
   };
 
   // Esc — выйти из режима выделения.
@@ -878,10 +834,13 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
       // Кто закрепил — видно в шапке чата и в самом закреплённом сообщении, а действие подтверждается всплывашкой.
       // Анимация появления — только у сообщений, пришедших при открытом чате,
       // и держится, пока не доиграет, даже если лента перерисуется раньше.
-      if (seenKeys && !seenKeys.has(m._key)) {
-        seenKeys.add(m._key);
-        if (!history && range.atEnd && prevLast.current === prev?.id) {
-          freshUntil.current.set(m._key, Date.now() + 400);
+      const localSend = m._status === 'sending' && isOwn(m) && Date.now() - Date.parse(m.createdAt) < 2000;
+      if (!seenKeys?.has(m._key) && (seenKeys || localSend)) {
+        seenKeys?.add(m._key);
+        // Локальная отправка может быть первой в чате или вернуть нас из истории.
+        // Подтверждение меняет id, но сохраняет _key и начатую анимацию.
+        if (!history && range.atEnd && (localSend || prevLast.current === prev?.id)) {
+          freshUntil.current.set(m._key, Date.now() + 600);
         }
       }
       const fresh = (freshUntil.current.get(m._key) || 0) > Date.now();
@@ -945,18 +904,18 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const pollHasVotes = Boolean(menuPoll?.options?.some((o) => (o.voters || []).length));
   const myReactions = new Set(Object.entries(menuMsg?.metadata?.reactions || {}).filter(([, ids]) => (ids as string[]).map(String).includes(myId)).map(([e]) => e));
 
-  // Действия с сообщением: на телефоне с выделением — под самим сообщением (BubbleFocus), иначе — меню у точки.
-  const menuBody = menu && menuMsg ? (
+  const reactions = menu && menuMsg && !notificationsChat ? (
+    <QuickReactions
+      emojis={pinnedReactions}
+      mine={myReactions}
+      expanded={menu.palette}
+      origin={menuMine ? 'right bottom' : 'left bottom'}
+      onPick={(emoji, source) => { pickReaction(String(menuMsg.id), emoji, source); setMenu(null); }}
+      onMore={() => setMenu({ ...menu, palette: !menu.palette })}
+    />
+  ) : null;
+  const actions = menu && menuMsg ? (
     <>
-      {!notificationsChat && (
-        <QuickReactions
-          emojis={pinnedReactions}
-          mine={myReactions}
-          origin={menuMine ? 'right bottom' : 'left bottom'}
-          onPick={(emoji, source) => { pickReaction(String(menuMsg.id), emoji, source); setMenu(null); }}
-          onMore={() => { setMoreReact({ id: String(menuMsg.id), at: menu.at }); setMenu(null); }}
-        />
-      )}
       {!notificationsChat && (
         <MenuItem icon={<ReplyIcon size={16} />} onSelect={() => { setCompose(chatId, { replyToId: String(menuMsg.id) }); setMenu(null); }}>Ответить</MenuItem>
       )}
@@ -1017,6 +976,16 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     </>
   ) : null;
 
+  const panel = menu && (
+    <div key={menu.palette ? 'palette' : 'actions'} className="nx-menu cxm-actions"
+      data-palette={menu.palette || undefined} role={menu.palette ? 'dialog' : 'menu'}
+      aria-label={menu.palette ? 'Выбор реакции' : 'Действия с сообщением'}>
+      {menu.palette
+        ? <ReactionPicker autoFocus={!shot} onReact={(emoji, source) => { pickReaction(String(menu.msg.id), emoji, source ?? null); setMenu(null); }} />
+        : actions}
+    </div>
+  );
+
   return (
     <div className="cxn-scroll-wrap">
       <div
@@ -1050,22 +1019,17 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         </button>
       )}
 
-      {focus && (
-        // Телефон: меню — прямо под сообщением, внутри слоя выделения; вместе с сообщением листается, если не влезает.
-        <BubbleFocus shot={focus.shot} closing={focus.closing} onClose={() => setMenu(null)}>
-          {menu && menuMsg ? <div className="nx-menu cxm-focus-menu" role="menu" aria-label="Действия с сообщением">{menuBody}</div> : null}
+      {menu && (shot ? (
+        <BubbleFocus shot={shot} closing={Boolean(closing)} onClose={() => setMenu(null)} reactions={reactions}>
+          {panel}
         </BubbleFocus>
-      )}
-      {menu && menuMsg && !focus && (
-        <Menu anchor={menu.at} label="Действия с сообщением" onClose={() => setMenu(null)}>{menuBody}</Menu>
-      )}
-
-      {moreReact && (
-        <Menu anchor={moreReact.at} label="Выбор реакции" onClose={() => setMoreReact(null)}>
-          <ReactionPicker onReact={(emoji, source) => { pickReaction(moreReact.id, emoji, source ?? null); setMoreReact(null); }} />
+      ) : (
+        <Menu anchor={menu.at} label="Меню сообщения" onClose={() => setMenu(null)}
+          panelClass={menu.palette ? 'cxm-panels cxm-panels-wide' : 'cxm-panels'} closing={closing}>
+          {reactions}
+          {panel}
         </Menu>
-      )}
-
+      ))}
       {viewer && (
         <ImageViewer
           items={viewer.items}

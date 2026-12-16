@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { motion } from '../motion/chatMotion';
@@ -7,7 +7,8 @@ import { motion } from '../motion/chatMotion';
  * Ряд быстрых реакций в меню сообщения. Появление — той же «каплей», что в демо:
  * панель раскрывается из края, значки всплывают по очереди.
  */
-export function QuickReactions({ emojis, mine, origin, onPick, onMore }: {
+export function QuickReactions({ emojis, mine, origin, expanded, onPick, onMore }: {
+  expanded?: boolean;
   emojis: string[];
   mine: Set<string>;
   origin: string;
@@ -15,7 +16,7 @@ export function QuickReactions({ emojis, mine, origin, onPick, onMore }: {
   onMore: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
     const stop = motion.menu(el, {
@@ -26,7 +27,14 @@ export function QuickReactions({ emojis, mine, origin, onPick, onMore }: {
     return () => stop();
   }, [origin]);
   return (
-    <div ref={ref} className="cxm-quick" role="group" aria-label="Реакции">
+    <div ref={ref} className="cxm-quick" role="group" aria-label="Реакции"
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const items = [...e.currentTarget.querySelectorAll('button')];
+        const at = items.indexOf(e.target as HTMLButtonElement);
+        items[(at + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length]?.focus();
+      }}>
       {emojis.map((emoji) => (
         <button
           key={emoji}
@@ -41,7 +49,8 @@ export function QuickReactions({ emojis, mine, origin, onPick, onMore }: {
           <img src={getAppleEmojiUrl(emoji)} alt="" draggable={false} />
         </button>
       ))}
-      <button type="button" className="cxm-quick-btn cxm-quick-more" aria-label="Все эмодзи" title="Все эмодзи"
+      <button type="button" className="cxm-quick-btn cxm-quick-more" aria-expanded={Boolean(expanded)}
+        aria-label={expanded ? 'Назад к действиям' : 'Все эмодзи'} title={expanded ? 'Назад к действиям' : 'Все эмодзи'}
         onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onMore}>
         <Plus size={18} aria-hidden="true" />
       </button>

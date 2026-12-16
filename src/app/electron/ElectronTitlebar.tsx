@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import SharMark from '@/shared/ui/SharMark';
+import ConnectionBrand from './ConnectionBrand';
 import { useNavigate } from 'react-router';
 import { BellRing, Check, Copy, Minus, MoreVertical, PhoneCall, RefreshCw, RotateCw, Square, X } from 'lucide-react';
 import { CpuGlyph, RamGlyph, VramGlyph } from '@/shared/ui/HardwareGlyphs';
@@ -32,8 +32,6 @@ const WHEEL_ZOOM_KEY = 'nx:ctrl-wheel-zoom';
 const readWheelZoom = () => { try { return localStorage.getItem(WHEEL_ZOOM_KEY) === '1'; } catch { return false; } };
 
 interface CallIsland { state: string | null; callerName?: string }
-
-const CONNECTION_LABEL: Record<string, string> = { connecting: 'Подключаюсь…', closed: 'Нет связи — переподключаюсь' };
 
 export default function ElectronTitlebar() {
   const desk = typeof window !== 'undefined' ? window.sharDesktop : undefined;
@@ -151,15 +149,9 @@ export default function ElectronTitlebar() {
 
   if (!desk) return null;
 
-  const connection = CONNECTION_LABEL[status];
-
   return (
     <header id="shar-titlebar" className="electron-header-pill ntb">
-      <div className="ntb-brand" role="status" aria-live="polite">
-        <SharMark size={20} />
-        <span className="ntb-name">ШАР</span>
-        {connection && <span className="ntb-conn" data-state={status}>{connection}</span>}
-      </div>
+      <ConnectionBrand status={status} />
 
       {showSystemLoad && (
         <div
@@ -188,7 +180,7 @@ export default function ElectronTitlebar() {
         </div>
       )}
 
-      <button type="button" className="ntb-search" onClick={openSpotlight} title="Поиск по всему Шару — чаты, люди, документы, задачи, файлы, история (Ctrl+K)" aria-label="Поиск по Шару">
+      <button type="button" className="ntb-search" onClick={openSpotlight} title="Поиск по всему Шару — чаты, люди, документы, задачи, файлы, история (Ctrl+K)" aria-label="Поиск по Шару" aria-keyshortcuts="Control+k">
         <SearchIcon size={13} aria-hidden="true" />
         <span>Поиск по Шару</span>
         <kbd>Ctrl K</kbd>

@@ -1,5 +1,5 @@
 /**
- * Шар · Капля — микроанимации чата (модуль 6.3 Astra, перенесён в TypeScript без изменения кривых).
+ * Шар · Капля — микроанимации чата.
  * Время в миллисекундах, координаты в CSS-пикселях.
  *
  * surface/neck рисуют геометрию SVG-пузыря и перемычки; pose.* дают фазы по времени;
@@ -27,8 +27,6 @@ export interface MenuOptions {
 }
 
 export interface FlyOptions {
-  dir?: -1 | 1;
-  done?: () => void;
   startFill?: string;
   fill?: string;
 }
@@ -155,16 +153,21 @@ export function symbol(t: number, i: number, active = false) {
   return { s: u * (1 + 0.22 * hot), y: 6 * (1 - u) - 4 * hot, opacity: out(t, 12 + 13 * i, 100 + 13 * i) };
 }
 
+const FLIGHT_MS = 232;
+
 export function flight(t: number, x0: number, y0: number, x1: number, y1: number, dir: -1 | 1 = -1): Point & { angle: number; size: number; alpha: number; radius: number; lift: number; sink: number } {
-  const q = P(t, 0, 232);
+  const q = P(t, 0, FLIGHT_MS);
   const z = ease(q, 0, 1);
   const bow = 4 * z * (1 - z);
   const bend = Math.min(45, Math.abs(y1 - y0) * 0.24 + Math.abs(x1 - x0) * 0.09 + 5);
-  const dx = dir < 0 && x1 < x0 ? mix(x0, x1, out(q, 0, 1)) : mix(x0, x1, z);
+  const x = mix(x0, x1, z) + dir * bend * bow;
+  const y = mix(y0, y1, z) - Math.min(11, Math.abs(y1 - y0) * 0.14) * bow;
   return {
-    x: dx + dir * bend * bow, y: mix(y0, y1, z) - Math.min(11, Math.abs(y1 - y0) * 0.14) * bow,
-    angle: dir * 9 * Math.sin(q * tau), size: mix(31, 18, z) + 1.9 * bow, alpha: 1 - ease(t, 211, 256),
-    radius: mix(19, 12.5, z), lift: ease(t, 16, 112), sink: 1 - ease(t, 128, 201),
+    x, y, angle: dir * 9 * Math.sin(q * tau), size: mix(26, 18, z) + 2.5 * bow,
+    alpha: 1 - ease(t, 192, FLIGHT_MS), radius: mix(19, 12.5, z),
+    // Даже при выборе из дальнего угла палитры перемычки остаются короткими.
+    lift: Math.max(ease(t, 16, 112), ease(Math.hypot(x - x0, y - y0), 30, 58)),
+    sink: Math.max(1 - ease(t, 128, 201), ease(Math.hypot(x - x1, y - y1), 24, 48)),
   };
 }
 
@@ -203,6 +206,7 @@ function tween(el: HTMLElement, d: number, draw: (t: number) => void, finish: ()
   }
   function tick(t: number) {
     if (stopped) return;
+    if (!el.isConnected) { end(); return; }
     const dt = Math.max(0, Math.min(t - start, d));
     draw(dt);
     if (dt >= d) end(); else frame = requestAnimationFrame(tick);
@@ -341,14 +345,16 @@ export function pulse(el: HTMLElement, add = true): Stop {
   return tween(el, 258, (t) => { const f = reaction(t, add); el.style.transform = 'scale(' + f.size + ')'; }, restore);
 }
 
-/** Значок и цель — отдельные span или img. Данные и итоговую строку обновляет приложение. */
-export function fly(source: HTMLElement | null, target: HTMLElement | null, { dir, done, fill = '#334c75', startFill = '#373a4b' }: FlyOptions = {}): Stop {
-  if (!source || !target || !canMove()) { done?.(); return () => {}; }
-  const origin = center(source.getBoundingClientRect());
-  // Цель запоминаем один раз: getBoundingClientRect каждый кадр заставлял Safari
-  // пересчитывать раскладку и ронял плавность перелёта.
-  const end = center(target.getBoundingClientRect());
-  const ghost = source.cloneNode(true) as HTMLElement;
+/** Одна капля до самого приземления. Капсула уже занимает своё место в строке,
+ * но проявляется только тогда, когда летящий эмодзи передаёт ей изображение. */
+export function fly(source: Box, chip: HTMLElement, { fill = '#334c75', startFill = '#373a4b' }: FlyOptions = {}): Stop {
+  const icon = chip.querySelector<HTMLImageElement>('.cxm-reaction-emoji');
+  if (!icon || !canMove()) return () => {};
+  lanes.get(chip)?.();
+  const origin = center(source);
+  const target = icon.getBoundingClientRect();
+  const side = center(target).x < origin.x ? -1 : 1;
+  if (target.width < 2 || target.height < 2) return () => {};
   const skin = sheet(true);
   const pull = skin.path(startFill);
   const landing = skin.path(fill);
@@ -357,40 +363,44 @@ export function fly(source: HTMLElement | null, target: HTMLElement | null, { di
   const ink = document.createElementNS(ns, 'circle');
   ink.setAttribute('fill', fill);
   skin.svg.append(drop, ink);
-  ghost.removeAttribute('id');
+
+  const ghost = icon.cloneNode(false) as HTMLImageElement;
+  ghost.className = 'cxm-reaction-flight';
   ghost.setAttribute('aria-hidden', 'true');
-  ghost.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
   Object.assign(ghost.style, {
-    position: 'fixed', display: 'grid', placeItems: 'center', zIndex: '2147483600', left: '0', top: '0',
-    width: '26px', height: '26px', fontSize: '24px', margin: '0', padding: '0', pointerEvents: 'none',
-    opacity: '1', transformOrigin: 'center', transition: 'none',
-    willChange: 'transform, opacity', backfaceVisibility: 'hidden',
+    position: 'fixed', display: 'block', zIndex: '2147483600', left: '0', top: '0',
+    width: '26px', height: '26px', objectFit: 'contain', margin: '0', padding: '0', pointerEvents: 'none',
+    transformOrigin: 'center', transition: 'none', willChange: 'transform',
   });
   document.body.append(skin.svg, ghost);
-  const side = dir ?? (end.x < innerWidth / 2 ? -1 : 1);
-  let pullOn = true;
-  let landingOn = false;
-  return tween(ghost, 256, (t) => {
+  const restore = styleBag(chip, ['opacity']);
+  chip.dataset.flying = 'true';
+  let landed = false;
+  return tween(chip, FLIGHT_MS, (t) => {
+    // Строка может сместиться после пересчёта высоты ленты и при прокрутке.
+    const box = t === 0 ? target : icon.getBoundingClientRect();
+    const end = center(box);
     const f = flight(t, origin.x, origin.y, end.x, end.y, side);
-    const rad = f.radius;
-    if (f.lift < 0.999) pull.setAttribute('d', neck(origin.x, origin.y, 15, f.x, f.y, rad, f.lift));
-    else if (pullOn) { pullOn = false; pull.remove(); }
-    if (f.sink < 0.999) {
-      const d = neck(f.x, f.y, rad, end.x, end.y, 12, f.sink);
-      if (d) { landingOn = true; landing.setAttribute('d', d); }
-      else if (landingOn) { landingOn = false; landing.setAttribute('d', ''); }
+    pull.setAttribute('d', neck(origin.x, origin.y, 15, f.x, f.y, f.radius, f.lift));
+    landing.setAttribute('d', neck(f.x, f.y, f.radius, end.x, end.y, 12, f.sink));
+    for (const circle of [drop, ink]) {
+      circle.setAttribute('cx', String(f.x));
+      circle.setAttribute('cy', String(f.y));
+      circle.setAttribute('r', String(f.radius));
     }
-    drop.setAttribute('cx', String(f.x));
-    drop.setAttribute('cy', String(f.y));
-    drop.setAttribute('r', String(rad));
-    ink.setAttribute('cx', String(f.x));
-    ink.setAttribute('cy', String(f.y));
-    ink.setAttribute('r', String(rad));
     ink.style.opacity = String(ease(t, 58, 204));
     skin.svg.style.opacity = String(f.alpha);
-    ghost.style.transform = 'translate3d(' + (f.x - 13) + 'px,' + (f.y - 13) + 'px,0) rotate(' + f.angle + 'deg) scale(' + f.size / 26 + ')';
-    ghost.style.opacity = String(f.alpha);
-  }, () => { ghost.remove(); skin.svg.remove(); done?.(); });
+    const size = f.size + (box.width - 18) * ease(t, 130, FLIGHT_MS);
+    ghost.style.transform = `translate3d(${f.x - 13}px,${f.y - 13}px,0) rotate(${f.angle}deg) scale(${size / 26})`;
+    chip.style.opacity = String(1 - f.alpha);
+    landed = t >= FLIGHT_MS;
+  }, () => {
+    ghost.remove();
+    skin.svg.remove();
+    delete chip.dataset.flying;
+    restore();
+    if (landed) pulse(chip);
+  });
 }
 
 export const SharChatMotion = { enter, menu, pulse, fly, canMove, surface, neck, pose, math };

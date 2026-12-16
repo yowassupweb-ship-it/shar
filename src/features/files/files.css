@@ -656,6 +656,81 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
   .nf-view .nf-tools-round .nf-rbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
   .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover:not(:disabled) { background: var(--accent-fill-hover); }
 }
+@media (min-width: 760px) {
+  /* Компьютер / Electron: у шапки нет общей полосы-фона — пилюли парят поверх ленты файлов,
+     которая уходит под них при прокрутке; клики в промежутках между пилюлями проходят на файлы. */
+  .nf-view .nf-bar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+    padding-top: 6px;
+    border-bottom: 0; background: transparent; pointer-events: none;
+  }
+  .nf-view .nf-bar > .nf-left,
+  .nf-view .nf-bar .nf-search,
+  .nf-view .nf-bar .nf-tools { pointer-events: auto; }
+  /* Папки и файлы не прижимаются к парящим пилюлям: +10px воздуха сверху. */
+  .nf-view .nf-scroll { padding-top: calc(var(--space-2) + 10px); }
+  /* Затемнение за хедером, как в чате на телефоне: лежит поверх ленты, но под пилюлями,
+     гасит файлы, уходящие под шапку, и сходит на нет до контента ниже. */
+  .nf-view::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    z-index: 9;
+    height: 64px;
+    pointer-events: none;
+    background: linear-gradient(to bottom,
+      color-mix(in srgb, var(--bg-color) 86%, transparent) 0,
+      color-mix(in srgb, var(--bg-color) 64%, transparent) 22px,
+      color-mix(in srgb, var(--bg-color) 24%, transparent) 44px,
+      transparent 100%);
+  }
+  .nf-view .nf-bar .nf-section {
+    height: 40px; padding: 0 12px 0 14px; gap: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    color: var(--text-main);
+  }
+  @media (hover: hover) {
+    .nf-view .nf-bar .nf-section:hover { background: color-mix(in srgb, var(--text-main) 7%, var(--glass)); color: var(--text-main); }
+  }
+  .nf-view .nf-search {
+    height: 40px; min-height: 40px; padding: 0 12px 0 14px;
+    border: 0; border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .nf-view .nf-search:focus-within {
+    background: var(--glass);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 16%, transparent), var(--glass-shadow);
+  }
+  /* Все кнопки шапки — на одной общей парящей пилюле. */
+  .nf-view .nf-tools-round {
+    gap: 2px; padding: 3px; justify-self: end; width: fit-content;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .nf-view .nf-tools-round .nf-rbtn {
+    width: 38px; height: 38px; border: 0; border-radius: 50%;
+    background: transparent; box-shadow: none;
+    color: var(--text-main);
+  }
+  .nf-view .nf-tools-round .nf-rbtn-wide { width: auto; padding: 0 8px; gap: 4px; }
+  .nf-view .nf-tools-round .nf-rbtn[data-primary] {
+    background: var(--accent-fill); color: var(--on-accent, #fff);
+  }
+  @media (hover: hover) {
+    .nf-view .nf-tools-round .nf-rbtn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+    .nf-view .nf-tools-round .nf-rbtn[data-primary]:hover:not(:disabled) { background: var(--accent-fill-hover); }
+  }
+}
 @media (max-width: 759.98px) {
   .nf-view .nf-bar {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);

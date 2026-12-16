@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LAYOUT_QUERY } from '@/shared/layout/policy';
 import { lazyComponent } from '@/shared/ui/lazy';
-import {
-  BarChart3, FileText, Keyboard, Smile, X,
-} from 'lucide-react';
+import { Keyboard, Smile, X } from 'lucide-react';
+import { AttachmentMenu, AttachmentStrip } from './ComposerAttachments';
 import { ComposerAttach, ComposerMic, ComposerSend } from './composerIcons';
 import { captureSendOrigin } from './motion/chatMotion';
 import { DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
@@ -11,7 +10,7 @@ import { CoreContour } from '@/shared/ui/CoreIcon';
 import { Avatar } from '@/shared/ui/Avatar';
 import type { User } from '@/shared/types/chat';
 import { plural } from '@/shared/ui/format';
-import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
+import { askConfirm, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
 import { useLongPress } from '@/shared/ui/useLongPress';
 import ForwardSheet from './ForwardSheet';
@@ -42,7 +41,7 @@ const keyboardSwap = () => window.matchMedia(`${LAYOUT_QUERY.compact} and (point
  *
  *   [+]  ( текст…                 ☺ )  [🎤 | ↑]
  *
- * «+» — файлы и опрос; смайлик открывает боковую панель эмодзи и стикеров;
+ * Скрепка открывает источники вложений и действия, смайлик — панель эмодзи и стикеров.
  * справа микрофон, пока поле пустое, и синяя стрелка, когда есть что
  * отправить. Файлы можно вставить из буфера или перетащить — они встают
  * превью над полем, текст уходит подписью.
@@ -82,7 +81,6 @@ export default function Composer({ chatId, readOnly }: { chatId: string; readOnl
   const sendHold = useLongPress((x, y) => openLater({ x, y }));
   const ref = useRef<RichInputHandle>(null);
   const sendBtnRef = useRef<HTMLButtonElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 
   useEffect(() => {
@@ -138,12 +136,6 @@ ${d.text}` : d.text));
     window.addEventListener('nx:insert-text', onInsert);
     return () => window.removeEventListener('nx:insert-text', onInsert);
   }, [chatId, readOnly, editingId]);
-
-  const previews = useMemo(() => files.map((f) => ({
-    file: f,
-    url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null,
-  })), [files]);
-  useEffect(() => () => { previews.forEach((p) => p.url && URL.revokeObjectURL(p.url)); }, [previews]);
 
   if (readOnly) return null;
 
@@ -396,8 +388,8 @@ ${d.text}` : d.text));
       data-dragging={dragging ? 'true' : undefined}
       onSubmit={(e) => { e.preventDefault(); submit(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); if (!editing) addFiles(e.dataTransfer.files); }}
     >
       <TypingLine chatId={chatId} />
       <ScheduledBar chatId={chatId} />
@@ -427,19 +419,7 @@ ${d.text}` : d.text));
           ))}
         </div>
       )}
-      {files.length > 0 && (
-        <div className="cxc-files" aria-label="Вложения к отправке">
-          {previews.map((p, i) => (
-            <span key={i} className="cxc-file">
-              {p.url ? <img src={p.url} alt="" /> : <span className="cxc-file-doc"><FileText size={18} /><span>{p.file.name}</span></span>}
-              <button type="button" className="cxc-file-x" onClick={() => setFiles((f) => f.filter((_, j) => j !== i))} aria-label={`Убрать ${p.file.name}`}>
-                <X size={12} strokeWidth={3} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
+      {!editing && files.length > 0 && <AttachmentStrip files={files} onChange={setFiles} />}
       {recording ? (
         <VoiceRecorder chatId={chatId} onDone={() => setRecording(false)} />
       ) : (
@@ -478,7 +458,7 @@ ${d.text}` : d.text));
                 setMentionIndex(0);
                 if (!editing) notifyTyping(chatId, value.trim().length > 0);
               }}
-              onPasteFiles={addFiles}
+              onPasteFiles={editing ? undefined : addFiles}
               onKeyDown={(e) => {
                 if (mentionOpen && !e.nativeEvent.isComposing) {
                   if (e.key === 'ArrowDown') {
@@ -558,23 +538,11 @@ ${d.text}` : d.text));
         </div>
       )}
 
-      <input
-        ref={fileInput}
-        type="file"
-        multiple
-        hidden
-        onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+      <AttachmentMenu anchor={plusAnchor} limit={MAX_FILES - files.length} mobile={coarse}
+        onClose={() => setPlusAnchor(null)} onAdd={addFiles}
+        onPoll={chat && isGroupChat(chat) ? () => setPollOpen(true) : undefined}
+        onSchedule={canLater ? () => setLaterPick(true) : undefined}
       />
-
-      {plusAnchor && (
-        <Menu anchor={plusAnchor} label="Прикрепить" compact onClose={() => setPlusAnchor(null)}>
-          <MenuItem icon={<ComposerAttach size={18} />} onSelect={() => { setPlusAnchor(null); fileInput.current?.click(); }}>Фото или файл</MenuItem>
-          {chat && isGroupChat(chat) && (
-            <MenuItem icon={<BarChart3 size={18} />} onSelect={() => { setPlusAnchor(null); setPollOpen(true); }}>Опрос</MenuItem>
-          )}
-        </Menu>
-      )}
-
       {laterMenu && (
         <ScheduleMenu
           anchor={laterMenu}

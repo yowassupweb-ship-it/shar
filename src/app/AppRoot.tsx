@@ -35,6 +35,7 @@ import { closeCorePanel, setCorePanelThread, toggleCorePanel, useCorePanel } fro
 import { setAgentAvailable } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
 import { installMotionTrigger } from '@/shared/motion/sharMotion';
+import { installSlidingSegments } from '@/shared/ui/slidingSegments';
 
 /**
  * Корень Шара v2 — живёт над всеми разделами и не пересоздаётся при переходе
@@ -76,6 +77,7 @@ function Workspace({ me }: { me: User }) {
   const navigate = useNavigate();
   // Запоминаем кнопку/строку, из которой открыли окно: из неё окно и раскрывается.
   useEffect(() => { installMotionTrigger(); }, []);
+  useEffect(() => installSlidingSegments(), []);
   const section = sectionFor(pathname);
   const chatFrame = useSyncExternalStore(subscribeChatFrame, chatFrameOpen, () => false);
   const [opts, setOpts] = useState<ShellOptions>({});

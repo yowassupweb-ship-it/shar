@@ -120,7 +120,7 @@ function hrefOf(url: string): string {
 }
 
 /** Текст с эмодзи, подсветкой поиска и ссылками — в том числе без `https://`. */
-function linkify(text: string, query: string, key: string, mentions?: string[]): ReactNode {
+function linkify(text: string, query: string, key: string, mentions?: MentionInfo[]): ReactNode {
   const links = scanLinks(text);
   if (!links.length) return highlight(text, query, key, mentions);
   const out: ReactNode[] = [];
@@ -141,14 +141,20 @@ function linkify(text: string, query: string, key: string, mentions?: string[]):
 const MENTION_BEFORE = '(?<![\\p{L}\\p{N}_])';
 const MENTION_AFTER = '(?![\\p{L}\\p{N}_])';
 
-/** Текст с эмодзи Apple и подсвеченными @упоминаниями.
+export type MentionInfo = { id?: string; name: string; avatar?: string };
+
+/** Текст с эмодзи Apple и @упоминаниями в рамке с аватаркой и именем.
  *  Имена из метаданных сообщения (могут быть с пробелами) идут первыми и
  *  сортируются от длинных к коротким; одиночные @токены (ручной ввод, старые
  *  сообщения) подсвечиваются тем же проходом. */
-function renderEmojiWithMentions(text: string, key: string, mentionNames?: string[]): ReactNode {
+function renderEmojiWithMentions(text: string, key: string, mentions?: MentionInfo[]): ReactNode {
   const out: ReactNode[] = [];
-  const names = Array.from(new Set((mentionNames || []).map((name) => name.trim()).filter(Boolean)))
-    .sort((a, b) => b.length - a.length);
+  const byName = new Map<string, MentionInfo>();
+  for (const info of mentions || []) {
+    const name = info.name.trim();
+    if (name && !byName.has(name)) byName.set(name, { ...info, name });
+  }
+  const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
   const alternatives = names.map((name) => `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${MENTION_AFTER}`);
   alternatives.push('@[\\p{L}\\p{N}_.-]{1,64}');
   const re = new RegExp(`${MENTION_BEFORE}(?:${alternatives.join('|')})`, 'gu');
@@ -160,8 +166,19 @@ function renderEmojiWithMentions(text: string, key: string, mentionNames?: strin
       out.push(<Fragment key={`${key}-t${part}`}>{renderTextWithEmoji(text.slice(last, m.index), `${key}-t${part}`, '1.15em')}</Fragment>);
       part += 1;
     }
-    out.push(<span key={`${key}-u${part}`} className="cxm-mention">{m[0]}</span>);
-    last = m.index + m[0].length;
+    const raw = m[0];
+    const info = byName.get(raw.slice(1));
+    out.push(
+      <span key={`${key}-u${part}`} className="cxm-mention">
+        {info && (
+          <span className="cxm-mention-avatar">
+            <Avatar name={info.name} seed={info.id || info.name} src={info.avatar} person size={18} />
+          </span>
+        )}
+        <span className="cxm-mention-name">{raw}</span>
+      </span>,
+    );
+    last = m.index + raw.length;
     part += 1;
   }
   if (last < text.length) {
@@ -170,7 +187,7 @@ function renderEmojiWithMentions(text: string, key: string, mentionNames?: strin
   return out;
 }
 
-function highlight(text: string, query: string, key: string, mentions?: string[]): ReactNode {
+function highlight(text: string, query: string, key: string, mentions?: MentionInfo[]): ReactNode {
   const q = query.trim();
   if (!q) return renderEmojiWithMentions(text, key, mentions);
   const re = new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
@@ -190,7 +207,7 @@ function highlight(text: string, query: string, key: string, mentions?: string[]
 /** Есть ли в тексте разметка — иначе обходимся быстрым путём без парсера. */
 const MD_HINT = /(\*\*|__|~~|`|^\s{0,3}#{1,6}\s|^\s{0,3}>|^\s{0,3}[-*+]\s|^\s{0,3}\d+[.)]\s|\[[^\]]+\]\([^)]+\)|^\s*\|.*\|\s*$|(^|\s)[*_][^\s*_][^*_\n]*[*_](?=\s|$|[.,!?]))/m;
 
-function mapText(children: ReactNode, query: string, key: string, mentions?: string[]): ReactNode {
+function mapText(children: ReactNode, query: string, key: string, mentions?: MentionInfo[]): ReactNode {
   if (typeof children === 'string') return linkify(children, query, key, mentions);
   if (Array.isArray(children)) return children.map((c, i) => (typeof c === 'string' ? <Fragment key={i}>{linkify(c, query, `${key}-${i}`, mentions)}</Fragment> : c));
   return children;
@@ -206,7 +223,7 @@ function openLink(e: React.MouseEvent, href?: string) {
   }
 }
 
-function mdComponents(query: string, id: string, mentions?: string[]): Components {
+function mdComponents(query: string, id: string, mentions?: MentionInfo[]): Components {
   const t = (tag: string) => function Wrapped({ children }: { children?: ReactNode }) {
     const Tag = tag as 'p';
     return <Tag>{mapText(children, query, `${id}-${tag}`, mentions)}</Tag>;
@@ -228,7 +245,7 @@ function mdComponents(query: string, id: string, mentions?: string[]): Component
 
 const MD_PLUGINS = [remarkGfm, remarkBreaks];
 
-export const RichText = memo(function RichText({ text, query = '', id, mentions }: { text: string; query?: string; id: string; mentions?: string[] }) {
+export const RichText = memo(function RichText({ text, query = '', id, mentions }: { text: string; query?: string; id: string; mentions?: MentionInfo[] }) {
   if (MD_HINT.test(text)) {
     return (
       <div className="cxm-md">

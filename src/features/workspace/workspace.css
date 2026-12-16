@@ -55,6 +55,7 @@
   min-height: 0;
   padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-3) 0;
   border-right: 1px solid var(--border-color);
+  background: var(--bg-color);
 }
 .nws-list-head { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
 .nws-list-head h1 { flex: 1; margin: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; }

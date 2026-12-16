@@ -573,6 +573,8 @@ html.nx-locked body {
    место делится между ними; активная — приподнятая пилюля. Без прокрутки:
    прокручиваемый контейнер обрезал бы тень активной вкладки. */
 .nx-segment {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: auto;
@@ -580,6 +582,30 @@ html.nx-locked body {
   padding: 3px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--text-main) 7%, transparent);
+}
+.nx-segment > * { position: relative; z-index: 1; }
+/* Общая подложка активного пункта: перетекает между вкладками (координаты задаёт slidingSegments). */
+.nx-segment::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: var(--seg-w, 0px);
+  height: var(--seg-h, 0px);
+  border-radius: var(--seg-r, var(--radius-pill));
+  background: var(--seg-bg, var(--bg-raised));
+  box-shadow: var(--seg-shadow, 0 0 0 0.5px var(--border-color), var(--chin-shadow));
+  opacity: var(--seg-o, 0);
+  transform: translate3d(var(--seg-x, 0px), var(--seg-y, 0px), 0);
+  pointer-events: none;
+  will-change: transform, width, height;
+}
+.nx-segment[data-seg-ready="true"]::before {
+  transition: transform .34s cubic-bezier(.25, .9, .3, 1), width .34s cubic-bezier(.25, .9, .3, 1), height .34s cubic-bezier(.25, .9, .3, 1), opacity .18s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nx-segment[data-seg-ready="true"]::before { transition: none; }
 }
 .nx-segment button {
   display: inline-flex;
@@ -601,11 +627,23 @@ html.nx-locked body {
   --press: none;
 }
 @media (hover: hover) { .nx-segment button:hover { color: var(--text-main); } }
-.nx-segment button[aria-pressed="true"] {
+.nx-segment button[aria-pressed="true"],
+.nx-segment button[aria-selected="true"],
+.nx-segment button[aria-checked="true"] {
   background: var(--bg-raised);
   color: var(--text-main);
   font-weight: var(--weight-semibold);
   box-shadow: 0 0 0 0.5px var(--border-color), var(--chin-shadow);
+}
+/* Когда подложка уже скользит отдельным слоем, у кнопок остаётся только текст. */
+.nx-segment[data-seg-ready="true"] > button {
+  --btn-transition: color var(--duration-fast) var(--ease-out);
+}
+.nx-segment[data-seg-ready="true"] > button[aria-pressed="true"],
+.nx-segment[data-seg-ready="true"] > button[aria-selected="true"],
+.nx-segment[data-seg-ready="true"] > button[aria-checked="true"] {
+  background: transparent;
+  box-shadow: none;
 }
 
 /* ── Граница между панелями (Splitter) ────────────────────────────────── */
@@ -1021,12 +1059,13 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nx input[type="search"]::-webkit-search-decoration { display: none; -webkit-appearance: none; }
 
 /* ── Поиск (ui/SearchField) — одно поле на все разделы: без подложки и рамки,
+   скруглённая форма для мест со своей заливкой (поиск в шапке списка чатов),
    спокойный фокус, 16px на телефоне — iOS не приближает страницу. ── */
 .nx-search {
   min-height: 38px;
   padding: 0 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-pill);
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
@@ -1048,7 +1087,8 @@ html:not(.dark) .nx-mark-glyph { background: #4b9bf0; }
 .nx-search-clear { flex: none; width: 22px; height: 22px; margin-right: -6px; color: var(--text-main); opacity: 1; }
 @media (hover: hover) { .nx-search-clear:hover { color: var(--text-main); } }
 @media (max-width: 759.98px) {
-  .nx-search { min-height: 44px; }
+  .nx-search { min-height: 44px; border: 0; background: transparent; }
+  .nx-search:focus-within { background: transparent; box-shadow: none; }
   .nx-search > svg { flex: none; width: 20px; height: 20px; }
   .nx-search input { font-size: 16px; }
 }

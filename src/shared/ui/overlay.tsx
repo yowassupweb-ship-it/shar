@@ -31,9 +31,10 @@ function useRestoreFocus() {
 
 const escapeHandlers: Array<() => void> = [];
 
-function useEscape(onClose: () => void) {
+export function useEscape(onClose: () => void, disabled = false) {
   const close = useEffectEvent(onClose);
   useEffect(() => {
+    if (disabled) return;
     const dismiss = () => close();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || escapeHandlers.at(-1) !== dismiss) return;
@@ -47,7 +48,7 @@ function useEscape(onClose: () => void) {
       document.removeEventListener('keydown', onKey, true);
       escapeHandlers.splice(escapeHandlers.indexOf(dismiss), 1);
     };
-  }, []);
+  }, [disabled]);
 }
 
 /** Закрытие по затемнению: только если и нажали, и отпустили на нём самом.
@@ -65,8 +66,11 @@ function scrimDismiss(onClose: () => void) {
 export type MenuAnchor = { x: number; y: number } | { element: HTMLElement; align?: 'start' | 'end'; side?: 'below' | 'above'; compactBelow?: boolean };
 
 /** Меню у точки (контекстное) или у кнопки. Пункты — `.nx-menu-item`. */
-export function Menu({ anchor, onClose, label, children, compact, minWidth, width, tall, search, flushRect, flushGap }: {
+export function Menu({ anchor, onClose, label, children, compact, minWidth, width, tall, search, flushRect, flushGap, panelClass, closing }: {
   anchor: MenuAnchor; onClose: () => void; label: string; children: ReactNode;
+  /** Для группы панелей позиционируем общий контейнер. Каждая панель рисует свой фон и появление. */
+  panelClass?: string;
+  closing?: boolean;
   search?: { label: string; value: string; onChange: (value: string) => void };
   /** Высокое меню (календарь с временем): не режется на 440px, прокручивается только когда не влезает в окно. */
   tall?: boolean;
@@ -84,7 +88,7 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
   const hasSearch = Boolean(search);
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', top: 0, left: 0, ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}) });
   useRestoreFocus();
-  useEscape(onClose);
+  useEscape(onClose, closing);
 
   // Позиция считается по реальному размеру меню и не выходит за экран.
   useLayoutEffect(() => {
@@ -101,7 +105,11 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       if (widest > 0) el.style.width = `${Math.ceil(widest + pad) + 9}px`;
     }
     const margin = 8;
-    const { width, height } = el.getBoundingClientRect();
+    // У панели со своим появлением transform уже действует в первом кадре.
+    // Позицию рассчитываем по окончательному размеру, до масштабирования.
+    const { width, height } = panelClass
+      ? { width: el.offsetWidth, height: el.offsetHeight }
+      : el.getBoundingClientRect();
     // Видимая часть, а не окно: на телефоне низ окна закрыт клавиатурой.
     const box = visibleBox();
     const vw = box.width;
@@ -194,7 +202,11 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       x = anchor.x;
       y = anchor.y;
       if (x + width > vw - margin) { x -= width; origin = 'top right'; }
-      if (y + height > vh - margin) { y -= height; origin = origin.replace('top', 'bottom'); }
+      if (y + height > vh - margin && (!panelClass || y - top > vh - margin - y)) {
+        y -= height;
+        origin = origin.replace('top', 'bottom');
+      }
+      if (panelClass) y += origin.startsWith('bottom') ? -5 : 5;
       if (height > vh - margin - top) maxHeight = vh - margin - top;
     }
     const h = Math.min(height, maxHeight ?? height);
@@ -202,17 +214,18 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
     y = Math.max(top, Math.min(y, vh - h - margin));
     setStyle({
       top: snap(y), left: snap(x), ...(minWidth ? { minWidth } : {}), ...(width ? { width } : {}), ['--origin' as string]: origin,
-      ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: 'auto' } : {}),
+      ...(maxHeight !== undefined ? { maxHeight: Math.floor(maxHeight), overflowY: panelClass ? 'visible' : 'auto' } : {}),
     });
-  }, [anchor, compact, minWidth, width, flushRect, flushGap]);
+  }, [anchor, compact, minWidth, width, flushRect, flushGap, panelClass]);
 
   useLayoutEffect(() => {
     if (style.visibility !== 'hidden') {
       ref.current?.querySelector<HTMLElement>(hasSearch ? '.nx-menu-search input' : '.nx-menu-item:not(:disabled)')?.focus({ preventScroll: true });
     }
-  }, [anchor, hasSearch, style.visibility]);
+  }, [anchor, hasSearch, style.visibility, panelClass]);
 
   useEffect(() => {
+    if (closing) return;
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (ref.current?.contains(target)) return;
@@ -240,7 +253,7 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       window.removeEventListener('resize', onClose);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [onClose, anchor]);
+  }, [onClose, anchor, closing]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const inSearch = e.target instanceof HTMLInputElement;
@@ -264,17 +277,28 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
 
   // Появление меню — «Отклик»: пружина, лёгкий подъём и поочерёдные строки.
   useLayoutEffect(() => {
-    if (style.visibility === 'hidden') return undefined;
+    if (style.visibility === 'hidden' || panelClass) return undefined;
     const el = ref.current;
     if (!el) return undefined;
     el.hidden = true;
     const pop = SharMotion.popover(el);
     pop.show();
     return () => pop.destroy();
-  }, [style.visibility]);
+  }, [style.visibility, panelClass]);
 
   const root = overlayRoot();
   if (!root) return null;
+  if (panelClass) {
+    const origin = (style as CSSProperties & { '--origin'?: string })['--origin'];
+    return createPortal(
+      <div ref={ref} className={panelClass} style={style} role="group" aria-label={label}
+        data-align={origin?.endsWith('right') ? 'end' : 'start'}
+        data-side={origin?.startsWith('bottom') ? 'above' : 'below'}
+        data-closing={closing || undefined} inert={closing} onKeyDown={onKeyDown}>
+        {children}
+      </div>, root,
+    );
+  }
   return createPortal(
     <div ref={ref} className="nx-menu" data-motion-popover="true" data-size={compact ? 'compact' : undefined} data-tall={tall ? 'true' : undefined} role={search ? 'dialog' : 'menu'} aria-label={label} style={style} onKeyDown={onKeyDown}>
       {search ? <>

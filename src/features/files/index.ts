@@ -3,7 +3,7 @@
 // Сам раздел грузится отдельно (FilesScreen).
 export { useAttachmentMenu, type AttachmentFile } from './AttachmentMenu';
 export { FileGlyph } from './FileGlyph';
-export { kindOf, prefetchFolder, loadFolder, loadTreeFolder, getFile, type CloudFile, type CloudFolder } from './api';
+export { kindOf, fmtBytes, fileUrl, prefetchFolder, loadFolder, loadTreeFolder, getFile, type CloudFile, type CloudFolder } from './api';
 
 /** Прогреть код раздела к первому открытию: сам экран грузится лениво, как и маршрут. */
 export function preloadFilesScreen() {

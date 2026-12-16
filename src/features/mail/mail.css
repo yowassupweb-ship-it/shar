@@ -69,7 +69,7 @@
 .nmb-error span { flex: 1 1 140px; }
 
 /* ── Список ───────────────────────────────────────────────────────────── */
-.nml { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-panel); border-right: 1px solid var(--border-color); }
+.nml { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-color); border-right: 1px solid var(--border-color); }
 .nml-head { display: grid; gap: var(--space-2); flex: none; padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-3) var(--space-2); }
 .nml-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-1); }
 .nml-title h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); letter-spacing: -0.01em; white-space: nowrap; }
@@ -85,7 +85,7 @@
 .nml-skel { align-items: center; pointer-events: none; }
 .nml-skel-face { flex: none; width: 44px; height: 44px; border-radius: var(--radius-pill); }
 .nml-skel-lines { display: grid; gap: 8px; flex: 1; min-width: 0; }
-.nml-list .nml-skel:hover, .nml-list .nml-skel:active { background: var(--surface-panel); }
+.nml-list .nml-skel:hover, .nml-list .nml-skel:active { background: transparent; }
 
 /* Скелет открывающегося письма: та же геометрия, что у настоящего, — без прыжка и спиннера. */
 .nmr-skel { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
@@ -123,16 +123,16 @@
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
   border: 0;
   border-radius: var(--radius-lg);
-  background: var(--surface-panel);
+  background: transparent;
   color: var(--text-main);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 /* Как список чатов: приглушённое выделение, без ярко-синей заливки и линеек. */
-@media (hover: hover) { .nml-row:hover { background: color-mix(in srgb, var(--text-main) 5%, var(--surface-panel)); } }
-.nml-row:active { background: color-mix(in srgb, var(--text-main) 8%, var(--surface-panel)); }
-.nml-row[aria-current="true"] { background: color-mix(in srgb, var(--accent-fill) 17%, var(--surface-panel)); }
+@media (hover: hover) { .nml-row:hover { background: color-mix(in srgb, var(--text-main) 5%, transparent); } }
+.nml-row:active { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+.nml-row[aria-current="true"] { background: color-mix(in srgb, var(--accent-fill) 17%, transparent); }
 .nml-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-color) 60%, transparent); }
 .nml-face { position: relative; flex: none; margin-top: 2px; }
 .nml-dot {
@@ -143,7 +143,7 @@
   height: 11px;
   border-radius: var(--radius-pill);
   background: var(--accent-color);
-  box-shadow: 0 0 0 2px var(--surface-panel);
+  box-shadow: 0 0 0 2px var(--bg-color);
 }
 /* Колонка — minmax(0, 1fr): иначе длинная тема в одну строку растягивала её за край списка и выталкивала дату. */
 .nml-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; flex: 1; min-width: 0; }
