@@ -285,22 +285,66 @@ test('DeepSeek: пустой обрезанный ответ — ошибка, �
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-test('DeepSeek: неудачный ход остаётся в истории и «Продолжай» продолжает ту же задачу', async () => {
+test('DeepSeek: ошибка API сохраняет вопрос в истории и «Продолжай» продолжает задачу', async () => {
   const bodies = [];
-  let stage = 'rounds';
+  let stage = 'error';
+  let first = true;
   const api = await listen(async (req, res) => {
     const body = JSON.parse(await readBody(req));
     bodies.push(body);
-    if (stage === 'rounds') {
-      const n = bodies.length;
+    if (stage === 'error') {
+      if (first) {
+        first = false;
+        sse(res, [
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_err', type: 'function',
+            function: { name: 'read_item', arguments: '{"id":"103"}' } }] }, finish_reason: null }] },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ]);
+        return;
+      }
+      res.writeHead(402, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Insufficient Balance' } }));
+      return;
+    }
+    textStream(res, 'Продолжаю разбор маршрутов.');
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const job = { id: 'job-6', provider: 'deepseek', userId: 'u1', threadId: 't6', apiKey: 'sk-test', model: 'deepseek-chat',
+    effort: 'low', prompt: 'Найди все маршруты в корп таблице, которые ещё не прогнаны', system: 'Ты агент.' };
+  await assert.rejects(
+    () => runDeepSeek(job, { base }, '', { send: async () => undefined }, { child: null, stopped: false, kill() {} }),
+    /деньги|DeepSeek/,
+  );
+  stage = 'text';
+  const before = bodies.length;
+  const next = await runDeepSeek({ ...job, id: 'job-7', prompt: 'Продолжай' }, { base }, '',
+    { send: async () => undefined }, { child: null, stopped: false, kill() {} });
+  api.server.close();
+  assert.equal(next.text, 'Продолжаю разбор маршрутов.');
+  const messages = bodies[before].messages;
+  assert.ok(messages.some((m) => m.role === 'user' && m.content.includes('Найди все маршруты')));
+  assert.ok(messages.some((m) => m.role === 'assistant' && m.content.includes('Ошибка:')));
+  assert.equal(messages.at(-1).content, 'Продолжай');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: число раундов не ограничено — длинная задача доходит до ответа', async () => {
+  const rounds = 70;
+  let calls = 0;
+  const api = await listen(async (req, res) => {
+    await readBody(req);
+    calls += 1;
+    if (calls <= rounds) {
       sse(res, [
-        { choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${n}`, type: 'function',
-          function: { name: 'read_item', arguments: JSON.stringify({ id: '103', offset: n }) } }] }, finish_reason: null }] },
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${calls}`, type: 'function',
+          function: { name: 'read_item', arguments: JSON.stringify({ id: '103', offset: calls }) } }] }, finish_reason: null }] },
         { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
       ]);
       return;
     }
-    textStream(res, 'Продолжаю разбор маршрутов.');
+    textStream(res, 'Готово после долгой работы.');
   });
   const mcp = await listen(async (req, res) => {
     const body = JSON.parse(await readBody(req));
@@ -320,24 +364,20 @@ test('DeepSeek: неудачный ход остаётся в истории и 
   process.env.SHAR_DEEPSEEK_API = api.url;
   const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
-  const job = { id: 'job-6', provider: 'deepseek', userId: 'u1', threadId: 't6', apiKey: 'sk-test', model: 'deepseek-chat',
-    effort: 'low', prompt: 'Найди все маршруты в корп таблице, которые ещё не прогнаны', system: 'Ты агент.',
-    mcp: { url: mcp.url, token: 'test' } };
-  const failed = await runDeepSeek(job, { base }, '', { send: async () => undefined }, { child: null, stopped: false, kill() {} });
-  assert.equal(failed.text, '');
-  assert.match(failed.failure, /12 раундов/);
-  assert.equal(failed.work.turns, 12);
-  stage = 'text';
-  const before = bodies.length;
-  const next = await runDeepSeek({ ...job, id: 'job-7', prompt: 'Продолжай', effort: 'low' }, { base }, '',
-    { send: async () => undefined }, { child: null, stopped: false, kill() {} });
+  const state = await runDeepSeek(
+    { id: 'job-long', provider: 'deepseek', userId: 'u1', threadId: 't-long', apiKey: 'sk-test', model: 'deepseek-flash',
+      effort: 'high', prompt: 'Долгая задача', system: 'Ты агент.', mcp: { url: mcp.url, token: 'test' } },
+    { base },
+    '',
+    { send: async () => undefined },
+    { child: null, stopped: false, kill() {} },
+  );
   api.server.close();
   mcp.server.close();
-  assert.equal(next.text, 'Продолжаю разбор маршрутов.');
-  const messages = bodies[before].messages;
-  assert.ok(messages.some((m) => m.role === 'user' && m.content.includes('Найди все маршруты')));
-  assert.ok(messages.some((m) => m.role === 'assistant' && m.content.includes('12 раундов')));
-  assert.equal(messages.at(-1).content, 'Продолжай');
+  assert.equal(calls, rounds + 1);
+  assert.equal(state.text, 'Готово после долгой работы.');
+  assert.equal(state.failure, '');
+  assert.equal(state.work.turns, rounds + 1);
   fs.rmSync(base, { recursive: true, force: true });
 });
 

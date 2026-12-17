@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.7"; // 1.5.7 — DeepSeek: запас вывода на рассуждение, продолжение обрезанного ответа, история неудачных ходов и раунды по нагрузке; 1.5.6 — Codex пишет SVG в «Готовые картинки» (workspace-write)
+const VERSION = "1.5.8"; // 1.5.8 — DeepSeek без ограничения числа раундов (только страж повторов и таймаут); 1.5.7 — запас вывода на рассуждение, продолжение обрезанного ответа и история неудачных ходов
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -1563,11 +1563,9 @@ function runGemini(job, dirs, resumeId, report, entry) {
 // Ключ человека приходит в задаче (job.apiKey) и живёт только в памяти этого запроса: на диск не пишем, в журнал не печатаем.
 
 const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
-// Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. Предел — от
-// зацикливания: страж (trackRepeat) ловит только одинаковые вызовы, а разные по кругу он не остановит. Выбранная
-// нагрузка меняет и предел: «тщательно» — для долгих задач вроде разбора таблиц и подготовки документов.
-const DEEPSEEK_ROUNDS = { low: 12, medium: 32, high: 64 };
-const DEEPSEEK_DEFAULT_ROUNDS = 32;
+// Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. От зацикливания
+// стоят страж одинаковых вызовов (trackRepeat) и общий таймаут задачи; отдельного предела числа раундов нет, чтобы
+// долгие задачи вроде разбора таблиц и подготовки документов не обрывались посередине.
 // Рассуждающие модели DeepSeek делят max_tokens между рассуждением и ответом. 8192 — предел ответа deepseek-chat;
 // flash/reasoner/v4 на длинной задаче тратят больше на «ход мысли», и при 8192 ответ обрывался пустым.
 const DEEPSEEK_CHAT_MAX_TOKENS = 8192;
@@ -1580,10 +1578,6 @@ const DEEPSEEK_HISTORY_CHARS = 60_000;
 // Результат инструмента модели отдаём целиком (документ читается весь), а в ленту — выжимку MAX_STEP_OUTPUT:
 // у CLI-агентов модель тоже получает полный результат, обрезается только показ человеку.
 const DEEPSEEK_TOOL_CHARS = 40_000;
-
-function deepseekRounds(job) {
-  return DEEPSEEK_ROUNDS[String(job?.effort || "").toLowerCase()] || DEEPSEEK_DEFAULT_ROUNDS;
-}
 
 function deepseekMaxTokens(model) {
   return String(model || "").toLowerCase() === "deepseek-chat" ? DEEPSEEK_CHAT_MAX_TOKENS : DEEPSEEK_REASONING_MAX_TOKENS;
@@ -1981,12 +1975,10 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     const messages = [{ role: "system", content: deepseekSystem(job, toolsOn ? DEEPSEEK_TOOLS.ready : DEEPSEEK_TOOLS.none) },
       ...history.map((m) => ({ role: m.role, content: m.content })), { role: "user", content: prompt }];
     const totals = { input: 0, cached: 0, output: 0, thinking: 0, context: 0 };
-    const maxRounds = deepseekRounds(job);
     let rounds = 0;
-    let finished = false;
     let continuations = 0;
     let answerPrefix = "";
-    while (rounds < maxRounds) {
+    for (;;) {
       if (entry.stopped || state.failure) break;
       rounds += 1;
       state.partial = ""; // текст этого раунда (прошлый уже лёг шагом в ленту)
@@ -2039,7 +2031,6 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
           state.text = combined.trim();
           if (state.text) {
             report.send({ type: "progress", phase: "ответ обрезан по лимиту" });
-            finished = true;
             break;
           }
           state.failure = "DeepSeek не смог написать ответ: весь лимит вывода ушёл на рассуждение. Попробуйте ещё раз или выберите «Обычно» вместо «Тщательно».";
@@ -2050,7 +2041,6 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
           state.failure = "DeepSeek вернул пустой ответ — попробуйте ещё раз.";
           break;
         }
-        finished = true;
         break;
       }
       if (String(turn.text || "").trim()) addStep(state, { kind: "text", text: clip(turn.text.trim(), MAX_STEP_TEXT) }, report);
@@ -2117,9 +2107,6 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
       for (const { call, output } of done) {
         messages.push({ role: "tool", tool_call_id: call.id, content: clip(output || "(пусто)", DEEPSEEK_TOOL_CHARS) });
       }
-    }
-    if (!finished && !state.failure && !entry.stopped) {
-      state.failure = `DeepSeek не закончил ответ за ${maxRounds} раундов — остановлен. Напишите «Продолжай», чтобы он продолжил.`;
     }
     state.contextTokens = totals.context;
     state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
