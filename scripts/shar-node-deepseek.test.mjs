@@ -381,6 +381,67 @@ test('DeepSeek: число раундов не ограничено — длин
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('DeepSeek: оборванное соединение повторяет раунд и получает ответ', async () => {
+  let calls = 0;
+  const api = await listen(async (req, res) => {
+    await readBody(req);
+    calls += 1;
+    if (calls === 1) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"Начало..."},"finish_reason":null}]}\n\n');
+      res.destroy();
+      return;
+    }
+    textStream(res, 'Ответ после повтора.');
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const phases = [];
+  const state = await runDeepSeek(
+    { id: 'job-retry', provider: 'deepseek', userId: 'u1', threadId: 't-retry', apiKey: 'sk-test', model: 'deepseek-chat',
+      prompt: 'Ответь', system: 'Ты агент.' },
+    { base },
+    '',
+    { send: async (event) => { if (event.phase) phases.push(event.phase); } },
+    { child: null, stopped: false, kill() {} },
+  );
+  api.server.close();
+  assert.equal(calls, 2);
+  assert.equal(state.text, 'Ответ после повтора.');
+  assert.equal(state.failure, '');
+  assert.ok(phases.includes('повторяет запрос'));
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: если связь рвётся постоянно — понятная ошибка, а не terminated', async () => {
+  let calls = 0;
+  const api = await listen(async (req, res) => {
+    await readBody(req);
+    calls += 1;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"content":"..."},"finish_reason":null}]}\n\n');
+    res.destroy();
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  await assert.rejects(
+    () => runDeepSeek(
+      { id: 'job-net', provider: 'deepseek', userId: 'u1', threadId: 't-net', apiKey: 'sk-test', model: 'deepseek-chat',
+        prompt: 'Ответь', system: 'Ты агент.' },
+      { base },
+      '',
+      { send: async () => undefined },
+      { child: null, stopped: false, kill() {} },
+    ),
+    /Связь с DeepSeek оборвалась/,
+  );
+  api.server.close();
+  assert.equal(calls, 4); // запрос и три повтора
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('DeepSeek: устаревшая локальная история не перебивает серверную', async () => {
   const bodies = [];
   const api = await listen(async (req, res) => {

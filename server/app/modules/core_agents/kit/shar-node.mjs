@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.8"; // 1.5.8 — DeepSeek без ограничения числа раундов (только страж повторов и таймаут); 1.5.7 — запас вывода на рассуждение, продолжение обрезанного ответа и история неудачных ходов
+const VERSION = "1.5.9"; // 1.5.9 — DeepSeek повторяет запрос при обрыве соединения; 1.5.8 — без ограничения числа раундов (только страж повторов и таймаут)
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -1571,6 +1571,9 @@ const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com"
 const DEEPSEEK_CHAT_MAX_TOKENS = 8192;
 const DEEPSEEK_REASONING_MAX_TOKENS = 32_768;
 const DEEPSEEK_CONTINUATIONS = 2;
+// Сеть и прокси DeepSeek иногда рвут долгий поток (ошибка undici «terminated»): повторяем тот же раунд, не теряя ход.
+const DEEPSEEK_RETRIES = 3;
+const DEEPSEEK_RETRY_DELAY_MS = process.env.SHAR_NODE_TEST === "1" ? 5 : 1000;
 // DeepSeek не держит сессию (в отличие от CLI): историю разговора носим сами, файлом в каталоге человека.
 // Вызовы инструментов в историю не пишем — модель перечитает нужное через MCP, а контекст от них раздувается.
 const DEEPSEEK_HISTORY_TURNS = 40;
@@ -1785,6 +1788,20 @@ function deepseekSystem(job, tools) {
   return [head, OFFICE_GUIDE, tools, variable.join("\n"), memory].filter(Boolean).join("\n\n");
 }
 
+/** Временный сбой DeepSeek или сети: обрыв потока («terminated»), сокет, таймаут, 5xx/429. */
+function deepseekTransient(error) {
+  if (!error) return false;
+  const status = Number(error.status) || 0;
+  if (status) return status === 408 || status === 429 || status >= 500;
+  const detail = `${error.name || ""} ${error.message || ""} ${error.cause?.code || ""} ${error.cause?.message || ""}`;
+  return /terminated|fetch failed|socket|econnreset|etimedout|epipe|econnrefused|eai_again|und_err|network/i.test(detail);
+}
+
+function deepseekNetworkText(error) {
+  const cause = [error?.cause?.code, error?.cause?.message].filter(Boolean).join(": ");
+  return `Связь с DeepSeek оборвалась${cause ? ` (${cause})` : ""} — попробуйте ещё раз.`;
+}
+
 /** Ошибка API — человеку одной фразой. Тело ответа разбираем: DeepSeek присылает {"error": {"message": …}}. */
 function deepseekError(status, raw) {
   const text = stripAnsi(raw).trim();
@@ -1978,24 +1995,38 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     let rounds = 0;
     let continuations = 0;
     let answerPrefix = "";
-    for (;;) {
+    roundsLoop: for (;;) {
       if (entry.stopped || state.failure) break;
       rounds += 1;
       state.partial = ""; // текст этого раунда (прошлый уже лёг шагом в ленту)
       state.text = "";
       let turn;
-      try {
-        turn = await deepseekChat(job, model, messages, toolsOn ? tools : [], state, report, controller.signal);
-      } catch (error) {
-        // Модель без вызовов инструментов (на tools DeepSeek Reasoner отвечает 400) — отвечаем текстом, разговор не рвём.
-        if (toolsOn && error.status === 400 && /tool|function/i.test(String(error.body || ""))) {
-          toolsOn = false;
-          messages[0] = { role: "system", content: deepseekSystem(job, DEEPSEEK_TOOLS.unsupported) };
-          log(`задача ${job.id}: ${model} без вызовов инструментов — продолжаю без них`);
-          rounds -= 1;
-          continue;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          turn = await deepseekChat(job, model, messages, toolsOn ? tools : [], state, report, controller.signal);
+          break;
+        } catch (error) {
+          // Модель без вызовов инструментов (на tools DeepSeek Reasoner отвечает 400) — отвечаем текстом, разговор не рвём.
+          if (toolsOn && error.status === 400 && /tool|function/i.test(String(error.body || ""))) {
+            toolsOn = false;
+            messages[0] = { role: "system", content: deepseekSystem(job, DEEPSEEK_TOOLS.unsupported) };
+            log(`задача ${job.id}: ${model} без вызовов инструментов — продолжаю без них`);
+            rounds -= 1;
+            continue roundsLoop;
+          }
+          if (attempt < DEEPSEEK_RETRIES && deepseekTransient(error) && !entry.stopped && !state.failure) {
+            const wait = DEEPSEEK_RETRY_DELAY_MS * (attempt + 1);
+            const detail = [error.message || error, error.cause?.code || error.cause?.message].filter(Boolean).join(" / ");
+            log(`задача ${job.id}: DeepSeek оборвал ответ (${detail}) — повтор ${attempt + 1}/${DEEPSEEK_RETRIES} через ${wait} мс`);
+            report.send({ type: "progress", phase: "повторяет запрос", body: "" });
+            state.partial = "";
+            state.text = "";
+            await sleep(wait);
+            continue;
+          }
+          if (deepseekTransient(error) && !entry.stopped && !state.failure && !error.status) throw new Error(deepseekNetworkText(error));
+          throw error;
         }
-        throw error;
       }
       if (turn.usage) {
         const u = turn.usage;
