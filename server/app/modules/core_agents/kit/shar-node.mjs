@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.6"; // 1.5.6 — Codex пишет SVG в «Готовые картинки» (workspace-write); 1.5.5 — заполнение контекста GPT
+const VERSION = "1.5.7"; // 1.5.7 — DeepSeek: запас вывода на рассуждение, продолжение обрезанного ответа, история неудачных ходов и раунды по нагрузке; 1.5.6 — Codex пишет SVG в «Готовые картинки» (workspace-write)
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -421,11 +421,16 @@ async function runJob(job) {
     if (state.failure) {
       await report.send({ type: "failed", error: state.failure, body: state.failure, steps: state.steps, work: state.work,
                           rateLimit: state.rateLimit, authExpired: state.authExpired, model: state.model, limits: Object.values(state.limits) });
+    } else if (!state.text) {
+      // Пустой ответ — не «готово»: человек должен увидеть честную ошибку, а не «(агент ничего не ответил)».
+      state.failure = "Агент не вернул ответ — попробуйте ещё раз или выберите другого агента.";
+      await report.send({ type: "failed", error: state.failure, body: state.failure, steps: state.steps, work: state.work,
+                          rateLimit: state.rateLimit, authExpired: state.authExpired, model: state.model, limits: Object.values(state.limits) });
     } else {
       // Последняя реплика цепочки и есть ответ — второй раз под ответом её не показываем.
       const steps = state.steps.length && state.steps[state.steps.length - 1].kind === "text" && state.text.startsWith(state.steps[state.steps.length - 1].text.replace(/…$/, ""))
         ? state.steps.slice(0, -1) : state.steps;
-      await report.send({ type: "done", body: state.text || "(агент ничего не ответил)", steps, work: state.work, rateLimit: state.rateLimit, model: state.model,
+      await report.send({ type: "done", body: state.text, steps, work: state.work, rateLimit: state.rateLimit, model: state.model,
                           limits: Object.values(state.limits), ...(state.plan ? { plan: true } : {}) });
     }
   } catch (error) {
@@ -1559,8 +1564,15 @@ function runGemini(job, dirs, resumeId, report, entry) {
 
 const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
 // Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. Предел — от
-// зацикливания: страж (trackRepeat) ловит только одинаковые вызовы, а разные по кругу он не остановит.
-const DEEPSEEK_ROUNDS = 24;
+// зацикливания: страж (trackRepeat) ловит только одинаковые вызовы, а разные по кругу он не остановит. Выбранная
+// нагрузка меняет и предел: «тщательно» — для долгих задач вроде разбора таблиц и подготовки документов.
+const DEEPSEEK_ROUNDS = { low: 12, medium: 32, high: 64 };
+const DEEPSEEK_DEFAULT_ROUNDS = 32;
+// Рассуждающие модели DeepSeek делят max_tokens между рассуждением и ответом. 8192 — предел ответа deepseek-chat;
+// flash/reasoner/v4 на длинной задаче тратят больше на «ход мысли», и при 8192 ответ обрывался пустым.
+const DEEPSEEK_CHAT_MAX_TOKENS = 8192;
+const DEEPSEEK_REASONING_MAX_TOKENS = 32_768;
+const DEEPSEEK_CONTINUATIONS = 2;
 // DeepSeek не держит сессию (в отличие от CLI): историю разговора носим сами, файлом в каталоге человека.
 // Вызовы инструментов в историю не пишем — модель перечитает нужное через MCP, а контекст от них раздувается.
 const DEEPSEEK_HISTORY_TURNS = 40;
@@ -1568,6 +1580,21 @@ const DEEPSEEK_HISTORY_CHARS = 60_000;
 // Результат инструмента модели отдаём целиком (документ читается весь), а в ленту — выжимку MAX_STEP_OUTPUT:
 // у CLI-агентов модель тоже получает полный результат, обрезается только показ человеку.
 const DEEPSEEK_TOOL_CHARS = 40_000;
+
+function deepseekRounds(job) {
+  return DEEPSEEK_ROUNDS[String(job?.effort || "").toLowerCase()] || DEEPSEEK_DEFAULT_ROUNDS;
+}
+
+function deepseekMaxTokens(model) {
+  return String(model || "").toLowerCase() === "deepseek-chat" ? DEEPSEEK_CHAT_MAX_TOKENS : DEEPSEEK_REASONING_MAX_TOKENS;
+}
+
+/** Новые рассуждающие модели понимают reasoning_effort; старым deepseek-chat/reasoner этот параметр не шлём. */
+function deepseekReasoningEffort(model, effort) {
+  if (!/^deepseek-(flash|v4)/i.test(String(model || ""))) return "";
+  const value = String(effort || "").toLowerCase();
+  return ["low", "medium", "high"].includes(value) ? value : "";
+}
 
 // Что сказать модели про инструменты: схема у неё одна и та же, а причина отсутствия инструментов — разная.
 const DEEPSEEK_TOOLS = {
@@ -1694,11 +1721,52 @@ function deepseekPrompt(job) {
   return parts.filter(Boolean).join("\n\n");
 }
 
-/** Хвост чата от сервера — в системную часть и только пока своей истории нет: в файле разговора он не нужен, иначе
- *  контекст раздувался бы ещё и собственным повтором на каждом следующем ходе. */
-function deepseekHistoryNote(job) {
-  if (!job.history?.length) return "";
-  return "## Разговор до этого\n" + job.history.map((m) => `${m.role === "user" ? "Человек" : m.actor || "Агент"}: ${m.text}`).join("\n\n");
+/** История из задачи: сервер отдаёт последние реплики чата (включая неудачные ходы) в формате {role, actor, text}. */
+function deepseekJobHistory(job) {
+  return (job.history || []).map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: String(m.text || "") }))
+    .filter((m) => m.content.trim());
+}
+
+function sameHistoryMessage(a, b) {
+  if (!a || !b || a.role !== b.role) return false;
+  const clean = (text) => String(text || "").replace(/\n\[ответ человека: [\s\S]*\]\s*$/, "").trim();
+  const x = clean(a.content);
+  const y = clean(b.content);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // Сервер режет реплику до HISTORY_CHARS, а локальная копия длиннее — сверяем по началу; у вопроса к агенту
+  // локальная копия может начинаться с блока памяти или контекста, а сам вопрос идёт в конце.
+  const shorter = x.length < y.length ? x : y;
+  const longer = x.length < y.length ? y : x;
+  if (a.role === "user" && shorter.length >= 20 && longer.endsWith(shorter)) return true;
+  return shorter.length >= 200 && (longer.startsWith(shorter) || (a.role === "user" && longer.includes(shorter)));
+}
+
+/**
+ * История для запроса: локальный файл хранит больше ходов, но после неудачи или ручной правки может отстать от чата.
+ * Ищем, где его хвост стыкуется с серверной историей, и дописываем пропущенные реплики; не сошлось — берём серверную
+ * (она авторитетнее и включает неудачные ходы, из-за которых модель раньше уходила в старую тему).
+ */
+function mergeDeepseekHistory(local, job) {
+  const server = deepseekJobHistory(job);
+  if (!server.length) return local;
+  if (!local.length) return server;
+  let bestK = 0;
+  let bestEnd = -1;
+  for (let end = 0; end < server.length; end += 1) {
+    let k = 0;
+    while (k < local.length && end - k >= 0 && sameHistoryMessage(local[local.length - 1 - k], server[end - k])) k += 1;
+    if (k > bestK) { bestK = k; bestEnd = end; }
+  }
+  if (bestK >= 2) return [...local, ...server.slice(bestEnd + 1)];
+  return server;
+}
+
+/** Записать ход в историю даже при ошибке или обрыве: иначе «Продолжай» не знает, о чём был разговор. */
+function saveDeepseekTurn(dirs, threadId, history, prompt, answer) {
+  const reply = String(answer || "").trim();
+  if (!prompt || !reply) return;
+  saveDeepseekHistory(dirs, threadId, [...history, { role: "user", content: prompt }, { role: "assistant", content: reply }]);
 }
 
 function deepseekSystem(job, tools) {
@@ -1749,25 +1817,43 @@ function deepseekError(status, raw) {
  * Возвращает { text, toolCalls, usage, finish }.
  */
 async function deepseekChat(job, model, messages, tools, state, report, signal) {
-  // 8192 — предел ответа deepseek-chat. Без него API отдаёт по умолчанию 4096 и длинный ответ приходит обрезанным
-  // (finish_reason=length): человек видит половину письма или документа. Меньше модель просто не напишет.
-  const body = { model, messages, stream: true, max_tokens: 8192 };
+  // 8192 — предел ответа deepseek-chat; рассуждающим моделям нужен запас побольше, иначе весь лимит уходит на
+  // рассуждение и ответ приходит пустым с finish_reason=length.
+  const options = { max_tokens: deepseekMaxTokens(model) };
+  const effort = deepseekReasoningEffort(model, job.effort);
+  if (effort) options.reasoning_effort = effort;
   if (tools.length) {
-    body.tools = tools;
-    body.tool_choice = "auto";
+    options.tools = tools;
+    options.tool_choice = "auto";
   }
   const send = (extra) => fetch(`${DEEPSEEK_API}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${job.apiKey}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ ...body, ...extra }),
+    body: JSON.stringify({ model, messages, stream: true, ...options, ...extra }),
     signal,
   });
   // include_usage — расход в последнем событии потока; очень старый API этого поля не знает, тогда ответ важнее цифр.
+  // Незнакомые параметры (reasoning_effort, увеличенный max_tokens) снимаем по ответу 400, не теряя сам запрос.
+  let withStreamOptions = true;
   let res = await send({ stream_options: { include_usage: true } });
-  if (res.status === 400) {
+  while (res.status === 400) {
     const raw = await res.text().catch(() => "");
-    if (!/stream_options|include_usage/i.test(raw)) throw Object.assign(new Error(deepseekError(400, raw)), { status: 400, body: raw });
-    res = await send({});
+    if (withStreamOptions && /stream_options|include_usage/i.test(raw)) {
+      withStreamOptions = false;
+      res = await send({});
+      continue;
+    }
+    if (options.reasoning_effort && /reasoning_effort|reasoning effort/i.test(raw)) {
+      delete options.reasoning_effort;
+      res = await send(withStreamOptions ? { stream_options: { include_usage: true } } : {});
+      continue;
+    }
+    if (options.max_tokens > DEEPSEEK_CHAT_MAX_TOKENS && /max_tokens/i.test(raw)) {
+      options.max_tokens = DEEPSEEK_CHAT_MAX_TOKENS;
+      res = await send(withStreamOptions ? { stream_options: { include_usage: true } } : {});
+      continue;
+    }
+    throw Object.assign(new Error(deepseekError(400, raw)), { status: 400, body: raw });
   }
   if (!res.ok) {
     const raw = await res.text().catch(() => "");
@@ -1848,6 +1934,8 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
   entry.child = { kill: () => controller.abort() };
   const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; controller.abort(); }, RUN_TIMEOUT_MS);
   const startedAt = Date.now();
+  let history = [];
+  let prompt = "";
   try {
     // MCP: Шар плюс личные серверы человека по HTTP (тот же протокол). Пакеты npx (stdio) DeepSeek не получает —
     // процесса-хоста, как у CLI, у него нет.
@@ -1887,16 +1975,18 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     }
     let toolsOn = tools.length > 0;
     const setupMs = Date.now() - startedAt;
-    const history = readDeepseekHistory(dirs, job.threadId);
-    const prompt = deepseekPrompt(job);
-    const note = history.length ? "" : deepseekHistoryNote(job);
+    history = mergeDeepseekHistory(readDeepseekHistory(dirs, job.threadId), job);
+    prompt = deepseekPrompt(job);
     // Системную часть шлём на каждый ход: сессии у API нет, кэш DeepSeek считает сам по стабильному началу запроса.
-    const messages = [{ role: "system", content: `${deepseekSystem(job, toolsOn ? DEEPSEEK_TOOLS.ready : DEEPSEEK_TOOLS.none)}${note ? `\n\n${note}` : ""}` },
+    const messages = [{ role: "system", content: deepseekSystem(job, toolsOn ? DEEPSEEK_TOOLS.ready : DEEPSEEK_TOOLS.none) },
       ...history.map((m) => ({ role: m.role, content: m.content })), { role: "user", content: prompt }];
     const totals = { input: 0, cached: 0, output: 0, thinking: 0, context: 0 };
+    const maxRounds = deepseekRounds(job);
     let rounds = 0;
     let finished = false;
-    while (rounds < DEEPSEEK_ROUNDS) {
+    let continuations = 0;
+    let answerPrefix = "";
+    while (rounds < maxRounds) {
       if (entry.stopped || state.failure) break;
       rounds += 1;
       state.partial = ""; // текст этого раунда (прошлый уже лёг шагом в ленту)
@@ -1908,7 +1998,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         // Модель без вызовов инструментов (на tools DeepSeek Reasoner отвечает 400) — отвечаем текстом, разговор не рвём.
         if (toolsOn && error.status === 400 && /tool|function/i.test(String(error.body || ""))) {
           toolsOn = false;
-          messages[0] = { role: "system", content: `${deepseekSystem(job, DEEPSEEK_TOOLS.unsupported)}${note ? `\n\n${note}` : ""}` };
+          messages[0] = { role: "system", content: deepseekSystem(job, DEEPSEEK_TOOLS.unsupported) };
           log(`задача ${job.id}: ${model} без вызовов инструментов — продолжаю без них`);
           rounds -= 1;
           continue;
@@ -1925,8 +2015,41 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
       }
       if (state.failure) break; // страж зацикливания остановил ответ во время вызова инструмента
       if (!turn.toolCalls.length) {
-        state.text = String(turn.text || "").trim();
-        if (turn.finish === "length") report.send({ type: "progress", phase: "ответ обрезан по лимиту" });
+        const chunk = String(turn.text || "");
+        const combined = answerPrefix + chunk;
+        if (turn.finish === "length") {
+          // Ответ оборван лимитом вывода: продолжаем с того же места (или просим короче, если лимит съело рассуждение),
+          // вместо того чтобы отдавать человеку пустую строку как успешный ответ.
+          if (continuations < DEEPSEEK_CONTINUATIONS) {
+            const partial = combined.trim();
+            if (partial) {
+              answerPrefix = combined;
+              messages.push({ role: "assistant", content: partial });
+              messages.push({ role: "user", content: "Ответ оборвался по лимиту вывода. Продолжи его с того места, где он остановился: без повторения уже написанного и без вступления." });
+            } else {
+              const lastMessage = messages[messages.length - 1];
+              const hint = "Ответ оборвался по лимиту вывода до начала текста. Дай ответ короче и по существу.";
+              if (lastMessage?.role === "user") lastMessage.content = `${lastMessage.content}\n\n[${hint}]`;
+              else messages.push({ role: "user", content: hint });
+            }
+            continuations += 1;
+            report.send({ type: "progress", phase: partial ? "продолжает ответ" : "пишет короче" });
+            continue;
+          }
+          state.text = combined.trim();
+          if (state.text) {
+            report.send({ type: "progress", phase: "ответ обрезан по лимиту" });
+            finished = true;
+            break;
+          }
+          state.failure = "DeepSeek не смог написать ответ: весь лимит вывода ушёл на рассуждение. Попробуйте ещё раз или выберите «Обычно» вместо «Тщательно».";
+          break;
+        }
+        state.text = combined.trim();
+        if (!state.text) {
+          state.failure = "DeepSeek вернул пустой ответ — попробуйте ещё раз.";
+          break;
+        }
         finished = true;
         break;
       }
@@ -1995,19 +2118,25 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         messages.push({ role: "tool", tool_call_id: call.id, content: clip(output || "(пусто)", DEEPSEEK_TOOL_CHARS) });
       }
     }
-    if (!finished && !state.failure && !entry.stopped) state.failure = `DeepSeek не закончил ответ за ${DEEPSEEK_ROUNDS} раундов — остановлен`;
+    if (!finished && !state.failure && !entry.stopped) {
+      state.failure = `DeepSeek не закончил ответ за ${maxRounds} раундов — остановлен. Напишите «Продолжай», чтобы он продолжил.`;
+    }
     state.contextTokens = totals.context;
     state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
       thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds,
       setup_ms: setupMs, initial_tools: allTools.size ? [...allTools.keys()].filter((name) => firstTools.has(name)).length : 0 };
-    // Разговор продолжается: храним текст обеих сторон. Неудачный ход не запоминаем — его повторят как новый.
-    if (!state.failure && state.text) {
-      saveDeepseekHistory(dirs, job.threadId, [...history, { role: "user", content: prompt }, { role: "assistant", content: state.text }]);
-    }
+    // Разговор продолжается: храним текст обеих сторон, включая неудачные ходы и остановку. Иначе «Продолжай» после
+    // ошибки не видит вопроса и уходит в старую переписку.
+    saveDeepseekTurn(dirs, job.threadId, history, prompt, state.failure || state.text || (entry.stopped ? "Остановлено человеком." : ""));
     return state;
   } catch (error) {
-    // Отмена, таймаут и страж зацикливания уже объяснены в state — причину не подменяем.
-    if (state.failure || entry.stopped || error?.name === "AbortError") return state;
+    const stopped = entry.stopped || error?.name === "AbortError";
+    // Отмена, таймаут и страж зацикливания уже объяснены в state — причину не подменяем, но ход в историю пишем.
+    if (state.failure || stopped) {
+      saveDeepseekTurn(dirs, job.threadId, history, prompt, state.failure || state.text || (stopped ? "Остановлено человеком." : "Запрос прерван."));
+      return state;
+    }
+    saveDeepseekTurn(dirs, job.threadId, history, prompt, `Ошибка: ${String(error?.message || error).slice(0, 500)}`);
     throw error;
   } finally {
     clearTimeout(timer);

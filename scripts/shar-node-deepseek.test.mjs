@@ -120,6 +120,7 @@ test('DeepSeek: предел ответа 8192 и usage из потока', asyn
   api.server.close();
   assert.equal(bodies.length, 1);
   assert.equal(bodies[0].max_tokens, 8192);
+  assert.equal(bodies[0].reasoning_effort, undefined);
   assert.equal(bodies[0].stream, true);
   assert.equal(bodies[0].messages[0].role, 'system');
   assert.equal(bodies[0].messages.at(-1).content, 'Привет');
@@ -189,5 +190,187 @@ test('DeepSeek: вызовы одного ответа идут параллел
   assert.deepEqual(assistant.tool_calls.map((call) => call.id), ['call_a', 'call_b']);
   assert.deepEqual(toolMessages.map((message) => message.tool_call_id), ['call_a', 'call_b']);
   assert.deepEqual(state.steps.filter((step) => step.kind === 'tool').map((step) => step.ms >= 350), [true, true]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// ── длинные рассуждения, обрыв ответа и история ─────────────────────────────
+
+test('DeepSeek: рассуждающей модели хватает лимита на ответ и передаётся нагрузка', async () => {
+  const bodies = [];
+  const api = await listen(async (req, res) => {
+    bodies.push(JSON.parse(await readBody(req)));
+    sse(res, [
+      { choices: [{ delta: { reasoning_content: 'Думаю над задачей.' }, finish_reason: null }] },
+      { choices: [{ delta: { content: 'Готово' }, finish_reason: null }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 15 } } },
+    ]);
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const state = await runDeepSeek(
+    { id: 'job-3', provider: 'deepseek', userId: 'u1', threadId: 't3', apiKey: 'sk-test', model: 'deepseek-flash', effort: 'high',
+      prompt: 'Разбери таблицу', system: 'Ты агент.' },
+    { base },
+    '',
+    { send: async () => undefined },
+    { child: null, stopped: false, kill() {} },
+  );
+  api.server.close();
+  assert.equal(bodies[0].max_tokens, 32768);
+  assert.equal(bodies[0].reasoning_effort, 'high');
+  assert.equal(state.text, 'Готово');
+  assert.equal(state.failure, '');
+  assert.equal(state.work.thinking_tokens, 15);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: обрезанный ответ продолжается, а не теряется', async () => {
+  const bodies = [];
+  const api = await listen(async (req, res) => {
+    bodies.push(JSON.parse(await readBody(req)));
+    if (bodies.length === 1) {
+      sse(res, [
+        { choices: [{ delta: { content: 'Начало' }, finish_reason: null }] },
+        { choices: [{ delta: {}, finish_reason: 'length' }] },
+      ]);
+      return;
+    }
+    textStream(res, ' и конец.');
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const state = await runDeepSeek(
+    { id: 'job-4', provider: 'deepseek', userId: 'u1', threadId: 't4', apiKey: 'sk-test', model: 'deepseek-flash', effort: 'high',
+      prompt: 'Напиши длинный ответ', system: 'Ты агент.' },
+    { base },
+    '',
+    { send: async () => undefined },
+    { child: null, stopped: false, kill() {} },
+  );
+  api.server.close();
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[1].messages.at(-1).content, /Продолжи/);
+  assert.equal(state.text, 'Начало и конец.');
+  assert.equal(state.failure, '');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: пустой обрезанный ответ — ошибка, а не «ничего не ответил»', async () => {
+  let calls = 0;
+  const api = await listen(async (req, res) => {
+    await readBody(req);
+    calls += 1;
+    sse(res, [
+      { choices: [{ delta: { reasoning_content: 'Длинное рассуждение без ответа.' }, finish_reason: null }] },
+      { choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 10, completion_tokens: 8192, completion_tokens_details: { reasoning_tokens: 8192 } } },
+    ]);
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const state = await runDeepSeek(
+    { id: 'job-5', provider: 'deepseek', userId: 'u1', threadId: 't5', apiKey: 'sk-test', model: 'deepseek-flash', effort: 'high',
+      prompt: 'Сложный вопрос', system: 'Ты агент.' },
+    { base },
+    '',
+    { send: async () => undefined },
+    { child: null, stopped: false, kill() {} },
+  );
+  api.server.close();
+  assert.equal(calls, 3); // исходный ответ и две попытки продолжить/сократить
+  assert.equal(state.text, '');
+  assert.match(state.failure, /лимит вывода/);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: неудачный ход остаётся в истории и «Продолжай» продолжает ту же задачу', async () => {
+  const bodies = [];
+  let stage = 'rounds';
+  const api = await listen(async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    bodies.push(body);
+    if (stage === 'rounds') {
+      const n = bodies.length;
+      sse(res, [
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${n}`, type: 'function',
+          function: { name: 'read_item', arguments: JSON.stringify({ id: '103', offset: n }) } }] }, finish_reason: null }] },
+        { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+      ]);
+      return;
+    }
+    textStream(res, 'Продолжаю разбор маршрутов.');
+  });
+  const mcp = await listen(async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (body.method === 'initialize') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'shar' } } }));
+      return;
+    }
+    if (body.method === 'tools/list') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [
+        { name: 'read_item', description: 'Читает материал', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: {} } },
+      ] } }));
+      return;
+    }
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: '{"rows":[]}' }] } }));
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  const job = { id: 'job-6', provider: 'deepseek', userId: 'u1', threadId: 't6', apiKey: 'sk-test', model: 'deepseek-chat',
+    effort: 'low', prompt: 'Найди все маршруты в корп таблице, которые ещё не прогнаны', system: 'Ты агент.',
+    mcp: { url: mcp.url, token: 'test' } };
+  const failed = await runDeepSeek(job, { base }, '', { send: async () => undefined }, { child: null, stopped: false, kill() {} });
+  assert.equal(failed.text, '');
+  assert.match(failed.failure, /12 раундов/);
+  assert.equal(failed.work.turns, 12);
+  stage = 'text';
+  const before = bodies.length;
+  const next = await runDeepSeek({ ...job, id: 'job-7', prompt: 'Продолжай', effort: 'low' }, { base }, '',
+    { send: async () => undefined }, { child: null, stopped: false, kill() {} });
+  api.server.close();
+  mcp.server.close();
+  assert.equal(next.text, 'Продолжаю разбор маршрутов.');
+  const messages = bodies[before].messages;
+  assert.ok(messages.some((m) => m.role === 'user' && m.content.includes('Найди все маршруты')));
+  assert.ok(messages.some((m) => m.role === 'assistant' && m.content.includes('12 раундов')));
+  assert.equal(messages.at(-1).content, 'Продолжай');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('DeepSeek: устаревшая локальная история не перебивает серверную', async () => {
+  const bodies = [];
+  const api = await listen(async (req, res) => {
+    bodies.push(JSON.parse(await readBody(req)));
+    textStream(res, 'Продолжаю разбор маршрутов.');
+  });
+  process.env.SHAR_DEEPSEEK_API = api.url;
+  const { runDeepSeek } = await import(`../server/app/modules/core_agents/kit/shar-node.mjs?api=${api.url}`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'shar-deepseek-'));
+  // Как после вчерашнего разговора об Ольге: локальный файл отстал, а в чате уже были маршруты и ошибка.
+  const file = path.join(base, 'deepseek', 't7.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ messages: [
+    { role: 'user', content: 'Чем помочь Ольге Милаевой?' },
+    { role: 'assistant', content: 'Ольга — бухгалтер.' },
+  ] }));
+  const state = await runDeepSeek({
+    id: 'job-8', provider: 'deepseek', userId: 'u1', threadId: 't7', apiKey: 'sk-test', model: 'deepseek-chat', effort: 'low',
+    prompt: 'Продолжай', system: 'Ты агент.',
+    history: [
+      { role: 'user', actor: 'Антон', text: 'Найди все маршруты в корп таблице, которые ещё не прогнаны' },
+      { role: 'agent', actor: 'DeepSeek', text: 'DeepSeek не закончил ответ за 24 раундов — остановлен' },
+    ],
+  }, { base }, '', { send: async () => undefined }, { child: null, stopped: false, kill() {} });
+  api.server.close();
+  assert.equal(state.text, 'Продолжаю разбор маршрутов.');
+  const messages = bodies[0].messages;
+  assert.ok(messages.some((m) => m.role === 'user' && m.content.includes('Найди все маршруты')));
+  assert.ok(messages.some((m) => m.role === 'assistant' && m.content.includes('24 раундов')));
+  assert.equal(messages.at(-1).content, 'Продолжай');
+  assert.ok(!JSON.stringify(messages).includes('Ольг'), 'старая тема не должна попадать в запрос');
   fs.rmSync(base, { recursive: true, force: true });
 });

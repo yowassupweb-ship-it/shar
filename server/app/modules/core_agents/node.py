@@ -354,6 +354,11 @@ def _apply_run(job: dict, events: list[dict]) -> dict:
             if update_agent_message(message_id, body=body, props=props or None) is None:
                 return {"stop": True}  # человек остановил ответ
         elif kind in ("done", "failed"):
+            # Пустой «готовый» ответ — на самом деле неудача: человек не должен видеть «(агент ничего не ответил)»
+            # как успешный ответ. Нода присылает failed сама, но старые или чужие ноды могли прислать и done.
+            if kind == "done" and not (body or "").strip():
+                kind = "failed"
+                ev = {**ev, "error": "Агент не вернул ответ"}
             if ev.get("limits"):  # окна лимита подписки — в шапку чата (core_accounts.limits)
                 store.merge_limits(job["user_id"], job["provider"], list(ev["limits"]))
                 accounts.push_account(job["user_id"], job["provider"])

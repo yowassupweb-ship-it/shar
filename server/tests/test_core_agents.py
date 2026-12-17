@@ -162,6 +162,26 @@ def test_stop_cancels_job_and_node_learns(client, admin):
         _cleanup()
 
 
+def test_empty_done_from_node_is_failed_not_silent(client, admin):
+    try:
+        _, token = _node(admin)
+        _poll(client, token)
+        uid = admin.get("/api/auth/session").json()["user"]["id"]
+        db.conn.execute_query("INSERT INTO core_accounts (user_id, provider, state) VALUES (%s, 'gemini', 'ready')", (uid,))
+        thread = admin.post("/api/core/threads", json={}).json()["thread"]
+        sent = admin.post(f"/api/core/threads/{thread['id']}/messages", json={"id": uuid.uuid4().hex, "body": "привет"}).json()
+        run = _poll(client, token).json()["jobs"][0]
+        _events(client, token, run["id"], {"type": "done", "body": "", "work": {"input_tokens": 10, "output_tokens": 0}})
+        reply = admin.get(f"/api/core/threads/{thread['id']}/messages").json()["messages"][-1]
+        assert reply["id"] == sent["reply"]["id"]
+        assert reply["status"] == "failed" and reply["props"]["failed"] is True
+        assert "не вернул ответ" in reply["body"]
+        job = db.conn.fetch_one("SELECT status, error FROM core_jobs WHERE id = %s", (int(run["id"]),))
+        assert job["status"] == "failed" and "не вернул ответ" in job["error"]
+    finally:
+        _cleanup()
+
+
 def test_no_agent_no_reply_and_offline_node_explains(admin):
     thread = admin.post("/api/core/threads", json={}).json()["thread"]
     sent = admin.post(f"/api/core/threads/{thread['id']}/messages", json={"id": uuid.uuid4().hex, "body": "привет"}).json()
