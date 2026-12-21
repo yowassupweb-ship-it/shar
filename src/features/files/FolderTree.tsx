@@ -8,6 +8,7 @@ import { SearchField } from '@/shared/ui/SearchField';
 import { plural } from '@/shared/ui/format';
 import type { MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
+import { uploadFiles } from './uploads';
 import { cachedTreeFolder, folderChain, loadTreeFolder, moveFile, moveFolder, myId, prefetchFolder, renameItem, sharedPeople, type CloudFolder } from './api';
 
 /**
@@ -63,6 +64,12 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, 
     return map;
   });
   const [dropOn, setDropOn] = useState<string | null>(null);
+  useEffect(() => {
+    const reset = () => setDropOn(null);
+    window.addEventListener('blur', reset);
+    window.addEventListener('dragend', reset);
+    return () => { window.removeEventListener('blur', reset); window.removeEventListener('dragend', reset); };
+  }, []);
   const [query, setQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -136,6 +143,12 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, 
   const drop = async (e: React.DragEvent, dest: CloudFolder | null) => {
     setDropOn(null);
     const raw = e.dataTransfer.getData(DRAG_TYPE);
+    if (!raw && e.dataTransfer.files.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      await uploadFiles(e.dataTransfer.files, dest?.id ?? null, dest?.name || 'Мои файлы');
+      return;
+    }
     if (!raw) return;
     e.preventDefault();
     try {
@@ -151,7 +164,14 @@ export function FolderTree({ trail, onOpen, onMoved, onMenu, summary, onCreate, 
     }
   };
   const dropProps = (dest: CloudFolder | null, key: string) => ({
-    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropOn !== key) setDropOn(key); } },
+    onDragOver: (e: React.DragEvent) => {
+      const move = e.dataTransfer.types.includes(DRAG_TYPE);
+      if (!move && !e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = move ? 'move' : 'copy';
+      if (dropOn !== key) setDropOn(key);
+    },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn((k) => (k === key ? null : k)); },
     onDrop: (e: React.DragEvent) => void drop(e, dest),
   });

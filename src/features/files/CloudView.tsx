@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useScrollMemory } from '@/shared/navigation/sectionMemory';
+import { pending, uploadFiles, useTransfers } from './uploads';
+import { TransferStatus } from './TransferStatus';
 import { HiddenMark } from '@/shared/core/HiddenMark';
 import { realtime } from '@/shared/realtime/realtime';
 import { lazyComponent } from '@/shared/ui/lazy';
@@ -18,7 +21,7 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import {
   cachedFolder, createFolder, deleteItem, fetchImageDims, fileUrl, fmtBytes, fmtDate, fmtDateShort, kindOf, loadFolder, myId, patchFolderCache,
-  moveFile, moveFolder, pinFolder, prefetchFolder, registerUpload, renameItem, replaceFileContent, setFolderColor, type CloudFile, type CloudFolder,
+  moveFile, moveFolder, pinFolder, prefetchFolder, renameItem, replaceFileContent, setFolderColor, type CloudFile, type CloudFolder,
 } from './api';
 import { FileGlyph } from './FileGlyph';
 import { FolderTile } from './FolderTile';
@@ -45,10 +48,10 @@ const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 type Filter = 'all' | 'image' | 'video' | 'doc';
 const FILTERS: Record<Filter, string> = { all: 'Все файлы', image: 'Фото', video: 'Видео', doc: 'Документы' };
 type Target = { kind: 'file'; item: CloudFile } | { kind: 'folder'; item: CloudFolder };
-interface Uploading { id: string; name: string; pct: number }
 
 /** Тип перетаскивания «свой файл или папка внутри раздела»; чужие файлы с рабочего стола приходят как «Files». */
 const DRAG_TYPE = 'application/x-shar-cloud-item';
+const LOCAL_KEYS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="dialog"], .nx-core-panel, .ntb';
 const LONG_PRESS = 450;
 const FOLDER_COLORS = ['#ff6b6b', '#ff9f43', '#f6c945', '#52c878', '#45c6c8', '#5a9cff', '#a783ff', '#9298a3'];
 
@@ -73,6 +76,14 @@ const SORTS: Record<SortId, { label: string; short: string; compare: (a: CloudFi
 function readSort(): SortId {
   try { const v = localStorage.getItem(SORT_KEY); if (v && v in SORTS) return v as SortId; } catch { /* нет хранилища */ }
   return 'new';
+}
+
+export function FilesSkeleton() {
+  return (
+    <div className="nf-items nf-grid nx-loading" aria-busy="true" aria-label="Загружаю файлы">
+      {Array.from({ length: 8 }, (_, i) => <div key={i} className="nf-item nf-skel"><span className="nx-skel nf-skel-thumb" /><span className="nx-skel nx-skel-line" /></div>)}
+    </div>
+  );
 }
 
 /** Открыть меню действий папки снаружи (дерево папок): то же меню, что у плитки. path — путь к папке от корня. */
@@ -114,8 +125,22 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
   }, [menuApi]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [uploads, setUploads] = useState<Uploading[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const folderName = here?.name || 'Мои файлы';
+  const bar = useRef<HTMLElement>(null);
+  // При сужении окна или открытии Ядра кнопки переходят на вторую строку.
+  // Первая группа должна начинаться под всей шапкой и прокручиваться под ней.
+  useLayoutEffect(() => {
+    const header = bar.current;
+    const list = scroll.current;
+    if (!header || !list) return;
+    const measure = () => list.style.setProperty('--nf-head-height', `${header.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const [sheet, setSheet] = useState<{ type: 'move' | 'access' | 'send' | 'props' | 'versions'; target: Target } | null>(null);
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; start: number } | null>(null);
   /** Документ во встроенном просмотре (PDF, Word, Excel, CSV, текст, HTML). */
@@ -125,7 +150,6 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
   // Какая папка открыта сейчас. Ответ на запрос другой папки (корня, который грузился, пока из адреса разбиралась
   // цепочка ?file=…) приходит позже и без этой проверки затирал бы содержимое — в крошках одна папка, в окне другая.
   const openFolderId = useRef(folderId);
-  openFolderId.current = folderId;
   const refresh = useCallback(async (force = false) => {
     try {
       const d = await loadFolder(folderId, { force });
@@ -138,12 +162,22 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
     }
   }, [folderId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    openFolderId.current = folderId;
     setData(cachedFolder(folderId));
     setPhase(cachedFolder(folderId) ? 'ready' : 'loading');
     setQuery('');
     void refresh();
   }, [folderId, refresh]);
+
+  // Подписка на завершение, а не на каждый процент. В момент сохранения
+  // пользователь уже может быть в другой папке или заново открыть раздел.
+  useLayoutEffect(() => useTransfers.subscribe((next, prev) => {
+    const saved = next.saved;
+    if (!saved || saved === prev.saved || next.user !== myId() || saved.folderId !== folderId) return;
+    setData((d) => d && { ...d, files: [saved.file, ...d.files.filter((f) => f.id !== saved.file.id)] });
+    if (!next.items.some(pending)) void refresh(true);
+  }), [folderId, refresh]);
 
   // Счётчик для заголовка дерева: сколько папок и файлов в открытой папке.
   useEffect(() => {
@@ -166,17 +200,19 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
 
 
   // Файл по ссылке: прокрутить к нему и подсветить.
-  useEffect(() => {
-    if (!highlightId || !data) return;
-    const el = document.querySelector<HTMLElement>(`[data-file-id="${CSS.escape(highlightId)}"]`);
+  const canHighlight = !!highlightId && !!data?.files.some((f) => f.id === highlightId);
+  useLayoutEffect(() => {
+    if (!highlightId || !canHighlight) return;
+    const el = scroll.current?.querySelector<HTMLElement>(`[data-file-id="${CSS.escape(highlightId)}"]`);
     if (!el) return;
     el.scrollIntoView({ block: 'center' });
     el.dataset.flash = 'true';
     const t = window.setTimeout(() => { delete el.dataset.flash; }, 1600);
-    return () => window.clearTimeout(t);
-  }, [highlightId, data]);
+    return () => { window.clearTimeout(t); delete el.dataset.flash; };
+  }, [highlightId, canHighlight]);
 
   const q = query.trim().toLowerCase();
+  useScrollMemory(scroll, `files:${myId()}:${folderId ?? 'root'}:${filter}`, !!data && !q && !highlightId && openFolderId.current === folderId);
   // Верхний фильтр («Фото», «Видео», «Документы») сужает и папки: остаются те, где такое лежит (с вложенными).
   const folders = useMemo(() => (data?.folders || []).filter((f) => {
     if (q && !f.name.toLowerCase().includes(q)) return false;
@@ -211,35 +247,7 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
   }, [missingDims]);
 
   // ── Загрузка ──────────────────────────────────────────────────────────────
-  const upload = async (list: FileList | File[], into: string | null = folderId) => {
-    const arr = Array.from(list).filter((f) => f.size > 0);
-    if (!arr.length) return;
-    const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
-    const items = arr.map((f) => ({ id: crypto.randomUUID(), name: f.name, pct: 0 }));
-    setUploads((u) => [...u, ...items]);
-    let failed = 0;
-    // По два файла за раз: большие фото с телефона не забивают сеть и память разом.
-    const queue = arr.map((f, i) => ({ f, id: items[i].id }));
-    const worker = async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) {
-        const { f, id } = job;
-        try {
-          const res = await uploadFileWithProgress(f, (pct) => setUploads((u) => u.map((x) => (x.id === id ? { ...x, pct } : x))));
-          const saved = await registerUpload(f, res, into);
-          // В открытую папку файл виден сразу; залитый в соседнюю — только в её кэше.
-          if (into === folderId) setData((d) => (d ? { ...d, files: [saved, ...d.files] } : d));
-          patchFolderCache(into, (d) => ({ ...d, files: [saved, ...d.files] }));
-        } catch {
-          failed++;
-        } finally {
-          setUploads((u) => u.filter((x) => x.id !== id));
-        }
-      }
-    };
-    await Promise.all([worker(), worker()]);
-    if (failed) showToast(`Не загрузилось файлов: ${failed}. Проверьте связь и попробуйте ещё раз.`, 'error');
-    void refresh(true);
-  };
+  const upload = (list: FileList | File[]) => uploadFiles(list, folderId, folderName);
 
   // ── Действия ──────────────────────────────────────────────────────────────
   const commitRename = async (t: Target, name: string) => {
@@ -429,7 +437,7 @@ ${url}` });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.defaultPrevented || e.isComposing || el?.closest(LOCAL_KEYS)) return;
       if (e.key === 'Escape' && Object.keys(selectedRef.current).length) { setSelected({}); return; }
       // Delete/Backspace — удалить всё выбранное, как в Проводнике. Подтверждение спросим уже внутри.
       if ((e.key === 'Delete' || e.key === 'Backspace') && Object.keys(selectedRef.current).length && !live.current.busy) {
@@ -449,7 +457,7 @@ ${url}` });
         }
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyA' && !live.current.busy) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyA' && !live.current.busy) {
         e.preventDefault();
         setSelected(Object.fromEntries(orderedRef.current.map((x) => [x.id, x.kind])));
       }
@@ -568,7 +576,7 @@ ${url}` });
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (live.current.busy || el?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.defaultPrevented || live.current.busy || el?.closest(LOCAL_KEYS)) return;
       const files = Array.from(e.clipboardData?.files || []);
       if (files.length) { e.preventDefault(); void live.current.upload(files); return; }
       if (heldFiles().length) { e.preventDefault(); void live.current.pasteHeld(); }
@@ -580,7 +588,7 @@ ${url}` });
       const replace = e.shiftKey && e.code === 'KeyV';
       if (!(e.ctrlKey || e.metaKey) || e.altKey || live.current.busy || (e.shiftKey ? !replace : e.code !== 'KeyC')) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest('input, textarea, select, [contenteditable="true"]') || window.getSelection()?.toString()) return;
+      if (e.defaultPrevented || e.isComposing || el?.closest(LOCAL_KEYS) || window.getSelection()?.toString()) return;
       const id = el?.closest<HTMLElement>('[data-file-id]')?.dataset.fileId || hovered.current;
       const f = id ? live.current.files.find((x) => x.id === id) : undefined;
       if (!f) return;
@@ -605,6 +613,21 @@ ${url}` });
   // Файлы с рабочего стола, брошенные на папку, загружаются прямо в неё.
   const dragged = useRef<Target | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
+  const clearDrag = useCallback(() => {
+    dragged.current = null;
+    setDropKey(null);
+    setDragging(null);
+  }, []);
+  useEffect(() => {
+    window.addEventListener('blur', clearDrag);
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('blur', clearDrag);
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, [clearDrag]);
 
   const moveInto = async (t: Target, dest: string | null, destName: string) => {
     const from = t.kind === 'file' ? t.item.folderId : t.item.parentId;
@@ -633,7 +656,7 @@ ${url}` });
         items: picked.map(({ kind, item }) => ({ kind, id: item.id, name: item.name })) }));
       e.dataTransfer.effectAllowed = canDelete(t.item) ? 'copyMove' : 'copy';
     },
-    onDragEnd: () => { dragged.current = null; setDropKey(null); },
+    onDragEnd: clearDrag,
   });
 
   /** Приёмник: папка (id) или корень (null). `key` — чем подсветить, чтобы одно место не мигало за другое. */
@@ -648,6 +671,7 @@ ${url}` });
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = own ? 'move' : 'copy';
+      if (!own) setDragging(destName);
       if (dropKey !== key) setDropKey(key);
     },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey((k) => (k === key ? null : k)); },
@@ -656,10 +680,8 @@ ${url}` });
       if (!own && !e.dataTransfer.files.length) return;
       e.preventDefault();
       e.stopPropagation();
-      setDropKey(null);
-      setDragging(false);
-      dragged.current = null;
-      if (own) void moveInto(own, dest, destName); else void upload(e.dataTransfer.files, dest);
+      clearDrag();
+      if (own) void moveInto(own, dest, destName); else void uploadFiles(e.dataTransfer.files, dest, destName);
     },
   });
 
@@ -667,7 +689,20 @@ ${url}` });
   const press = useRef({ timer: 0, fired: false, x: 0, y: 0 });
   const itemHandlers = (t: Target) => ({
     'data-nf-id': t.item.id,
-    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); setMenu({ target: t, anchor: { x: e.clientX, y: e.clientY } }); },
+    'aria-keyshortcuts': 'Shift+F10',
+    onKeyDownCapture: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.target !== e.currentTarget || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu({ target: t, anchor: { element: e.currentTarget, align: 'start' } });
+    },
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const anchor = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { element: e.currentTarget };
+      setMenu({ target: t, anchor });
+    },
     onTouchStart: (e: React.TouchEvent) => {
       const touch = e.touches[0];
       press.current = { ...press.current, fired: false, x: touch.clientX, y: touch.clientY };
@@ -704,11 +739,7 @@ ${url}` });
   // ── Разметка ──────────────────────────────────────────────────────────────
   let body: ReactNode;
   if (!data && phase === 'loading') {
-    body = (
-      <div className="nf-items nf-grid" aria-busy="true" aria-label="Загружаю файлы">
-        {Array.from({ length: 8 }, (_, i) => <div key={i} className="nf-item nf-skel"><span className="nx-skel nf-skel-thumb" /><span className="nx-skel nx-skel-line" /></div>)}
-      </div>
-    );
+    body = <FilesSkeleton />;
   } else if (!data && phase === 'error') {
     body = (
       <div className="nx-state" data-tone="danger" role="alert">
@@ -718,7 +749,7 @@ ${url}` });
         <button type="button" className="nx-ghost" onClick={() => void refresh()}><RotateCw size={14} aria-hidden="true" /> Повторить</button>
       </div>
     );
-  } else if (!folders.length && !files.length && !creating && !uploads.length) {
+  } else if (!folders.length && !files.length && !creating) {
     body = (
       <div className="nx-state nf-empty">
         <Upload size={30} aria-hidden="true" />
@@ -780,19 +811,10 @@ ${url}` });
             </div>
           </section>
         )}
-        {(files.length > 0 || uploads.length > 0) && (
+        {files.length > 0 && (
           <section aria-label="Файлы">
             <h3 className="nf-group">Файлы</h3>
             <div className="nf-items nf-grid">
-              {uploads.map((u) => (
-                <div key={u.id} className="nf-item nf-uploading" aria-busy="true">
-                  <span className="nf-thumb"><Upload size={28} aria-hidden="true" /></span>
-                  <span className="nf-text">
-                    <span className="nf-name">{u.name}</span>
-                    <span className="nf-progress" role="progressbar" aria-valuenow={u.pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${u.pct}%` }} /></span>
-                  </span>
-                </div>
-              ))}
               {files.map((f) => {
                 const t: Target = { kind: 'file', item: f };
                 const k = kindOf(f.name, f.fileType, f.mimeType);
@@ -842,11 +864,19 @@ ${url}` });
     <section
       className="nf-view"
       data-dragging={dragging ? 'true' : undefined}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
-      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setDropKey(null);
+        setDragging(folderName);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setDropKey(null); setDragging(null); }
+      }}
+      onDrop={(e) => { e.preventDefault(); clearDrag(); void upload(e.dataTransfer.files); }}
     >
-      <header className="nf-bar">
+      <header ref={bar} className="nf-bar">
         <div className="nf-left">
         {lead}
         <nav className="nf-crumbs" aria-label="Путь">
@@ -878,7 +908,8 @@ ${url}` });
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
       </header>
 
-      <div className="nf-scroll nx-scroll-y" onContextMenu={(e) => { e.preventDefault(); setPasteMenu({ x: e.clientX, y: e.clientY }); }}>{body}</div>
+      <div className="nf-scroll nx-scroll-y" ref={scroll} onContextMenu={(e) => { e.preventDefault(); setPasteMenu({ x: e.clientX, y: e.clientY }); }}>{body}</div>
+      <TransferStatus />
 
       {pasteMenu && (
         <Menu anchor={pasteMenu} label="Действия с папкой" onClose={() => setPasteMenu(null)}>
@@ -939,9 +970,8 @@ ${url}` });
       )}
 
       {dragging && (
-        <div className="nf-drop" aria-hidden="true">
-          <Upload size={28} />
-          <span>Отпустите, чтобы загрузить в «{here?.name || 'Мои файлы'}»</span>
+        <div className="nf-drop" data-target={dropKey ? 'folder' : undefined} aria-hidden="true">
+          <div className="nf-drop-hint"><Upload size={17} /><span>Загрузить в «{dragging}»</span></div>
         </div>
       )}
 

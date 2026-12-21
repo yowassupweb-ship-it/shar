@@ -211,9 +211,24 @@ button.nf-crumb { cursor: pointer; }
 }
 
 .nf-progress { display: block; height: 4px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-pill); background: var(--surface-hover); }
-.nf-progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent-fill); transition: width var(--duration-fast) linear; }
-.nf-uploading { cursor: default; }
-.nf-uploading .nf-thumb svg { color: var(--accent-color); animation: nx-pulse 1.4s var(--ease-out) infinite; }
+.nf-progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent-fill); transform-origin: left; transition: transform var(--duration-fast) linear; }
+.nf-transfer {
+  position: absolute; z-index: 25; right: var(--space-4); bottom: calc(var(--space-4) + var(--nx-nav-space));
+  display: flex; align-items: center; gap: 12px; width: min(328px, calc(100% - 32px)); padding: 12px 14px;
+  background: var(--surface-panel); color: var(--text-main); border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px var(--border-color), var(--glass-shadow); animation: nf-in var(--duration-fast) var(--ease-out);
+}
+.nf-transfer > svg { flex: none; color: var(--accent-color); }
+.nf-transfer[data-state="done"] > svg { color: var(--state-ok, var(--accent-color)); }
+.nf-transfer[data-state="error"] > svg { color: var(--state-danger); }
+.nf-transfer[data-state="busy"] { pointer-events: none; }
+.nf-transfer-copy { flex: 1; min-width: 0; }
+.nf-transfer-title { display: flex; justify-content: space-between; gap: 6px; font-size: var(--text-sm); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.nf-transfer-detail { margin-top: 2px; font-size: var(--text-xs); color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nf-transfer .nf-progress { margin-top: 8px; height: 3px; }
+.nf-scroll:has(.nf-grid):has(+ .nf-transfer) { padding-bottom: calc(108px + var(--nx-nav-space)); }
+.nf-view:has(.nf-selbar) .nf-transfer { bottom: calc(74px + var(--nx-nav-space)); }
+.nf-view[data-dragging] .nf-transfer { visibility: hidden; }
 
 .nf-skel { cursor: default; }
 .nf-skel-thumb { display: block; aspect-ratio: 4 / 3; border-radius: var(--radius-md); }
@@ -271,14 +286,14 @@ button.nf-row { cursor: pointer; }
 .nf-drop {
   position: absolute;
   inset: var(--space-2);
-  z-index: 30;
+  z-index: 45;
   display: grid;
   place-items: center;
   /* Папки под рамкой остаются видны: файл можно бросить и прямо на папку. Подпись — внизу, не поверх плиток. */
   align-content: end;
-  padding-bottom: var(--space-5);
-  gap: var(--space-2);
-  border: 2px dashed var(--accent-color);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 12px calc(var(--space-5) + var(--nx-nav-space));
+  border: 1.5px dashed var(--accent-color);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--accent-fill) 7%, transparent);
   color: var(--accent-color);
@@ -286,6 +301,14 @@ button.nf-row { cursor: pointer; }
   pointer-events: none;
   animation: nf-in var(--duration-fast) var(--ease-out);
 }
+.nf-drop[data-target] { border-color: transparent; background: transparent; }
+.nf-drop-hint {
+  display: flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; padding: 10px 16px;
+  border-radius: var(--radius-pill); color: var(--text-main); background: var(--surface-panel);
+  box-shadow: 0 0 0 1px var(--glass-brd), var(--glass-shadow); font-size: var(--text-sm);
+}
+.nf-drop-hint svg { flex: none; color: var(--accent-color); }
+.nf-drop-hint span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes nf-in { from { opacity: 0; } }
 
 /* ── Листы ─────────────────────────────────────────────────────────── */
@@ -528,7 +551,7 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
 
 /* ── Дерево папок сбоку (FolderTree) ─────────────────────────────────────── */
 .nf-split { position: relative; display: flex; flex: 1; min-height: 0; --nf-side: 260px; }
-.nf-split > .nx-splitter { left: min(var(--nf-side), 42%); }
+.nf-split > .nx-splitter { left: max(180px, min(var(--nf-side), 42%)); }
 .nf-split > .nf-view { flex: 1; min-width: 0; }
 /* Узкое окно: дерево — не больше 42% ширины (и не уже 180px), а не своей полной ширины, зажимая плитки. */
 .nf-side { display: flex; flex-direction: column; flex: none; width: min(var(--nf-side), 42%); min-width: 180px; overflow: hidden; padding: 0; border-right: 1px solid var(--border-color); background: var(--surface-panel); container: nf-side / inline-size; }
@@ -667,8 +690,7 @@ button.nf-crumb[data-drop="true"] { background: color-mix(in srgb, var(--accent-
   .nf-view .nf-bar > .nf-left,
   .nf-view .nf-bar .nf-search,
   .nf-view .nf-bar .nf-tools { pointer-events: auto; }
-  /* Папки и файлы не прижимаются к парящим пилюлям: +10px воздуха сверху. */
-  .nf-view .nf-scroll { padding-top: calc(var(--space-2) + 10px); }
+  .nf-view .nf-scroll { padding-top: var(--nf-head-height, 58px); scroll-padding-top: var(--nf-head-height, 58px); }
   /* Затемнение за хедером, как в чате на телефоне: лежит поверх ленты, но под пилюлями,
      гасит файлы, уходящие под шапку, и сходит на нет до контента ниже. */
   .nf-view::before {

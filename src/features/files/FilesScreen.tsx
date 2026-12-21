@@ -10,8 +10,9 @@ import { useAgentBridge } from '@/shared/core/agentBridge';
 import { navigate } from '@/shared/navigation/navigate';
 import { recordVisit } from '@/features/spotlight';
 import { links, paths } from '@/shared/navigation/routes';
-import { AGENT_SOURCE, folderChain, getFile, type CloudFolder, type FilesSource } from './api';
-import CloudView, { type CloudMenuApi } from './CloudView';
+import { useSectionDestination } from '@/shared/navigation/sectionMemory';
+import { AGENT_SOURCE, folderChain, getFile, myId, type CloudFolder, type FilesSource } from './api';
+import CloudView, { FilesSkeleton, type CloudMenuApi } from './CloudView';
 import { ChatFiles, ChatList } from './ChatFilesView';
 
 /**
@@ -46,14 +47,19 @@ function readView(): View {
   return { kind: 'cloud', folderId: p.get('folder'), fileId: p.get('file') };
 }
 
+function viewParams(v: View, params = new URLSearchParams()) {
+  for (const k of ['folder', 'file', 'chat', 'agent', 'name']) params.delete(k);
+  if (v.kind === 'cloud' && v.folderId) params.set('folder', v.folderId);
+  if (v.kind === 'chats' || v.kind === 'agents') {
+    params.set(v.kind === 'chats' ? 'chat' : 'agent', v.kind === 'agents' && v.byChats ? '*chats' : v.chatId || '');
+    if (v.chatId && v.chatName) params.set('name', v.chatName);
+  }
+  return params;
+}
+
 function writeView(v: View, push = true) {
   const url = new URL(window.location.href);
-  for (const k of ['folder', 'file', 'chat', 'agent', 'name']) url.searchParams.delete(k);
-  if (v.kind === 'cloud' && v.folderId) url.searchParams.set('folder', v.folderId);
-  if (v.kind === 'chats' || v.kind === 'agents') {
-    url.searchParams.set(v.kind === 'chats' ? 'chat' : 'agent', v.kind === 'agents' && v.byChats ? '*chats' : v.chatId || '');
-    if (v.chatId && v.chatName) url.searchParams.set('name', v.chatName);
-  }
+  viewParams(v, url.searchParams);
   if (url.href === window.location.href) return;
   if (push) window.history.pushState({ nfPushed: true }, '', url); else window.history.replaceState(window.history.state, '', url);
 }
@@ -62,6 +68,8 @@ export default function FilesScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [view, setView] = useState<View>(() => (typeof window === 'undefined' ? { kind: 'cloud', folderId: null } : readView()));
   const [trail, setTrail] = useState<CloudFolder[]>([]);
+  const [resolving, setResolving] = useState(view.kind === 'cloud' && !!(view.folderId || view.fileId));
+  const request = useRef<symbol | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [sectionMenu, setSectionMenu] = useState<MenuAnchor | null>(null);
   const cloudMenu = useRef<CloudMenuApi | null>(null);
@@ -73,49 +81,70 @@ export default function FilesScreen() {
   const toggleTree = useCallback(() => setTreeOpen((v) => { const next = !v; try { localStorage.setItem('nf:tree-v2', next ? '1' : '0'); } catch { /* без памяти */ } return next; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || view.kind !== 'cloud') return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); toggleTree(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleTree]);
+  }, [toggleTree, view.kind]);
   const agentOn = useAgentBridge((s) => s.available);
   const cachedTrail = useRef<CloudFolder[]>([]);
   useEffect(() => { cachedTrail.current = trail; }, [trail]);
 
   // Папка из адреса → цепочка крошек. Файл из адреса → его папка и подсветка.
   const resolve = useCallback(async (v: View) => {
-    if (v.kind !== 'cloud') return;
-    if (v.fileId) {
-      const f = await getFile(v.fileId);
-      if (!f) { showToast('Файл не найден или к нему нет доступа', 'error'); setTrail([]); return; }
-      setTrail(f.folderId ? await folderChain(f.folderId) : []);
-      setHighlight(f.id);
-      recordVisit({ id: f.id, kind: 'file', title: f.name, subtitle: 'Файл', sub: /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(f.name) ? `img|${f.url}` : undefined, path: links.file(f.id) });
-      return;
+    const current = Symbol();
+    request.current = current;
+    setHighlight(null);
+    if (v.kind !== 'cloud') { setResolving(false); return; }
+    setResolving(true);
+    try {
+      const file = v.fileId ? await getFile(v.fileId) : null;
+      if (current !== request.current) return;
+      if (v.fileId && !file) {
+        showToast('Файл не найден или к нему нет доступа', 'error');
+        setTrail([]);
+        return;
+      }
+      const id = file ? file.folderId : v.folderId;
+      const known = cachedTrail.current.findIndex((f) => f.id === id);
+      const path = !id ? [] : known >= 0 ? cachedTrail.current.slice(0, known + 1) : await folderChain(id);
+      if (current !== request.current) return;
+      if (id && !path.length) showToast('Папка не найдена или к ней нет доступа', 'error');
+      setTrail(path);
+      if (file) {
+        setHighlight(file.id);
+        recordVisit({ id: file.id, kind: 'file', title: file.name, subtitle: 'Файл', sub: /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(file.name) ? `img|${file.url}` : undefined, path: links.file(file.id) });
+      }
+    } finally {
+      if (current === request.current) setResolving(false);
     }
-    if (!v.folderId) { setTrail([]); return; }
-    const known = cachedTrail.current.findIndex((x) => x.id === v.folderId);
-    if (known >= 0) { setTrail(cachedTrail.current.slice(0, known + 1)); return; }
-    const chain = await folderChain(v.folderId);
-    if (!chain.length) showToast('Папка не найдена или к ней нет доступа', 'error');
-    setTrail(chain);
   }, []);
 
   useEffect(() => {
-    // Цепочка папок из адреса — после монтирования, отдельной задачей.
-    void Promise.resolve(readView()).then(resolve);
+    void resolve(readView());
     const onPop = () => { const v = readView(); setView(v); void resolve(v); };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    return () => { request.current = null; window.removeEventListener('popstate', onPop); };
   }, [resolve]);
 
   // Папка, в которой человек оказался (кликом, по крошке, по ссылке), попадает в историю посещений Spotlight.
   const here = trail[trail.length - 1];
+  const destination = view.kind === 'cloud'
+    ? here ? links.folder(here.id) : paths.files
+    : paths.files + '?' + viewParams(view);
+  useSectionDestination(resolving ? '' : myId(), paths.files, destination);
   useEffect(() => {
     if (view.kind === 'cloud' && here) recordVisit({ id: here.id, kind: 'folder', title: here.name, subtitle: 'Папка', sub: here.color || undefined, path: links.folder(here.id) });
   }, [here, view.kind]);
 
-  const go = useCallback((v: View) => { writeView(v); setView(v); setHighlight(null); }, []);
+  const go = useCallback((v: View) => {
+    request.current = null;
+    setResolving(false);
+    writeView(v);
+    setView(v);
+    setHighlight(null);
+  }, []);
 
   const openFolder = (f: CloudFolder) => {
     setTrail((t) => [...t, f]);
@@ -187,8 +216,13 @@ export default function FilesScreen() {
                 title="Загрузить в эту папку" aria-label="Загрузить в эту папку"><Upload size={16} aria-hidden="true" /></button>
             </aside>
           )}
-          {treeOpen && <Splitter containerRef={splitRef} cssVar="--nf-side" storageKey="nf:tree-width" min={200} max={520} initial={260} label="Ширина дерева папок" />}
-          <CloudView
+          {treeOpen && <Splitter containerRef={splitRef} cssVar="--nf-side" storageKey="nf:tree-width" min={180} max={520} maxRatio={0.42} initial={260} label="Ширина дерева папок" />}
+          {resolving ? (
+            <section className="nf-view">
+              <header className="nf-bar"><div className="nf-left">{lead}</div></header>
+              <div className="nf-scroll"><FilesSkeleton /></div>
+            </section>
+          ) : <CloudView
             lead={lead}
             trail={trail}
             onOpenFolder={openFolder}
@@ -196,7 +230,7 @@ export default function FilesScreen() {
             highlightId={highlight}
             menuApi={cloudMenu}
             onSummary={setSummary}
-          />
+          />}
         </div>
       )}
       {view.kind === 'chats' && !view.chatId && <ChatList lead={lead} onOpen={(c) => go({ kind: 'chats', chatId: c.chatId, chatName: c.chatName })} />}
