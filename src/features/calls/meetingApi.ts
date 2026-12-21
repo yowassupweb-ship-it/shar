@@ -1,4 +1,10 @@
 /** Публичные встречи-звонки: создание, вход гостя и сигнализация. */
+import { PUBLIC_ORIGIN } from '@/shared/navigation/routes';
+
+/** Адрес для ссылок, которые уходят людям: в Shar OS интерфейс открыт на 127.0.0.1, а звать гостей нужно на домен. */
+function meetingOrigin(): string {
+  return typeof window !== 'undefined' && window.sharDesktop ? PUBLIC_ORIGIN : window.location.origin;
+}
 
 export interface MeetingParticipant {
   id: string;
@@ -73,7 +79,7 @@ export function meetingWsUrl(path: string): string {
 
 /** Ссылка, которую отправляют коллегам и людям снаружи. */
 export function meetingLink(token: string): string {
-  return `${window.location.origin}/call/${encodeURIComponent(token)}`;
+  return `${meetingOrigin()}/call/${encodeURIComponent(token)}`;
 }
 
 export const meetingApi = {
@@ -82,7 +88,7 @@ export const meetingApi = {
     json({
       title,
       ...(chatId ? { chatId } : {}),
-      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      origin: typeof window !== 'undefined' ? meetingOrigin() : undefined,
     }),
   ),
 
@@ -90,7 +96,7 @@ export const meetingApi = {
     `/api/calls/meetings/${encodeURIComponent(token)}/invite`,
     json({
       chatId,
-      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      origin: typeof window !== 'undefined' ? meetingOrigin() : undefined,
     }),
   ),
 

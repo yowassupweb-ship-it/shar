@@ -19,12 +19,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -199,8 +200,12 @@ def _public_meeting(meeting: Dict[str, Any]) -> Dict[str, Any]:
 def _clean_origin(value: Optional[str]) -> str:
     origin = str(value or "").strip().rstrip("/")
     if re.match(r"^https?://[^\s/]+$", origin):
-        return origin
-    return ""
+        # Интерфейс Shar OS открыт на 127.0.0.1 — такую ссылку наружу не отправишь: зовём гостей на домен.
+        host = (urlparse(origin).hostname or "").lower()
+        if host not in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+            return origin
+    fallback = os.getenv("SHAR_PUBLIC_URL", "").strip().rstrip("/")
+    return fallback if re.match(r"^https?://[^\s/]+$", fallback) else ""
 
 
 def _meeting_link(token: str, origin: Optional[str]) -> str:
