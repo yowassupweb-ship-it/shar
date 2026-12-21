@@ -13,7 +13,7 @@ import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { Avatar } from '@/shared/ui/Avatar';
 import { formatTime, tintFor } from '@/shared/ui/format';
 import { previewText, type Msg } from '../store';
-import { animateReactions, motion, resizeReactionBubble, spawnReactionGhost, takeSendOrigin } from '../motion/chatMotion';
+import { animateReactions, measureReactions, motion, takeSendOrigin, type ReactionLayout } from '../motion/chatMotion';
 import {
   CallLine, classify, FileCard, firstUrl, Media, MeetingInviteCard, meetingInviteOf, NoticeCard, notificationInfo, readerName,
   RichText, SharedItemCard,
@@ -56,13 +56,14 @@ function Tail() {
 }
 
 type ReactionEntry = [emoji: string, ids: Array<string | number>];
+type TipState = { anchor: DOMRect; entries: ReactionEntry[]; action?: string; closing?: boolean };
 
 /**
  * Кто поставил реакцию — своя всплывашка вместо системной подсказки: эмодзи, число и люди с аватарками
  * («Вы» — первым). Рисуется поверх окна (портал), над пилюлей; не влезает сверху — под ней, у краёв окна
  * прижимается внутрь. Только мышь: на телефоне долгое нажатие уже занято меню сообщения.
  */
-function ReactionTip({ anchor, entries, ctx }: { anchor: DOMRect; entries: ReactionEntry[]; ctx: RowCtx }) {
+function ReactionTip({ anchor, entries, action, closing, ctx }: TipState & { ctx: RowCtx }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
@@ -74,7 +75,7 @@ function ReactionTip({ anchor, entries, ctx }: { anchor: DOMRect; entries: React
     setPos({ left, top: above >= 8 ? above : anchor.bottom + 6 });
   }, [anchor]);
   return createPortal(
-    <div ref={ref} className="cxm-rtip" role="tooltip" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+    <div ref={ref} className="cxm-rtip" role="tooltip" data-closing={closing} style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
       {entries.map(([emoji, ids]) => {
         const sorted = [...ids.map(String)].sort((a, b) => Number(b === ctx.myId) - Number(a === ctx.myId));
         return (
@@ -82,6 +83,7 @@ function ReactionTip({ anchor, entries, ctx }: { anchor: DOMRect; entries: React
             <div className="cxm-rtip-head">
               <img src={getAppleEmojiUrl(emoji)} alt={emoji} draggable={false} />
               <span>{ids.length}</span>
+              {action && <span className="cxm-rtip-action">{action}</span>}
             </div>
             {sorted.slice(0, 12).map((id) => {
               const u = ctx.users[id];
@@ -103,7 +105,7 @@ function ReactionTip({ anchor, entries, ctx }: { anchor: DOMRect; entries: React
 }
 
 function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
-  const [tip, setTip] = useState<{ anchor: DOMRect; entries: ReactionEntry[] } | null>(null);
+  const [tip, setTip] = useState<TipState | null>(null);
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const entries = Object.entries(m.metadata?.reactions || {}).filter(([, ids]) => Array.isArray(ids) && ids.length) as ReactionEntry[];
@@ -114,18 +116,35 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
   if (!entries.length) return null;
   const shown = entries.slice(0, 3);
   // Небольшая задержка — список не мелькает, когда мышь просто проходит над лентой.
-  const hover = (list: ReactionEntry[]) => ({
+  const dismiss = () => { window.clearTimeout(timer.current); setTip(null); };
+  const hover = (list: ReactionEntry[], action?: string) => ({
     onPointerEnter: (e: React.PointerEvent<HTMLElement>) => {
       if (e.pointerType !== 'mouse') return;
       const anchor = e.currentTarget.getBoundingClientRect();
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setTip({ anchor, entries: list }), tip ? 0 : 250);
+      if (tip) setTip({ anchor, entries: list, action });
+      else timer.current = window.setTimeout(() => setTip({ anchor, entries: list, action }), 250);
     },
-    onPointerLeave: () => { window.clearTimeout(timer.current); setTip(null); },
+    onPointerLeave: () => {
+      window.clearTimeout(timer.current);
+      if (!tip || !motion.canMove()) { setTip(null); return; }
+      // Можно пересечь зазор между соседними реакциями без повторного ожидания.
+      setTip({ ...tip, closing: true });
+      timer.current = window.setTimeout(() => setTip(null), 240);
+    },
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (!e.currentTarget.matches(':focus-visible')) return;
+      window.clearTimeout(timer.current);
+      setTip({ anchor: e.currentTarget.getBoundingClientRect(), entries: list, action });
+    },
+    onBlur: dismiss,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (tip && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); dismiss(); }
+    },
   });
   return (
     <div className="cxm-reactions" onClick={(e) => e.stopPropagation()}>
-      {tip && <ReactionTip anchor={tip.anchor} entries={tip.entries} ctx={ctx} />}
+      {tip && <ReactionTip {...tip} ctx={ctx} />}
       {shown.map(([emoji, ids]) => {
         const mine = ids.map(String).includes(ctx.myId);
         const people = ids.map((id) => ctx.users[String(id)]).filter(Boolean) as User[];
@@ -139,12 +158,9 @@ function Reactions({ m, ctx }: { m: Message; ctx: RowCtx }) {
             aria-label={`${emoji}: ${ids.length}${mine ? ', вы тоже' : ''}`}
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              setTip(null);
-              if (mine && ids.length === 1) spawnReactionGhost(e.currentTarget);
-              ctx.onReact(m, emoji);
-            }}
-            {...hover([[emoji, ids]])}
+            aria-pressed={mine}
+            onClick={() => { dismiss(); ctx.onReact(m, emoji); }}
+            {...hover([[emoji, ids]], mine ? 'Снять реакцию' : 'Добавить реакцию')}
           >
             <span className="cxm-reaction-people">
               {people.slice(0, 3).map((u) => (
@@ -165,21 +181,19 @@ type LineProps = { reactions?: MessageReactions; children: ReactNode };
 
 // Снимаем реальный размер до перестановки времени и реакций. Так же работает
 // для изменений с другого устройства, где локального клика не было.
-class MessageLine extends Component<LineProps, object, DOMRect | null> {
+class MessageLine extends Component<LineProps, object, ReactionLayout | null> {
   private line: HTMLDivElement | null = null;
   private attach = (el: HTMLDivElement | null) => { this.line = el; };
 
   getSnapshotBeforeUpdate(prev: LineProps) {
-    if (prev.reactions === this.props.reactions || !motion.canMove()) return null;
-    if (Object.keys(prev.reactions ?? {}).length === Object.keys(this.props.reactions ?? {}).length) return null;
-    return this.line?.querySelector('.cxm-bubble')?.getBoundingClientRect() ?? null;
+    if (!this.line || prev.reactions === this.props.reactions || !motion.canMove()) return null;
+    return measureReactions(this.line, prev.reactions, this.props.reactions);
   }
 
-  componentDidUpdate(prev: LineProps, _state: object, box: DOMRect | null) {
+  componentDidUpdate(prev: LineProps, _state: object, layout: ReactionLayout | null) {
     const row = this.line?.parentElement;
     if (!row || prev.reactions === this.props.reactions) return;
-    if (box) resizeReactionBubble(row, box);
-    animateReactions(row, prev.reactions, this.props.reactions);
+    animateReactions(row, prev.reactions, this.props.reactions, layout);
   }
 
   render() {

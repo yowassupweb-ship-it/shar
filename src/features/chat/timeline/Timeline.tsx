@@ -222,7 +222,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
   const shot = menu?.shot;
   useEffect(() => {
     if (!closing) return;
-    const timer = window.setTimeout(() => updateMenu((cur) => cur?.closing ? null : cur), shot ? 185 : 125);
+    const timer = window.setTimeout(() => updateMenu((cur) => cur?.closing ? null : cur), shot ? 210 : 185);
     return () => window.clearTimeout(timer);
   }, [closing, shot]);
   const [forwarding, setForwarding] = useState<Message[] | null>(null);
