@@ -167,13 +167,15 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   // ── Комментарии, как в документах: панель справа (открыта/закрыта — помним), ветки к выделенному тексту ──
   const [cmOpen, setCmOpenState] = useState(() => { try { return localStorage.getItem('nx:task-comments') === '1'; } catch { return false; } });
   const setCmOpen = (v: boolean) => { setCmOpenState(v); try { localStorage.setItem('nx:task-comments', v ? '1' : '0'); } catch { /* без памяти */ } };
-  // Закрытие — тоже плавное: панель ещё CM_CLOSE_MS на экране с пометкой «закрывается» (уезжает), потом убирается.
-  const [cmMounted, setCmMounted] = useState(cmOpen);
+  // В Electron панель сразу занимает своё место. Только в браузере ждём конца анимации закрытия.
+  const [keepComments, setKeepComments] = useState(false);
   useEffect(() => {
-    if (cmOpen) { setCmMounted(true); return undefined; }
-    const t = window.setTimeout(() => setCmMounted(false), CM_CLOSE_MS);
+    if (window.sharDesktop) return;
+    if (cmOpen) { setKeepComments(true); return; }
+    if (!keepComments) return;
+    const t = window.setTimeout(() => setKeepComments(false), CM_CLOSE_MS);
     return () => window.clearTimeout(t);
-  }, [cmOpen]);
+  }, [cmOpen, keepComments]);
   const commentSource = useMemo(() => taskCommentSource(draft ? null : task.id), [draft, task.id]);
   const comments = useCommentSource(commentSource);
   // В списке у задачи — то же число, что на кнопке комментариев: незакрытые ветки.
@@ -790,7 +792,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         />
       )}
     </section>
-      {cmMounted && !draft && (
+      {(cmOpen || keepComments) && !draft && (
         <>
           <div className="ntd-cm-scrim" data-closing={!cmOpen || undefined} aria-hidden="true" onClick={() => setCmOpen(false)} />
           <CommentsPanel comments={comments} kind="task" canModerate={String(task.authorId || '') === myId()} getAnchor={getCommentAnchor}

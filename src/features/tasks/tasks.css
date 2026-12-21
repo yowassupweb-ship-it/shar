@@ -750,6 +750,8 @@ html[data-theme="black"] .ntl { --ntl-branch: color-mix(in srgb, var(--text-main
   .ntd-shell > .nws-cm .nws-cm-tabs { margin-bottom: var(--space-2); flex: none; }
   .ntd-shell > .nws-cm .nws-cm-list { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
 }
+/* В Electron комментарии открываются на месте, в том числе в узком окне. */
+html[data-platform="electron"] .ntd-shell > :is(.nws-cm, .ntd-cm-scrim) { animation: none; }
 .ntd-cm-btn { position: relative; }
 .ntd-cm-btn[aria-pressed="true"] { color: var(--accent-color); background: var(--surface-selected); }
 .ntd-cm-count {
