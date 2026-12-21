@@ -279,7 +279,7 @@ test('DeepSeek: пустой обрезанный ответ — ошибка, �
     { child: null, stopped: false, kill() {} },
   );
   api.server.close();
-  assert.equal(calls, 3); // исходный ответ и две попытки продолжить/сократить
+  assert.equal(calls, 5); // исходный ответ и четыре попытки продолжить/сократить
   assert.equal(state.text, '');
   assert.match(state.failure, /лимит вывода/);
   fs.rmSync(base, { recursive: true, force: true });
