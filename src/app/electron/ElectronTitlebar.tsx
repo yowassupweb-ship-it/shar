@@ -12,6 +12,7 @@ import { readChatPrefs } from '@/shared/settings/chatPrefs';
 import type { UpdaterStatus } from '@/shared/types/electron';
 import { Spinner } from '@/shared/ui/Spinner';
 import './electron.css';
+import './electronMotion.css';
 
 /**
  * Шапка окна для компьютера (Electron): окно без системной рамки, поэтому

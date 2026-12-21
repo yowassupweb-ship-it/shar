@@ -200,6 +200,19 @@ export function SpotlightHost() {
   return createPortal(<SpotlightDialog />, root);
 }
 
+// Снимаем геометрию один раз при открытии. Ширина кнопки зависит и от масштаба
+// окна, и от виджетов в шапке. В браузере сохраняем обычное появление панели.
+function measureSearchOrigin(panel: HTMLDivElement | null) {
+  if (!panel || panel.dataset.fromTitlebar || !window.sharDesktop || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const button = document.querySelector('.ntb-search')?.getBoundingClientRect();
+  if (!button?.width) return;
+  const box = panel.getBoundingClientRect();
+  panel.style.setProperty('--search-offset', `${button.top - box.top}px`);
+  panel.style.setProperty('--search-width', `${button.width}px`);
+  panel.style.setProperty('--search-height', `${button.height}px`);
+  panel.dataset.fromTitlebar = 'true';
+}
+
 function SpotlightDialog() {
   const chats = useChatStore((s) => s.chats);
   const me = useChatStore((s) => s.me);
@@ -423,7 +436,7 @@ function SpotlightDialog() {
   let lastGroup = '';
   return (
     <div className="nx-scrim nsp-scrim" data-kind="spotlight" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="nsp" role="dialog" aria-modal="true" aria-label="Поиск по Шару" onKeyDown={onKeyDown}>
+      <div ref={measureSearchOrigin} className="nsp" role="dialog" aria-modal="true" aria-label="Поиск по Шару" onKeyDown={onKeyDown}>
         <div className="nsp-field">
           <SearchIcon size={18} aria-hidden="true" />
           <input

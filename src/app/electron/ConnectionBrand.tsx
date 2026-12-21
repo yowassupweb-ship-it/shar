@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { useSpotlight } from '@/features/spotlight';
 import type { RealtimeStatus } from '@/shared/realtime/realtime';
 import SharMark from '@/shared/ui/SharMark';
@@ -13,6 +14,7 @@ const labels = {
 
 /** Короткие попытки переподключения не должны мигать между «Нет связи» и «Подключение». */
 export default function ConnectionBrand({ status }: { status: RealtimeStatus }) {
+  const { pathname } = useLocation();
   const searching = useSpotlight((s) => s.open);
   const [phase, setPhase] = useState<keyof typeof labels>(status === 'down' ? 'down' : 'open');
   const lost = useRef(status === 'down');
@@ -44,7 +46,7 @@ export default function ConnectionBrand({ status }: { status: RealtimeStatus }) 
             <source media="(prefers-reduced-motion: reduce)" srcSet="/icons/shar-logo.svg" />
             <img src={spinningMark} alt="" width="22" height="22" draggable={false} />
           </picture>
-        ) : <SharMark size={22} />}
+        ) : <SharMark key={pathname} size={22} />}
         {phase === 'open' && (
           <svg className="ntb-lens" viewBox="0 0 22 22">
             <ellipse cx="11" cy="11" rx="9" ry="3.8" />

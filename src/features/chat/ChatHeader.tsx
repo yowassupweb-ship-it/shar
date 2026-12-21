@@ -38,6 +38,8 @@ export default function ChatHeader({
   onJump: (messageId: string) => void;
 }) {
   const chat = useChatStore((s) => s.chats[chatId]);
+  // В Electron при смене чата повторяем появление аватара и названия, сохраняя фокус на кнопке.
+  const motionKey = window.sharDesktop ? chatId : '';
   const me = useChatStore((s) => s.me);
   const users = useChatStore((s) => s.users);
   const typing = useChatStore((s) => s.typing[chatId]);
@@ -150,8 +152,8 @@ export default function ChatHeader({
             aria-label={`Профиль: ${title}`}
             aria-expanded={panel === 'profile'}
           >
-            <Avatar name={title} seed={chatId} src={chat?.avatar || other?.avatar} person={Boolean(chat && !group && !kind)} kind={kind} online={Boolean(other?.isOnline)} size={40} />
-            <span className="cxh-text">
+            <Avatar key={motionKey} name={title} seed={chatId} src={chat?.avatar || other?.avatar} person={Boolean(chat && !group && !kind)} kind={kind} online={Boolean(other?.isOnline)} size={40} />
+            <span key={`title-${motionKey}`} className="cxh-text">
               <span className="cxh-title-line">
                 <span className="cxh-title">{title}</span>
                 {muted && <BellOff className="cxh-muted" size={12} aria-label="Звук выключен" />}
