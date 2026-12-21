@@ -5,7 +5,7 @@ import { Keyboard, Smile, X } from 'lucide-react';
 import { AttachmentMenu, AttachmentStrip } from './ComposerAttachments';
 import { ComposerAttach, ComposerMic, ComposerSend } from './composerIcons';
 import { captureSendOrigin } from './motion/chatMotion';
-import { DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
+import { CopyIcon, DeleteIcon, EditIcon, ForwardIcon, ReplyIcon } from './messageIcons';
 import { CoreContour } from '@/shared/ui/CoreIcon';
 import { Avatar } from '@/shared/ui/Avatar';
 import type { User } from '@/shared/types/chat';
@@ -19,7 +19,7 @@ import { readDraft, writeDraft } from './drafts';
 import { readAttachDraft, writeAttachDraft } from './attachDrafts';
 import { scheduleMessage, whenLabel } from './scheduled';
 import { ScheduledBar, ScheduleMenu, SchedulePicker } from './ScheduledUi';
-import { deleteMessage, editMessage, forwardMessages, forwardToAgentFrom } from './messageActions';
+import { copyMessages, deleteMessage, editMessage, forwardMessages, forwardToAgentFrom } from './messageActions';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import {
   displayName, isGroupChat, notifyTyping, previewText, sendFiles, sendPoll, sendText, setCompose, uploadForLater, setForwardDraft, setPanel, setSelection,
@@ -348,6 +348,10 @@ ${d.text}` : d.text));
           <span className="cxc-select-count">Выбрано: {msgs.length}</span>
           <button type="button" className="nx-icon-btn" disabled={!msgs.length} onClick={() => setForwarding(msgs)} aria-label="Переслать выбранные">
             <ForwardIcon size={18} aria-hidden="true" />
+          </button>
+          <button type="button" className="nx-icon-btn" disabled={!msgs.length} title="Копировать выбранные сообщения" aria-label="Копировать выбранные"
+            onClick={() => { void copyMessages(msgs, useChatStore.getState().threads[chatId]?.ids, (m) => displayName(users[String(m.authorId)]) || m.authorName || 'Сообщение'); }}>
+            <CopyIcon size={18} aria-hidden="true" />
           </button>
           {agentOn && (
             <button type="button" className="nx-icon-btn" disabled={!msgs.length} title="Переслать агенту — он увидит только эти сообщения"

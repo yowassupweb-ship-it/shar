@@ -294,6 +294,49 @@ export async function copySelectionOr(msg: Message) {
   }
 }
 
+/**
+ * Копировать выбранные сообщения в формате Telegram: `[ДД.ММ.ГГГГ ЧЧ:ММ] Автор: текст`.
+ * Сначала по порядку в ленте (а не в порядке кликов), каждое — отдельной строкой, многострочный
+ * текст остаётся как был. Разметка снимается, чтобы вставить номера и заказы в письмо или таблицу
+ * без звёздочек и скобок.
+ */
+export async function copyMessages(messages: Message[], orderedIds?: string[], nameOf?: (m: Message) => string) {
+  if (!messages.length) return false;
+  const order = orderedIds ? new Map(orderedIds.map((id, i) => [String(id), i])) : null;
+  const sorted = [...messages].sort((a, b) => (order
+    ? (order.get(String(a.id)) ?? 0) - (order.get(String(b.id)) ?? 0)
+    : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
+  const stamp = (value: string | number | Date) => {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  const text = sorted.map((m) => {
+    const body = plainFromMarkdown(String(m.content || '')).trim();
+    const files = (m.attachments || [])
+      .map((a) => String((a as { name?: string; filename?: string })?.name || (a as { name?: string; filename?: string })?.filename || 'файл'))
+      .join(', ');
+    const textBody = [body, files ? `[${files}]` : ''].filter(Boolean).join('\n');
+    if (!textBody) return '';
+    const author = (nameOf?.(m) || m.authorName || 'Кто-то').trim();
+    const when = stamp(m.createdAt);
+    return `[${when}] ${author}: ${textBody}`;
+  }).filter(Boolean).join('\n');
+  if (!text) {
+    showToast('В выбранных сообщениях нечего копировать', 'error');
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`Скопировано сообщений: ${sorted.length}`, 'success');
+    return true;
+  } catch {
+    showToast('Не удалось скопировать', 'error');
+    return false;
+  }
+}
+
 export async function editPoll(chatId: string, messageId: string, question: string, options: string[], multipleChoice: boolean, isAnonymous: boolean, allowRevote: boolean) {
   const prev = findMsg(chatId, messageId)?.metadata?.poll;
   const poll = {

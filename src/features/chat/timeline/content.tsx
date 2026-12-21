@@ -144,19 +144,18 @@ const MENTION_AFTER = '(?![\\p{L}\\p{N}_])';
 export type MentionInfo = { id?: string; name: string; avatar?: string };
 
 /** Текст с эмодзи Apple и @упоминаниями в рамке с аватаркой и именем.
- *  Имена из метаданных сообщения (могут быть с пробелами) идут первыми и
- *  сортируются от длинных к коротким; одиночные @токены (ручной ввод, старые
- *  сообщения) подсвечиваются тем же проходом. */
+ *  Подсвечиваем только выбранных при отправке людей из Шара (их id лежат в mentions сообщения):
+ *  произвольные @токены вроде имени Telegram-канала не трогаем — они не упоминания. */
 function renderEmojiWithMentions(text: string, key: string, mentions?: MentionInfo[]): ReactNode {
-  const out: ReactNode[] = [];
   const byName = new Map<string, MentionInfo>();
   for (const info of mentions || []) {
     const name = info.name.trim();
     if (name && !byName.has(name)) byName.set(name, { ...info, name });
   }
   const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
+  if (!names.length) return renderTextWithEmoji(text, key, '1.15em');
+  const out: ReactNode[] = [];
   const alternatives = names.map((name) => `@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${MENTION_AFTER}`);
-  alternatives.push('@[\\p{L}\\p{N}_.-]{1,64}');
   const re = new RegExp(`${MENTION_BEFORE}(?:${alternatives.join('|')})`, 'gu');
   let last = 0;
   let part = 0;
