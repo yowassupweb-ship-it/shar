@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.5.9"; // 1.5.9 — DeepSeek повторяет запрос при обрыве соединения; 1.5.8 — без ограничения числа раундов (только страж повторов и таймаут)
+const VERSION = "1.6.0"; // 1.6.0 — большие таблицы и файлы: полные результаты инструментов, сжатие контекста, многочасовой лимит, продление ключа MCP; 1.5.9 — повтор при обрыве DeepSeek
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -39,7 +39,10 @@ const CLI = {
   gemini: process.env.GEMINI_COMMAND || "gemini",
   kimi: process.env.KIMI_COMMAND || "kimi",
 };
-const RUN_TIMEOUT_MS = 30 * 60_000;
+// Один запуск агента может идти часами (большие таблицы и файлы): предел настраивается минутами, по умолчанию 6 часов.
+const RUN_TIMEOUT_MIN = Math.max(1, Number(process.env.SHAR_RUN_TIMEOUT_MIN) || 360);
+const RUN_TIMEOUT_MS = RUN_TIMEOUT_MIN * 60_000;
+const RUN_TIMEOUT_LABEL = RUN_TIMEOUT_MIN % 60 === 0 ? `${RUN_TIMEOUT_MIN / 60} ч` : `${RUN_TIMEOUT_MIN} мин`;
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 // Раздутая сессия дороже новой: каждый шаг пересылает весь контекст. Сначала сжимаем (/compact), потом — заново.
 // Пороги — как у наблюдателей MBOX (scripts/chat-threads.mjs), проверены там на живых чатах.
@@ -262,6 +265,7 @@ function promptText(job, resumed) {
 
 // Возможности MCP меняются быстрее сессий CLI. Краткая памятка предотвращает повторение уже снятых ограничений.
 const OFFICE_GUIDE = `Актуальные возможности Шара: list_items даёт snippet; read_item читает документ по id и таблицу по sheet/range.
+Большие таблицы и файлы: read_item у таблицы отдаёт страницу (до 5000 строк, 200 колонок и 100 000 знаков JSON за вызов; max_rows/max_cols/max_chars поднимают предел) и поля hasMore/nextOffset/nextRange/nextColumnRange — листайте по ним, пока hasMore не станет false, первая страница не вся таблица. file_read у xlsx отдаёт ВСЕ строки листа (до 200 000) и листается по nextOffset/nextLine (offset, max_chars до 250 000, from_line/to_line до 5000 строк). update_table принимает до 100 операций и до 10 000 ячеек / 5 000 строк за операцию; create_table — до 50 000 строк. Работайте с большими объёмами страницами и сохраняйте промежуточный результат, не бросайте задачу из-за размера.
 Документ: update_document mode=insert с after_text вставляет в середину; edit_document replacements заменяет до 50 строк за одну запись, сохраняя оформление. Заметка: read_item показывает вкладки, tab читает одну; edit_note с tab правит только выбранную вкладку, replacements — несколько фрагментов. Таблица: update_table operations меняет несколько листов атомарно.
 Для изменений с прошлого визита — changes_list(since=время прошлого визита), затем item_versions и diff_item; перед рискованной записью — dry_run (он показывает diff). Ответ записи содержит updatedAt.
 edit_note и edit_document сначала ищут точное совпадение, затем безопасно учитывают типографские пробелы, тире и кавычки; если совпадений несколько — уточните фрагмент.
@@ -460,7 +464,7 @@ function streamCli(command, args, opts, entry, handle, state) {
     entry.child = child;
     let buffer = "";
     let tail = "";
-    const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; child.kill(); }, RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => { state.failure = `Агент работал дольше ${RUN_TIMEOUT_LABEL} — остановлен`; child.kill(); }, RUN_TIMEOUT_MS);
     const feed = (line) => {
       const text = line.trim();
       if (!text.startsWith("{")) { if (text) tail = `${tail}\n${text}`.slice(-3000); return; }
@@ -530,7 +534,8 @@ function addStep(state, step, report, entry = null) {
     const stop = trackRepeat(state, step, report, entry);
     if (stop) { state.steps.push(step); return step; }
   }
-  if (state.steps.length >= 400) return null;
+  // В ленте держим последние 400 шагов: при многочасовой работе новые шаги не пропадают из-за старого предела.
+  if (state.steps.length >= 400) state.steps.shift();
   state.steps.push(step);
   report.send({ type: "progress", steps: state.steps });
   return step;
@@ -751,7 +756,8 @@ function runClaude(job, dirs, resumeId, report, entry) {
 
 const WARM = process.env.SHAR_WARM !== "0";
 const WARM_IDLE_MS = Number(process.env.SHAR_WARM_IDLE_MS) || 8 * 60_000;
-const WARM_MAX_MS = 40 * 60_000;
+// Тёплый процесс живёт долго: за чат можно вернуться через несколько часов работы и продолжить в нём же.
+const WARM_MAX_MS = Math.max(RUN_TIMEOUT_MS, (Number(process.env.SHAR_WARM_MAX_MIN) || 720) * 60_000);
 const warmSlots = new Map(); // «пользователь:чат» → процесс
 const warmQueues = new Map(); // «пользователь:чат» → очередь ответов: в один процесс сообщения идут по одному
 
@@ -837,11 +843,16 @@ function claudeTurn(slot, job, state, entry, handle, payload) {
   return new Promise((resolve, reject) => {
     clearTimeout(slot.idle);
     let done = false;
-    const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; try { slot.child.kill(); } catch { /* уже закрыт */ } }, RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => { state.failure = `Агент работал дольше ${RUN_TIMEOUT_LABEL} — остановлен`; try { slot.child.kill(); } catch { /* уже закрыт */ } }, RUN_TIMEOUT_MS);
+    // Ключ MCP у тёплого процесса продлеваем и во время долгого ответа, а не только в начале сообщения: иначе через
+    // час работы инструменты начали бы отвечать «ключ истёк». Тот же ключ, тот же job; ошибки продления не рвут ответ.
+    const renew = setInterval(() => { if (!slot.closing) mcpKey(job, slot.keyId).catch(() => undefined); }, 10 * 60_000);
+    renew.unref?.();
     const finish = (settle, value) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearInterval(renew);
       slot.turn = null;
       slot.turns += 1;
       if (!slot.closing && slot.child.exitCode === null) {
@@ -1255,7 +1266,7 @@ async function runKimi(job, dirs, resumeId, report, entry) {
   let thought = "";
   let thoughtAt = 0;
   let todoStep = null;
-  const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; child.kill(); }, RUN_TIMEOUT_MS);
+  const timer = setTimeout(() => { state.failure = `Агент работал дольше ${RUN_TIMEOUT_LABEL} — остановлен`; child.kill(); }, RUN_TIMEOUT_MS);
   const closed = new Promise((resolve) => child.once("close", resolve));
   const write = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
   const request = (method, params) => new Promise((resolve, reject) => {
@@ -1562,7 +1573,8 @@ function runGemini(job, dirs, resumeId, report, entry) {
 // по-прежнему принимает сервер (permissions.reason), журнал вызовов — у ключа.
 // Ключ человека приходит в задаче (job.apiKey) и живёт только в памяти этого запроса: на диск не пишем, в журнал не печатаем.
 
-const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
+// Адрес API читаем на каждый запрос: тесты и локальные прокси меняют SHAR_DEEPSEEK_API без перезапуска модуля.
+const deepseekApi = () => process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
 // Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. От зацикливания
 // стоят страж одинаковых вызовов (trackRepeat) и общий таймаут задачи; отдельного предела числа раундов нет, чтобы
 // долгие задачи вроде разбора таблиц и подготовки документов не обрывались посередине.
@@ -1570,17 +1582,22 @@ const DEEPSEEK_API = process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com"
 // flash/reasoner/v4 на длинной задаче тратят больше на «ход мысли», и при 8192 ответ обрывался пустым.
 const DEEPSEEK_CHAT_MAX_TOKENS = 8192;
 const DEEPSEEK_REASONING_MAX_TOKENS = 32_768;
-const DEEPSEEK_CONTINUATIONS = 2;
+// Длинные ответы (отчёт, разбор таблицы) честно дописываются по частям, а не обрываются после двух продолжений.
+const DEEPSEEK_CONTINUATIONS = Math.max(2, Number(process.env.SHAR_DEEPSEEK_CONTINUATIONS) || 4);
 // Сеть и прокси DeepSeek иногда рвут долгий поток (ошибка undici «terminated»): повторяем тот же раунд, не теряя ход.
 const DEEPSEEK_RETRIES = 3;
 const DEEPSEEK_RETRY_DELAY_MS = process.env.SHAR_NODE_TEST === "1" ? 5 : 1000;
 // DeepSeek не держит сессию (в отличие от CLI): историю разговора носим сами, файлом в каталоге человека.
 // Вызовы инструментов в историю не пишем — модель перечитает нужное через MCP, а контекст от них раздувается.
-const DEEPSEEK_HISTORY_TURNS = 40;
-const DEEPSEEK_HISTORY_CHARS = 60_000;
-// Результат инструмента модели отдаём целиком (документ читается весь), а в ленту — выжимку MAX_STEP_OUTPUT:
-// у CLI-агентов модель тоже получает полный результат, обрезается только показ человеку.
-const DEEPSEEK_TOOL_CHARS = 40_000;
+const DEEPSEEK_HISTORY_TURNS = Math.max(10, Number(process.env.SHAR_DEEPSEEK_HISTORY_TURNS) || 120);
+const DEEPSEEK_HISTORY_CHARS = Math.max(20_000, Number(process.env.SHAR_DEEPSEEK_HISTORY_CHARS) || 240_000);
+// Результат инструмента модели отдаём целиком: страницы больших таблиц и файлов приходят из MCP до 250 000 знаков,
+// поэтому запас ноды выше серверного предела — резать JSON посреди строки нельзя, страницы режет сам инструмент.
+// В ленту человеку по-прежнему идёт выжимка MAX_STEP_OUTPUT: у CLI-агентов модель тоже получает полный результат.
+const DEEPSEEK_TOOL_CHARS = Math.max(250_000, Number(process.env.SHAR_DEEPSEEK_TOOL_CHARS) || 500_000);
+// Бюджет контекста одного запроса DeepSeek: когда история раунда перерастает его, старые результаты инструментов
+// сворачиваются в короткие заглушки — так агент может часами читать и править большие материалы, не упираясь в окно модели.
+const DEEPSEEK_CONTEXT_CHARS = Math.max(60_000, Number(process.env.SHAR_DEEPSEEK_CONTEXT_CHARS) || 260_000);
 
 function deepseekMaxTokens(model) {
   return String(model || "").toLowerCase() === "deepseek-chat" ? DEEPSEEK_CHAT_MAX_TOKENS : DEEPSEEK_REASONING_MAX_TOKENS;
@@ -1607,6 +1624,8 @@ const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "reque
 const DEEPSEEK_WORK_TOOLS = {
   document: ["edit_document", "update_document", "create_document"],
   note: ["edit_note", "update_note", "create_note"],
+  table: ["update_table", "create_table"],
+  file: ["file_read", "file_edit", "file_write"],
   task: ["task_read", "task_edit", "task_update", "task_create"],
 };
 /** Узкая подборка для первого хода: правка не ждёт дополнительного tool_search, обычный чат не платит за эти схемы. */
@@ -1788,6 +1807,67 @@ function deepseekSystem(job, tools) {
   return [head, OFFICE_GUIDE, tools, variable.join("\n"), memory].filter(Boolean).join("\n\n");
 }
 
+/** Оценка объёма сообщения в знаках: текст, аргументы вызовов и имена инструментов. */
+function deepseekMessageChars(message) {
+  let n = String(message.content || "").length + 40;
+  for (const call of message.tool_calls || []) n += String(call.function?.arguments || "").length + String(call.function?.name || "").length + 24;
+  return n;
+}
+
+/**
+ * Ужать историю запроса под окно модели, не теряя ход работы. Порядок бережный:
+ *  1) старые результаты инструментов текущего запуска → короткие заглушки (свежие keepRecent остаются целиком);
+ *  2) старые раунды ассистента (длинные тексты и параметры вызовов) → коротко;
+ *  3) прошлые ходы разговора (до текущего запуска) → начало и конец, середина скрыта;
+ *  4) если всё ещё тесно — сворачиваем и оставшиеся старые результаты, а самый свежий честно обрезаем с пометкой.
+ * Пары assistant(tool_calls) → tool не разрываются: иначе API отвергнет запрос. Возвращает true, если что-то свернули
+ * (или total уже не превышает budget — тогда false).
+ */
+function compactDeepseekContext(messages, runStart, budget, keepRecent = 3) {
+  const total = () => messages.reduce((n, m) => n + deepseekMessageChars(m), 0);
+  if (total() <= budget) return false;
+  const names = new Map();
+  for (const m of messages) for (const call of m.tool_calls || []) names.set(call.id, call.function?.name || "tool");
+  const stub = (m) => `[результат ${names.get(m.tool_call_id) || "tool"} скрыт для экономии контекста; при необходимости вызовите инструмент снова]`;
+  const toolIdx = [];
+  for (let i = runStart; i < messages.length; i += 1) if (messages[i].role === "tool") toolIdx.push(i);
+  // 1. Старые результаты инструментов текущего запуска.
+  for (let k = 0; k < toolIdx.length - keepRecent && total() > budget; k += 1) {
+    const m = messages[toolIdx[k]];
+    if (String(m.content || "").length > 120) m.content = stub(m);
+  }
+  // 2. Старые раунды ассистента: длинные тексты и большие параметры вызовов (append_rows и т. п.).
+  for (let i = runStart; i < messages.length && total() > budget; i += 1) {
+    const m = messages[i];
+    if (m.role !== "assistant") continue;
+    if (m.content && String(m.content).length > 400) m.content = `${String(m.content).slice(0, 400)}…`;
+    for (const call of m.tool_calls || []) {
+      if (String(call.function?.arguments || "").length > 300) call.function.arguments = JSON.stringify({ note: "параметры старого вызова скрыты" });
+    }
+  }
+  // 3. История прошлых ходов: текущий вопрос (последнее сообщение до runStart) не трогаем.
+  for (let i = 1; i < runStart - 1 && total() > budget; i += 1) {
+    const m = messages[i];
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    const text = String(m.content || "");
+    if (text.length > 600) m.content = `${text.slice(0, 300)}\n[…часть прошлого сообщения скрыта для экономии контекста…]\n${text.slice(-200)}`;
+  }
+  // 4. Всё ещё тесно: сворачиваем оставшиеся старые результаты, затем режем самый свежий с честной пометкой.
+  for (let k = Math.max(0, toolIdx.length - keepRecent); k < toolIdx.length - 1 && total() > budget; k += 1) {
+    const m = messages[toolIdx[k]];
+    if (String(m.content || "").length > 120) m.content = stub(m);
+  }
+  if (total() > budget && toolIdx.length) {
+    const last = messages[toolIdx[toolIdx.length - 1]];
+    const text = String(last.content || "");
+    const room = Math.max(4000, budget - (total() - text.length));
+    if (text.length > room) {
+      last.content = `${text.slice(0, room)}\n… [результат обрезан по лимиту контекста: показано ${room} из ${text.length} знаков — запросите следующую часть меньшими страницами]`;
+    }
+  }
+  return true;
+}
+
 /** Временный сбой DeepSeek или сети: обрыв потока («terminated»), сокет, таймаут, 5xx/429. */
 function deepseekTransient(error) {
   if (!error) return false;
@@ -1827,17 +1907,17 @@ function deepseekError(status, raw) {
  * Один ответ модели потоком: текст и рассуждения — в ленту по мере печати, вызовы инструментов — накопленными.
  * Возвращает { text, toolCalls, usage, finish }.
  */
-async function deepseekChat(job, model, messages, tools, state, report, signal) {
+async function deepseekChat(job, model, messages, tools, state, report, signal, maxTokensCap = 0) {
   // 8192 — предел ответа deepseek-chat; рассуждающим моделям нужен запас побольше, иначе весь лимит уходит на
-  // рассуждение и ответ приходит пустым с finish_reason=length.
-  const options = { max_tokens: deepseekMaxTokens(model) };
+  // рассуждение и ответ приходит пустым с finish_reason=length. Cap снижает запас, если окно контекста модели тесное.
+  const options = { max_tokens: maxTokensCap ? Math.min(deepseekMaxTokens(model), maxTokensCap) : deepseekMaxTokens(model) };
   const effort = deepseekReasoningEffort(model, job.effort);
   if (effort) options.reasoning_effort = effort;
   if (tools.length) {
     options.tools = tools;
     options.tool_choice = "auto";
   }
-  const send = (extra) => fetch(`${DEEPSEEK_API}/chat/completions`, {
+  const send = (extra) => fetch(`${deepseekApi()}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${job.apiKey}`, "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ model, messages, stream: true, ...options, ...extra }),
@@ -1943,7 +2023,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
   // Отмена из чата и общий таймаут рвут тот же запрос: у CLI это процесс (entry.child.kill), здесь — сигнал fetch.
   const controller = new AbortController();
   entry.child = { kill: () => controller.abort() };
-  const timer = setTimeout(() => { state.failure = "Агент работал дольше 30 минут — остановлен"; controller.abort(); }, RUN_TIMEOUT_MS);
+  const timer = setTimeout(() => { state.failure = `Агент работал дольше ${RUN_TIMEOUT_LABEL} — остановлен`; controller.abort(); }, RUN_TIMEOUT_MS);
   const startedAt = Date.now();
   let history = [];
   let prompt = "";
@@ -1991,6 +2071,11 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     // Системную часть шлём на каждый ход: сессии у API нет, кэш DeepSeek считает сам по стабильному началу запроса.
     const messages = [{ role: "system", content: deepseekSystem(job, toolsOn ? DEEPSEEK_TOOLS.ready : DEEPSEEK_TOOLS.none) },
       ...history.map((m) => ({ role: m.role, content: m.content })), { role: "user", content: prompt }];
+    // С этого места начинаются раунды текущего запуска: история прошлых ходов лежит до runStart - 1.
+    const runStart = messages.length;
+    let contextBudget = Math.max(60_000, Number(process.env.SHAR_DEEPSEEK_CONTEXT_CHARS) || DEEPSEEK_CONTEXT_CHARS);
+    let contextRetries = 0;
+    let maxTokensCap = 0;
     const totals = { input: 0, cached: 0, output: 0, thinking: 0, context: 0 };
     let rounds = 0;
     let continuations = 0;
@@ -2000,12 +2085,31 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
       rounds += 1;
       state.partial = ""; // текст этого раунда (прошлый уже лёг шагом в ленту)
       state.text = "";
+      // Перед каждым запросом следим за объёмом: старые результаты сворачиваются, свежие остаются как есть.
+      if (compactDeepseekContext(messages, runStart, contextBudget)) {
+        log(`задача ${job.id}: контекст DeepSeek сжат до бюджета ${contextBudget} знаков (раунд ${rounds})`);
+        report.send({ type: "progress", phase: "сжимает контекст" });
+      }
       let turn;
       for (let attempt = 0; ; attempt += 1) {
         try {
-          turn = await deepseekChat(job, model, messages, toolsOn ? tools : [], state, report, controller.signal);
+          turn = await deepseekChat(job, model, messages, toolsOn ? tools : [], state, report, controller.signal, maxTokensCap);
           break;
         } catch (error) {
+          // Окно контекста модели кончилось (даже если наша оценка была ниже): ужимаем историю сильнее и повторяем раунд.
+          if (error.status === 400 && /context[ _-]?length|maximum context|context window|too many tokens|prompt is too long|tokens.*exceed/i.test(String(`${error.body || ""} ${error.message || ""}`))) {
+            if (contextRetries < 3 && !entry.stopped && !state.failure) {
+              contextRetries += 1;
+              contextBudget = Math.max(40_000, Math.round(contextBudget * 0.55));
+              const changed = compactDeepseekContext(messages, runStart, contextBudget, 2);
+              if (!changed) maxTokensCap = DEEPSEEK_CHAT_MAX_TOKENS; // запрос и так короток — значит, дело в запасе вывода
+              log(`задача ${job.id}: DeepSeek упёрся в контекст — сжимаю до ${contextBudget} знаков (попытка ${contextRetries})`);
+              report.send({ type: "progress", phase: "сжимает контекст", body: "" });
+              state.partial = "";
+              state.text = "";
+              continue;
+            }
+          }
           // Модель без вызовов инструментов (на tools DeepSeek Reasoner отвечает 400) — отвечаем текстом, разговор не рвём.
           if (toolsOn && error.status === 400 && /tool|function/i.test(String(error.body || ""))) {
             toolsOn = false;
@@ -2495,4 +2599,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek, deepseekSystem, deepseekFirstTools, codexTextEvent, codexSessionContext };
+export { runDeepSeek, deepseekSystem, deepseekFirstTools, compactDeepseekContext, codexTextEvent, codexSessionContext };

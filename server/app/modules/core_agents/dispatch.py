@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from typing import Any, Optional
 
@@ -19,10 +20,13 @@ from app.modules.core_agents import memory, store
 
 log = logging.getLogger("shar.core.agents")
 
-# Новая сессия получает хвост разговора — коротко: длинное прошлое дороже, чем польза от него (сжатое есть в сессии CLI).
-HISTORY = 10
-HISTORY_CHARS = 1500
-JOB_KEY_HOURS = 3
+# Новая сессия получает хвост разговора; для долгой работы с большими таблицами реплики и хвост длиннее, чем раньше
+# (сжатое прошлое всё равно есть в сессии CLI, а DeepSeek держит свою копию истории файлом на ноде).
+HISTORY = 20
+HISTORY_CHARS = 6000
+FORWARDED_CHARS = 20_000
+# Ключ MCP живёт весь долгий запуск (агент может работать часами), а не обрывается на третьем часу.
+JOB_KEY_HOURS = max(1, int(os.getenv("SHAR_JOB_KEY_HOURS", "24") or 24))
 KINDS = {"note": "заметка", "document": "документ", "table": "таблица", "presentation": "презентация", "task": "задача",
          "event": "событие", "file": "файл", "folder": "папка", "chat": "чат", "mail": "письмо", "section": "раздел"}
 
@@ -119,7 +123,8 @@ def _history(thread_id: str, before_id: str) -> list[dict]:
         text = (r["body"] or "").strip()
         answered = (r.get("props") or {}).get("answered")
         if text:
-            out.append({"role": r["role"], "actor": r["actor"], "text": text[:HISTORY_CHARS] + (f"\n[ответ человека: {answered}]" if answered else "")})
+            cut = text if len(text) <= HISTORY_CHARS else text[:HISTORY_CHARS] + "\n[…сообщение сокращено]"
+            out.append({"role": r["role"], "actor": r["actor"], "text": cut + (f"\n[ответ человека: {answered}]" if answered else "")})
     return out
 
 
@@ -153,11 +158,12 @@ def work_kinds(ask: str, context: list[dict]) -> list[str]:
     Фоновые открытые окна не считаем частью просьбы: иначе обычный разговор раздувает набор схем DeepSeek.
     """
     named = [kind for kind, pattern in (("document", r"\bдокумент\w*"), ("note", r"\bзаметк\w*"),
+                                        ("table", r"\bтаблиц\w*"), ("file", r"\bфайл\w*"),
                                         ("task", r"\bзадач\w*")) if re.search(pattern, ask or "", re.I)]
     if named:
         return named
     if refers_to_screen(ask):
-        return list(dict.fromkeys(c.get("kind") for c in context if c.get("kind") in {"document", "note", "task"}))[:3]
+        return list(dict.fromkeys(c.get("kind") for c in context if c.get("kind") in {"document", "note", "table", "file", "task"}))[:4]
     return []
 
 
@@ -220,6 +226,11 @@ SYSTEM = """Вы — личный агент сотрудника в Шаре (�
   одному. Длинный материал не перечитывайте целиком: read_item отдаёт outline (заголовки с offset) — берите раздел по section или offset.
   Структуру документа меняйте по заголовку (update_document: replace_section, insert_after_heading, delete_section…) — точный текст не
   нужен; правки в нескольких материалах — одним вызовом batch; list_items у найденного даёт matches (где нашлось).
+- Большие таблицы и файлы читайте страницами и листайте до конца: у read_item — hasMore/nextOffset/nextRange/nextColumnRange
+  (sheet, range, max_rows, max_cols, max_chars), у file_read — nextOffset/nextLine (offset, max_chars, from_line/to_line).
+  Первая страница — не вся таблица: если hasMore=true, читайте следующую, пока не соберёте все нужные строки.
+  Таблицу наполняйте пачками через update_table (operations, cells, append_rows до тысяч строк), файл-таблицу — file_edit.
+  Работать можно долго: не бросайте задачу на середине из-за объёма — идите страницами и сохраняйте промежуточный результат.
 - Режим разрешений человека: {mode}. Где нужно его согласие, сервер не выполнит инструмент без approval_id — тогда
   вызовите request_permission с конкретным планом (tools — список, если нужно несколько инструментов), коротко скажите,
   что ждёте, и закончите ответ.
@@ -340,7 +351,7 @@ def _forwarded(items: list[dict]) -> str:
     lines = ["## Пересланные сообщения из чата Шара (человек переслал сам; других сообщений вы не видите)"]
     for item in items[:50]:
         files = f" [вложения: {', '.join(item.get('files') or [])}]" if item.get("files") else ""
-        lines.append(f"**{item.get('author') or 'Кто-то'}** ({item.get('at') or ''}):{files}\n{(item.get('text') or '').strip()[:4000]}")
+        lines.append(f"**{item.get('author') or 'Кто-то'}** ({item.get('at') or ''}):{files}\n{(item.get('text') or '').strip()[:FORWARDED_CHARS]}")
     return "\n\n".join(lines)
 
 
