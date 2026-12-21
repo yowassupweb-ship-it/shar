@@ -489,3 +489,100 @@
   .nmail[data-narrow="true"] .nmr-scroll { padding: var(--space-4) var(--space-4) calc(var(--space-7) + var(--nx-nav-space, 0px)); }
   .nmail[data-narrow="true"] .nmb-item[data-custom] { padding-left: calc(var(--space-3) + var(--depth, 0) * 16px); }
 }
+
+/* Шапка списка писем — как в «Файлах»: парящие стеклянные пилюли поверх ленты, без общей полосы-подкладки.
+   Заголовок папки, поиск и кнопка проверки — каждая на своей пилюле; список уходит под них при прокрутке. */
+@media (min-width: 760px) {
+  .nmail:not([data-narrow="true"]) .nml { position: relative; }
+  .nmail:not([data-narrow="true"]) .nml-head {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px var(--space-3) 0;
+    pointer-events: none;
+  }
+  .nmail:not([data-narrow="true"]) .nml-head > * { pointer-events: auto; }
+  .nmail:not([data-narrow="true"]) .nml::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 9;
+    height: 78px;
+    pointer-events: none;
+    background: linear-gradient(to bottom,
+      color-mix(in srgb, var(--bg-color) 94%, transparent) 0,
+      color-mix(in srgb, var(--bg-color) 88%, transparent) 24px,
+      color-mix(in srgb, var(--bg-color) 62%, transparent) 46px,
+      transparent 100%);
+  }
+  .nmail:not([data-narrow="true"]) .nml-list { padding-top: 54px; }
+  .nmail:not([data-narrow="true"]) .nml-title {
+    flex: 0 1 auto;
+    justify-self: auto;
+    min-width: 0;
+    max-width: 44%;
+    height: 40px;
+    padding: 0 12px;
+    gap: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .nmail:not([data-narrow="true"]) .nml-title h2 { font-size: var(--text-sm); }
+  .nmail:not([data-narrow="true"]) .nml-unread { font-size: var(--text-2xs); }
+  .nmail:not([data-narrow="true"]) .nml-search-row { flex: 1 1 auto; min-width: 0; gap: 6px; }
+  .nmail:not([data-narrow="true"]) .nml-search-row > .nx-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 8px 0 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .nmail:not([data-narrow="true"]) .nml-search-row > .nx-search input { font-size: var(--text-sm); }
+  .nmail:not([data-narrow="true"]) .nml-search-row > .nx-search:focus-within {
+    background: var(--glass);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 16%, transparent), var(--glass-shadow);
+  }
+  .nmail:not([data-narrow="true"]) .nml-tools-island {
+    height: 40px;
+    padding: 3px;
+    gap: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .nmail:not([data-narrow="true"]) .nml-tools-island .nml-refresh,
+  .nmail:not([data-narrow="true"]) .nml-tools-island .nx-primary-round {
+    width: 34px;
+    height: 34px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-main);
+  }
+  .nmail:not([data-narrow="true"]) .nml-tools-island .nx-primary-round { background: var(--accent-fill); color: var(--on-accent, #fff); }
+  @media (hover: hover) {
+    .nmail:not([data-narrow="true"]) .nml-tools-island .nml-refresh:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); }
+    .nmail:not([data-narrow="true"]) .nml-tools-island .nx-primary-round:hover { background: var(--accent-fill-hover); }
+  }
+}
