@@ -26,7 +26,8 @@ import { FolderMenu, FolderSheet, FolderShareSheet } from './Folders';
 import { checklistProgress, plainSnippet } from './markdown';
 import TaskDocument, { dueLabel } from './TaskDocument';
 import { parseDue } from './due';
-import { absolute, links } from '@/shared/navigation/routes';
+import { absolute, links, paths } from '@/shared/navigation/routes';
+import { useScrollMemory, useSectionDestination } from '@/shared/navigation/sectionMemory';
 
 /**
  * Раздел «Задачи» нового шара: мастер-деталь, как контакты. Слева — поиск и задачи деревом по папкам (как в
@@ -184,6 +185,9 @@ export default function TasksScreen() {
   const onMenu = useCallback((task: Task, anchor: MenuAnchor) => setMenu({ task, anchor }), []);
   const layoutRef = useRef<HTMLDivElement>(null);
   const me = myId();
+  const listRef = useRef<HTMLDivElement>(null);
+  useSectionDestination(me, paths.tasks, activeId && tasks[activeId] ? links.task(activeId) : paths.tasks);
+  useScrollMemory(listRef, `tasks:${me}`, mounted && !deferred && phase === 'ready');
   const allLists = useTasks((s) => s.lists);
   // Вид списка: группировка (папки — деревом, как в «Документах»; статусы; люди) и плотность — помним на устройстве.
   const [grouping, setGroupingState] = useState<Grouping>(() => { const v = readPref('nx:tasks-grouping', 'folder'); return (GROUPINGS.some((g) => g.id === v) ? v : 'folder') as Grouping; });
@@ -583,7 +587,7 @@ export default function TasksScreen() {
   let body;
   if (phase === 'loading' && !Object.keys(tasks).length) {
     body = (
-      <div aria-busy="true" aria-label="Загружаю задачи">
+      <div className="nx-loading" aria-busy="true" aria-label="Загружаю задачи">
         {Array.from({ length: 8 }, (_, i) => (
           <div key={i} className="nx-skel-row"><span className="nx-skel ntl-skel-check" /><span className="nx-skel nx-skel-line" style={{ '--w': `${40 + ((i * 19) % 45)}%` } as CSSProperties} /></div>
         ))}
@@ -676,7 +680,7 @@ export default function TasksScreen() {
             </div>
           </div>
         </header>
-        <div className="ntl-list nx-scroll-y">{body}</div>
+        <div ref={listRef} className="ntl-list nx-scroll-y">{body}</div>
         {selecting && (
           // Полоса выделения: сколько выбрано и что с ними сделать (как панель действий в «Фото» и Finder).
           <div className="ntl-selbar" role="toolbar" aria-label="Выбранные задачи">

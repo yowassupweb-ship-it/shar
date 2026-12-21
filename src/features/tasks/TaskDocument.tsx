@@ -8,6 +8,7 @@ import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
 import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
+import { useScrollMemory } from '@/shared/navigation/sectionMemory';
 import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
 import { CommentIcon } from '@/shared/ui/CommentIcon';
@@ -88,7 +89,9 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const editing = mode !== 'preview';
   // Прокрутка страницы при смене режима: редактор ленивый, на миг показывает заглушку — без этого
   // список возвращался бы к началу документа. Запоминаем до переключения и возвращаем после.
-  const keepScroll = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const savedTop = useScrollMemory(pageRef, `task:${myId()}:${task.id}`);
+  const keepScroll = useRef(savedTop);
   const keepHeight = useRef(0);
   const scrollAnchor = useRef<ScrollAnchor | null>(null);
   const switchMode = (next: 'preview' | 'visual') => {
@@ -184,7 +187,6 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   }, [comments.loaded, comments.open.length, draft, task.id]);
   const [cmFocus, setCmFocus] = useState(0);
   const [cmThread, setCmThread] = useState<{ sheet: string; cell: string; quote?: string; tick: number } | null>(null);
-  const pageRef = useRef<HTMLDivElement>(null);
   const restorePosition = useCallback(() => {
     const el = pageRef.current;
     if (!el) return;

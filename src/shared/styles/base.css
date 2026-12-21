@@ -679,6 +679,24 @@ html.nx-locked body {
     background: color-mix(in srgb, var(--accent-color) 70%, transparent);
   } }
 .nx-splitter:focus-visible { box-shadow: none; }
+/* Подсказка не меняет ширину колонок и остаётся внутри изменяемой панели. */
+.nx-splitter:focus-visible::before, [data-resizing="true"] > .nx-splitter::before {
+  content: attr(aria-valuetext);
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  translate: 0 -50%;
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  box-shadow: var(--float);
+  color: var(--text-main);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.nx-splitter[data-edge="left"]::before { right: auto; left: 16px; }
 [data-resizing="true"] { cursor: col-resize; user-select: none; }
 [data-resizing="true"] * { pointer-events: none; }
 [data-resizing="true"] > .nx-splitter { pointer-events: auto; }
@@ -718,6 +736,18 @@ html.nx-locked body {
   border-radius: var(--radius-pill);
   background: var(--surface-hover);
   animation: nx-pulse 1.4s var(--ease-out) infinite;
+}
+
+.nx-loading-section {
+  height: 100%; max-width: 368px; padding: var(--space-4) var(--space-2);
+  overflow: hidden; background: var(--surface-panel);
+}
+.nx-loading-rows { --nx-avatar: 32px; }
+.nx-loading-rows[data-compact] { --nx-avatar: 18px; }
+.nx-loading-rows .nx-skel-avatar { border-radius: var(--radius-sm); }
+@media (prefers-reduced-motion: no-preference) {
+  .nx-loading { animation: nx-loading-show var(--duration-fast) 120ms var(--ease-out) backwards; }
+  @keyframes nx-loading-show { from { opacity: 0; } }
 }
 
 .nx-spin { animation: nx-spin 0.9s linear infinite; }

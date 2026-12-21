@@ -7,26 +7,32 @@
 export interface OfficePlace {
   /** Адресная строка раздела: ?kind=&id= */
   search: string;
+  filter: string;
   query: string;
   listScroll: number;
 }
 
 const KEY = 'nws:place';
 
-export function readPlace(): OfficePlace | null {
+export function readPlace(userId: string): OfficePlace | null {
   try {
-    const raw = sessionStorage.getItem(KEY);
+    const raw = sessionStorage.getItem(KEY + ':' + userId);
     const value = raw ? (JSON.parse(raw) as Partial<OfficePlace>) : null;
     if (!value || typeof value.search !== 'string') return null;
-    return { search: value.search, query: typeof value.query === 'string' ? value.query : '', listScroll: Number(value.listScroll) || 0 };
+    return {
+      search: value.search,
+      filter: typeof value.filter === 'string' ? value.filter : 'all',
+      query: typeof value.query === 'string' ? value.query : '',
+      listScroll: Number(value.listScroll) || 0,
+    };
   } catch {
     return null;
   }
 }
 
-export function writePlace(patch: Partial<OfficePlace>) {
+export function writePlace(userId: string, patch: Partial<OfficePlace>) {
   try {
-    const next = { search: '', query: '', listScroll: 0, ...readPlace(), ...patch };
-    sessionStorage.setItem(KEY, JSON.stringify(next));
+    const next = { search: '', filter: 'all', query: '', listScroll: 0, ...readPlace(userId), ...patch };
+    sessionStorage.setItem(KEY + ':' + userId, JSON.stringify(next));
   } catch { /* приватный режим — живём без памяти */ }
 }

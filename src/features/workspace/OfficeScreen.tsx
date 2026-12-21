@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useCompactLayout } from '@/shared/layout/policy';
 import { HiddenMark } from '@/shared/core/HiddenMark';
 import { OfficeAllIcon } from '@/shared/ui/OfficeKindIcons';
@@ -40,6 +40,7 @@ function writeOpenFolders(ids: Set<string>) {
   try { localStorage.setItem(OPEN_FOLDERS_KEY, JSON.stringify([...ids])); } catch { /* приватный режим */ }
 }
 import { Spinner } from '@/shared/ui/Spinner';
+import { LoadingRows } from '@/shared/ui/SectionLoading';
 import './workspace.css';
 import './office-apple.css';
 
@@ -203,17 +204,25 @@ function reuseItems(prev: Item[] | null, next: Item[]): Item[] {
 }
 
 export default function OfficeScreen() {
-  const [params, setParams] = useSearchParams();
+  const [urlParams, setParams] = useSearchParams();
   // Вернулись в «Офис» из другого раздела без адреса — открываем там, где были (вид, материал, поиск).
-  const place = useRef(readPlace());
-  const restored = useRef(false);
+  const userId = myId();
+  const [place] = useState(() => {
+    const saved = readPlace(userId);
+    return !urlParams.size || urlParams.toString() === saved?.search ? saved : null;
+  });
+  const [restoring, setRestoring] = useState(!urlParams.size && !!place?.search);
+  const params = useMemo(() => restoring ? new URLSearchParams(place?.search) : urlParams, [restoring, place, urlParams]);
   const kindParam = params.get('kind');
   const openId = params.get('id');
   // Раздел («Все», «Доки»…) выбирает человек. В адресе без материала kind — это раздел; рядом с id (ссылка на материал,
   // переход из документа в документ) kind — вид самого материала, и раздел от него не меняется: из «Все» открыли документ —
   // остаёмся во «Все», фильтр «Доки» не включается.
   const urlFilter: Kind | 'all' = kindParam && kindParam in KINDS ? (kindParam as Kind) : 'all';
-  const [pickedFilter, setPickedFilter] = useState<Kind | 'all'>(openId ? 'all' : urlFilter);
+  const [pickedFilter, setPickedFilter] = useState<Kind | 'all'>(() => {
+    if (!openId) return urlFilter;
+    return place?.filter && place.filter in KINDS ? place.filter as Kind : 'all';
+  });
   useEffect(() => { if (!openId) setPickedFilter(urlFilter); }, [openId, urlFilter]);
   const filter: Kind | 'all' = openId ? pickedFilter : urlFilter;
   const narrow = useCompactLayout();
@@ -254,7 +263,7 @@ export default function OfficeScreen() {
   const [allItems, setItems] = useState<Item[] | null>(null);
   const items = useMemo(() => (allItems && filter !== 'all' ? allItems.filter((i) => i.kind === filter) : allItems), [allItems, filter]);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState(() => (!new URLSearchParams(window.location.search).toString() ? place.current?.query ?? '' : ''));
+  const [query, setQuery] = useState(place?.query ?? '');
   const [busy, setBusy] = useState('');
   const [create, setCreate] = useState<MenuAnchor | null>(null);
   const [rowMenu, setRowMenu] = useState<{ item: Item; anchor: MenuAnchor } | null>(null);
@@ -282,29 +291,26 @@ export default function OfficeScreen() {
   const rowsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (restored.current) return;
-    restored.current = true;
-    const saved = place.current;
-    if (saved?.search && !params.toString()) setParams(new URLSearchParams(saved.search), { replace: true });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!restoring) return;
+    setParams(new URLSearchParams(place?.search), { replace: true });
+    setRestoring(false);
+  }, [restoring, place, setParams]);
 
   // Список вернулся — прокручиваем туда, где остановились (один раз).
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (scrolled.current || items === null) return;
-    scrolled.current = true;
-    const top = place.current?.listScroll;
-    if (top && rowsRef.current) rowsRef.current.scrollTop = top;
-  }, [items]);
+  const listReady = items !== null;
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!rows || !listReady) return;
+    const top = place?.listScroll;
+    if (top) rows.scrollTop = top;
+    return () => { if (rows.clientHeight) writePlace(userId, { listScroll: rows.scrollTop }); };
+  }, [listReady, place, userId]);
 
   // Запоминаем место при каждой смене адреса и поиска; прокрутку списка — при уходе из раздела.
   useEffect(() => {
-    if (!restored.current) return;
-    writePlace({ search: params.toString(), query });
-  }, [params, query]);
-  useEffect(() => () => {
-    writePlace({ listScroll: rowsRef.current?.scrollTop ?? 0 });
-  }, []);
+    if (restoring || params.has('new')) return;
+    writePlace(userId, { search: params.toString(), query, filter });
+  }, [params, query, filter, restoring, userId]);
 
   // На телефоне открытый материал занимает весь экран: капсулу меню убираем.
   useShellOptions({ navHidden: narrow && Boolean(openId), onReselect: () => setParams(filter === 'all' ? {} : { kind: filter }) });
@@ -880,7 +886,7 @@ export default function OfficeScreen() {
             else if (folderId) void placeFolder(folderId, null);
           }}
         >
-          {items === null && !error && <div className="nws-loading"><Spinner size={22} label="Загружаю" /></div>}
+          {items === null && !error && <LoadingRows compact={compact} label="Загружаю материалы" />}
           {error && <p className="nws-hint nws-error" role="alert">{error} <button type="button" className="nx-ghost" onClick={() => void load()}>Повторить</button></p>}
           {/* data-flip у заголовков групп: при раскрытии папок они переезжают вместе со строками, а не прыгают. */}
           {fresh.length > 0 && <h2 className="nws-group" data-flip="g-new">Новые для вас</h2>}

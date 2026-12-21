@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { useShellOptions } from '@/shared/shell/ShellContext';
+import { links, paths } from '@/shared/navigation/routes';
+import { useSectionDestination } from '@/shared/navigation/sectionMemory';
 import Splitter from '@/shared/ui/Splitter';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
 import ChatsPanel from './ChatsPanel';
@@ -44,6 +46,8 @@ export default function ChatsScreen() {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const narrow = useCompactLayout();
   const activeChatId = useChatStore((s) => s.activeChatId);
+  const accountId = useChatStore((s) => s.me?.id);
+  useSectionDestination(String(accountId ?? ''), paths.chats, activeChatId ? links.chat(activeChatId) : paths.chats);
   const layoutRef = useRef<HTMLDivElement>(null);
   // Места может не хватать и на широком окне: рядом открыта панель «Ядра», окно узкое, приложение на втором мониторе.
   // Тогда, как на телефоне, — один экран за раз: список или переписка (раскладка телефона по ширине окна сюда не доходит).
@@ -69,7 +73,7 @@ export default function ChatsScreen() {
   // Соединение и список чатов подняты в общем каркасе (NxRoot) и живут между
   // разделами. Здесь — только какой чат открыт: из адреса при входе, никакой —
   // при уходе в другой раздел (иначе чат «читался» бы из Контактов).
-  useEffect(() => {
+  useLayoutEffect(() => {
     openChat(readChatParam());
     return () => openChat(null);
   }, []);

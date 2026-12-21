@@ -15,6 +15,7 @@ import { fromLegacyUrl, links, paths } from '@/shared/navigation/routes';
 import { installInternalLinks } from '@/shared/navigation/internalLinks';
 import LinkChooserHost from '@/shared/navigation/LinkChooser';
 import AppShell from './shell/AppShell';
+import { SectionLoading } from '@/shared/ui/SectionLoading';
 import { ShellContext, type ShellOptions } from '@/shared/shell/ShellContext';
 import { sectionFor } from './shell/sections';
 import { useCompactLayout } from '@/shared/layout/policy';
@@ -286,7 +287,7 @@ function Workspace({ me }: { me: User }) {
       >
         {/* Смена раздела — короткое проявление, без белой вспышки и перезагрузки. */}
         <div key={section.id} className="nx-section">
-          <Suspense fallback={null}>
+          <Suspense fallback={<SectionLoading section={section.id} />}>
             <Outlet />
           </Suspense>
         </div>

@@ -1,4 +1,5 @@
 import { listenIntent } from '@/shared/navigation/quickIntent';
+import { useScrollMemory } from '@/shared/navigation/sectionMemory';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
   AlertCircle, Archive, ArchiveRestore, Bell, FileText, MessageSquare, MoreHorizontal, PhoneCall, Pin, PinOff, Plus, RotateCw,
@@ -41,7 +42,7 @@ const PULL_FLICK = 1.1; // px/мс: быстрее — это рывок, а н�
 
 function Skeleton() {
   return (
-    <div aria-busy="true" aria-label="Загружаю чаты">
+    <div className="nx-loading" aria-busy="true" aria-label="Загружаю чаты">
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="nx-skel-row cxl-skel">
           <span className="nx-skel nx-skel-avatar" />
@@ -162,6 +163,7 @@ export default function ChatsPanel({ activeChatId, onOpen }: { activeChatId: str
   // ── Жест «тянуть вниз»: короткий — обновить, длинный — архив ─────────────
   const listRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
+  useScrollMemory(listRef, `chats:${uid}:${archiveView}`, list.length > 0 && !deferredQuery);
   const shown = useRowWindow(listRef, rowsRef, list.length);
   const stageRef = useRef<HTMLDivElement>(null);
   const floatRef = useRef<HTMLDivElement>(null);

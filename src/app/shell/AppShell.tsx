@@ -10,6 +10,7 @@ import { useViewportSync } from '@/shared/platform/viewport';
 import { useNavSide } from '@/shared/settings/navSide';
 import { isTabVisible } from '@/shared/navigation/visibility';
 import { paths } from '@/shared/navigation/routes';
+import { sectionDestination } from '@/shared/navigation/sectionMemory';
 import { useLayoutMode } from '@/shared/layout/policy';
 import { navigate } from '@/shared/navigation/navigate';
 import ToastContainer from '@/shared/ui/Toast';
@@ -309,7 +310,7 @@ const Nav = memo(function Nav({ section, badges, alerts: rawAlerts, visibleTabs,
           return (
             <li key={s.id} data-section={s.id}>
               <Link
-                to={s.href}
+                to={active ? s.href : sectionDestination(account?.id, s.href)}
                 className="nx-nav-item"
                 title={compact ? s.label : undefined}
                 aria-label={compact || navSide ? s.label : undefined}
