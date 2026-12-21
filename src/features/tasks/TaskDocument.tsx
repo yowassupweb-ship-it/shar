@@ -544,7 +544,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
             </button>
           </span>
         ) : (
-        <span className="ntd-save" aria-live="polite">
+        <span className="ntd-save" data-state={state} aria-live="polite">
           {state === 'error' ? <span data-tone="danger"><AlertCircle size={13} aria-hidden="true" /> Не сохранилось — Ctrl+S</span>
             : state === 'saving' || state === 'pending' ? <span><Spinner size={13} /> Сохраняю</span>
               : <span><Check size={13} aria-hidden="true" /> Сохранено</span>}

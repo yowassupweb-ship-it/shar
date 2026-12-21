@@ -1,15 +1,85 @@
-/* Шар в Electron. Один шаг знака между соседними орбитами — 60°.
-   Движутся только детали, размеры кнопок и координаты ленты остаются прежними. */
+/* Небольшой отклик на изменение состояния. У строки, поля и панели остаются
+   прежние размеры. Нажатиями кнопок по-прежнему управляет общий pressBinder. */
+html[data-platform="electron"] {
+  --shar-settle: .32s;
+  --shar-beat: .04s;
+  --shar-ease: cubic-bezier(.2, .78, .24, 1);
+
+  /* Поиск в разделах не имеет рамки. Фокус читается и с клавиатуры, даже
+     если поле уже заполнено и подсказка больше не видна. */
+  & .nx-search { outline: thin solid transparent; }
+  & .nx-search:focus-within { outline-color: var(--accent-color); }
+  & :is(.nx-field, .nsp-field, .cxn-field) :is(input, textarea, [contenteditable="true"]) {
+    caret-color: var(--accent-color);
+  }
+  & .nsp-field:focus-within { border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color)); }
+  & .cxc-row .cxn-field[data-has-text="true"]:focus-within { border-color: var(--accent-color); }
+
+  & .ntd-save:is([data-state="pending"], [data-state="saving"]) { color: var(--accent-color); }
+  & .ntd-chip[data-done="true"] {
+    border-color: color-mix(in srgb, var(--state-ok) 45%, var(--border-color));
+  }
+  & .nx-slider:focus-within output, & .nx-slider:hover output { color: var(--accent-color); }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html[data-platform="electron"] {
-    --shar-turn: .48s;
-    --shar-settle: .32s;
-    --shar-beat: .04s;
-    --shar-ease: cubic-bezier(.2, .78, .24, 1);
-
-    & .ntb-brand[data-state="open"] .nx-mark img {
-      animation: shar-turn var(--shar-turn) var(--shar-ease);
+    & .nx-field, & .cxn-field {
+      transition: border-color var(--duration-fast) var(--ease-out),
+        outline-color var(--duration-base) var(--shar-ease),
+        box-shadow var(--duration-base) var(--shar-ease);
     }
+    & .nsp-field { transition: border-color var(--duration-base) var(--ease-out); }
+
+    /* В списке чатов фон живёт на ::before, сама строка отвечает за свайп. */
+    & .cxl-row:is(:hover, [aria-current="true"])::before {
+      transition-duration: calc(2 * var(--shar-beat)), var(--duration-fast);
+    }
+    & .cxl-time, & .cxl-preview, & .cxh-sub {
+      transition: color var(--duration-base) var(--ease-out);
+    }
+    & .cxl-bottom .nx-count {
+      transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
+    }
+
+    /* Новый выбор подсвечивается быстрее, чем гаснет предыдущий. */
+    & :is(.ntl-row, .nsd-row, .ctl-row, .nml-row, .nmb-item, .nws-row, .nftr-row, .nsp-row) {
+      --row-time: var(--duration-fast);
+      --row-fade: background-color var(--row-time) var(--ease-out);
+      &:not(button) { transition: var(--row-fade); }
+      &:is(button) { --btn-transition: var(--row-fade), transform calc(2 * var(--shar-beat)) ease; }
+      &:is(:hover, [aria-current="true"], [aria-current="page"], [aria-selected="true"], [data-selected="true"]) {
+        --row-time: calc(2 * var(--shar-beat));
+      }
+    }
+
+    /* У кнопок transition берётся из --btn-transition в base.css. */
+    & .ntd-chip, & .ntl-check {
+      --btn-transition: background-color var(--duration-base) var(--ease-out),
+        border-color var(--duration-base) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    }
+    & .ntd-dot { transition: background-color var(--duration-base) var(--ease-out); }
+    & .ntd-save, & .nx-slider output, & .ntl-name, & .ntd-check > span {
+      transition: color var(--duration-base) var(--ease-out);
+    }
+    /* Значение --p задаёт сама задача. При первом показе сразу видна верная доля. */
+    & .ntl-progress {
+      --progress-fill: color-mix(in srgb, var(--state-ok) 26%, transparent);
+      background: linear-gradient(var(--progress-fill), var(--progress-fill)) left center / var(--p) 100% no-repeat var(--surface-hover);
+      transition: background-size var(--shar-settle) var(--shar-ease);
+    }
+
+    /* При удержании расширяется только бегунок и только внутрь дорожки. */
+    & .nx-switch {
+      --press: none;
+      --btn-transition: background-color var(--duration-base) var(--ease-out);
+    }
+    & .nx-switch-knob {
+      transition: transform var(--duration-base) var(--shar-ease),
+        width var(--duration-fast) var(--ease-out), margin-left var(--duration-fast) var(--ease-out);
+    }
+    & .nx-switch:enabled:active .nx-switch-knob { width: var(--space-6); }
+    & .nx-switch:enabled:active[aria-checked="true"] .nx-switch-knob { margin-left: calc(-1 * var(--space-1)); }
 
     /* Двигаем границы поиска, не растягивая шрифт и не меняя высоту списка.
        До замера кнопки панель должна быть в своём конечном размере. */
@@ -23,145 +93,8 @@
         animation: shar-reveal var(--duration-base) calc(3 * var(--shar-beat)) var(--ease-out) backwards;
       }
     }
-
-    & .nx-search > svg:first-child { transition: color var(--duration-fast), scale var(--duration-base) var(--ease-out); }
-    & .nx-search:focus-within > svg:first-child {
-      color: var(--accent-color);
-      scale: 1.1;
-      animation: shar-lens var(--shar-turn) var(--shar-ease);
-    }
-
-    /* Отклик выбираемого чата продолжается в его шапке. Не двигаем саму
-       строку: на неё опираются свайп, контекстное меню и прокрутка. */
-    & .cxl-row[aria-current="true"]:not([data-swiping="true"])::after {
-      content: "";
-      position: absolute;
-      left: var(--space-2);
-      top: 50%;
-      translate: 0 -50%;
-      width: var(--cxl-avatar);
-      aspect-ratio: 1;
-      border-radius: 50%;
-      outline: thin solid var(--accent-color);
-      pointer-events: none;
-      opacity: 0;
-      animation: shar-echo var(--shar-turn) var(--ease-out);
-    }
-    & .cxh-who > .nx-avatar { animation: shar-land var(--shar-settle) var(--ease-out); }
-    & .cxh-who > .cxh-text {
-      animation: shar-reveal var(--duration-base) var(--shar-beat) var(--ease-out) backwards;
-    }
-    & .cxc-row > .cxn-send:not(:disabled) {
-      animation: shar-land var(--shar-settle) var(--ease-out);
-    }
-    & .cxc-row > .cxn-send:not(:disabled) svg {
-      animation: shar-launch var(--shar-settle) var(--shar-ease);
-    }
-    & .cxc-in-btn[aria-pressed="true"] svg {
-      animation: shar-smile var(--shar-turn) var(--shar-ease);
-    }
-
-    /* В «Ещё» задержка растёт только для первых семи плиток. */
-    & .nmo-tile {
-      animation: shar-tile-in var(--shar-settle) var(--shar-ease) backwards;
-      animation-delay: calc(min(sibling-index() - 1, 6) * var(--shar-beat) / 2);
-    }
-
-    /* Две дуги проходят вокруг выбранного значка и гаснут к концу хода подложки. */
-    & .nx-nav-item:is([aria-current="page"], [aria-expanded="true"]) .nx-nav-icon {
-      animation: shar-land var(--shar-settle) var(--shar-beat) var(--ease-out);
-      &::before, &::after {
-        content: "";
-        position: absolute;
-        inset: -20%;
-        border-radius: 50%;
-        pointer-events: none;
-        opacity: 0;
-        background: conic-gradient(transparent 46%, currentColor);
-        mask: radial-gradient(closest-side, transparent 87%, black 91% 96%, transparent);
-        animation: shar-orbit var(--shar-turn) var(--shar-ease);
-      }
-      &::after {
-        rotate: 120deg;
-        animation-delay: var(--shar-beat);
-      }
-    }
-
-    /* При наведении у каждого раздела свой жест. Нажатие по-прежнему
-       анимирует группу detail (NavIcons), здесь двигаются её дочерние линии. */
-    @media (hover: hover) {
-      & .nmo-tile:is(:hover, :focus-visible):not(:active) .nmo-icon {
-        transform: translateY(calc(-1 * var(--space-1))) scale(1.06);
-        color: var(--accent-color);
-      }
-      & .nx-icon-btn:enabled:is(:hover, :focus-visible) > svg:only-child,
-      & .nx-nav-item:is(:hover, :focus-visible) .nx-nav-icon { scale: 1.09; }
-      & .nx-icon-btn > svg:only-child,
-      & .nx-nav-item .nx-nav-icon {
-        transition: scale var(--duration-base) var(--ease-spring);
-      }
-      & .nx-nav-list li:has(> .nx-nav-item:is(:hover, :focus-visible)) {
-        &[data-section="chats"] circle {
-          animation: shar-dot var(--shar-settle) var(--shar-ease);
-        }
-        &[data-section="chats"] circle:nth-child(2) { animation-delay: var(--shar-beat); }
-        &[data-section="chats"] circle:nth-child(3) { animation-delay: calc(2 * var(--shar-beat)); }
-        &[data-section="tasks"] [data-part="detail"] path {
-          stroke-dasharray: 12;
-          animation: shar-check var(--shar-settle) var(--shar-ease);
-        }
-        &[data-section="calendar"] [data-part="body"] {
-          transform-origin: center;
-          animation: shar-page var(--shar-turn) var(--shar-ease);
-        }
-        &[data-section="contacts"] [data-part="detail"] path,
-        &[data-section="office"] [data-part="body"] {
-          transform-origin: center bottom;
-          animation: shar-peek var(--shar-turn) var(--shar-ease);
-        }
-        &[data-section="files"] [data-part="detail"] path {
-          animation: shar-float var(--shar-turn) var(--shar-ease);
-        }
-        &[data-section="mail"] [data-part="detail"] path {
-          transform-origin: center 32%;
-          animation: shar-flap var(--shar-turn) var(--shar-ease);
-        }
-        &[data-section="more"] [data-part="body"] {
-          transform-origin: center;
-          animation: shar-tiles var(--shar-turn) var(--shar-ease);
-        }
-      }
-    }
   }
 }
-
-@keyframes shar-turn {
-  from { transform: rotate(-60deg) scale(.8); }
-  62% { transform: rotate(4deg) scale(1.09); }
-  to { transform: none; }
-}
-@keyframes shar-land {
-  0% { transform: scale(.88); }
-  55% { transform: scale(1.1); }
-  100% { transform: none; }
-}
-@keyframes shar-orbit {
-  0% { opacity: 0; transform: rotate(-135deg) scale(.6); }
-  32% { opacity: .9; transform: rotate(5deg) scale(1, .84); }
-  100% { opacity: 0; transform: rotate(145deg) scale(1.06, .48); }
-}
-@keyframes shar-tile-in {
-  from { opacity: .15; translate: 0 var(--space-3); scale: .92; }
-  68% { opacity: 1; translate: 0 -2%; scale: 1.015; }
-  to { translate: 0 0; scale: 1; }
-}
-@keyframes shar-dot { 37% { translate: 0 -7%; } }
-@keyframes shar-check { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
-@keyframes shar-page { 38% { scale: 1 .48; } 68% { scale: 1 1.08; } }
-@keyframes shar-peek { 40% { rotate: 8deg; } 75% { rotate: -2deg; } }
-@keyframes shar-float { 40% { translate: 0 -10%; } 75% { translate: 0 2%; } }
-@keyframes shar-flap { 40% { scale: 1 -.65; } 72% { scale: 1 1.07; } }
-@keyframes shar-tiles { from { rotate: -90deg; } to { rotate: 0deg; } }
 
 @keyframes shar-search {
   from {
@@ -180,18 +113,3 @@
   to { clip-path: inset(calc(-1 * var(--space-8)) round var(--radius-xl)); }
 }
 @keyframes shar-reveal { from { opacity: 0; translate: 0 var(--space-2); } }
-@keyframes shar-lens { 34% { rotate: -24deg; } 70% { rotate: 6deg; } }
-@keyframes shar-echo {
-  from { opacity: 0; scale: .94; }
-  27% { opacity: .8; }
-  to { opacity: 0; scale: 1.24; }
-}
-@keyframes shar-launch {
-  from { opacity: 0; translate: 0 45%; }
-  52% { opacity: 1; translate: 0 -12%; }
-  to { translate: 0 0; }
-}
-@keyframes shar-smile {
-  34% { rotate: -18deg; scale: 1.13; }
-  72% { rotate: 5deg; }
-}
