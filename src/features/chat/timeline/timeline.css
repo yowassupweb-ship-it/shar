@@ -114,7 +114,6 @@
 .cxm-bubble:has(.cxm-media-top .cxm-album) .cxm-text { min-width: 0; }
 .cxm-text a { color: var(--accent-color); text-decoration: underline; text-underline-offset: 2px; }
 .cxm-row[data-mine="true"] .cxm-text a { color: inherit; }
-.cxm-mark { border-radius: 3px; background: color-mix(in srgb, var(--state-warn) 45%, transparent); color: inherit; }
 
 .cxm-name {
   display: block;
@@ -1528,20 +1527,145 @@ button.cxm-status { cursor: pointer; }
 }
 @media (hover: hover) { .cxh-request:hover { background: color-mix(in srgb, var(--text-main) 6%, var(--glass)); } }
 
-.cxh-search { flex: 1; gap: var(--space-2); padding: 0 6px 0 14px; color: var(--text-muted); }
+/* Поиск остаётся на высоте обычной шапки. Результаты не меняют отступ ленты. */
+.cxh-finding {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 640px;
+}
+.cxh-finding .cxh-search {
+  min-width: 0;
+  gap: var(--space-2);
+  padding: 4px 5px 4px 15px;
+  background: color-mix(in srgb, var(--surface-panel) 92%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  color: var(--text-muted);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+.cxh-search:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 65%, var(--glass-brd)), var(--glass-shadow);
+}
+.cxh-search > svg { flex: none; }
+.cxh-search:focus-within > svg { color: var(--accent-color); }
 .cxh-search input {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  height: 34px;
   border: 0;
+  outline: 0;
   background: transparent;
+  caret-color: var(--accent-color);
   color: var(--text-main);
   font: inherit;
   font-size: var(--text-md);
+  text-overflow: ellipsis;
 }
-.cxh-search input:focus-visible { box-shadow: none; }
-.cxh-search:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-color) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent); }
-.cxh-count { flex: none; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.cxh:has(.cxh-search) { grid-template-columns: minmax(0, 1fr) auto; }
+.nx .cxh-search input:focus-visible { box-shadow: none; }
+.cxh-search input::placeholder { color: var(--text-muted); }
+.cxh-search kbd { padding: 1px 5px; border: 1px solid var(--border-color); border-radius: 5px; font: inherit; font-size: var(--text-xs); }
+.cxh-empty { flex: none; color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; padding-inline: var(--space-1); }
+.cxh-count, .cxh-hit, .cxh-older {
+  --btn-transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast);
+  --press: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cxh-count {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cxh-count[aria-expanded="true"] { background: var(--surface-selected); color: var(--accent-color); }
+.cxh-steps { display: flex; flex: none; align-items: center; gap: 1px; }
+.cxh-steps::after { content: ''; height: 18px; width: 1px; margin-left: 4px; background: var(--border-strong); }
+.cxh-search .nx-icon-btn { flex: none; width: 32px; height: 32px; border-radius: 50%; }
+.cxh-search .nx-icon-btn:disabled { opacity: .35; cursor: default; }
+.cxh-results {
+  position: absolute;
+  inset: calc(100% + var(--space-2)) 0 auto;
+  padding: 5px;
+  border-radius: 19px;
+  background: var(--surface-panel);
+  box-shadow: var(--float);
+  overflow: hidden;
+}
+.cxh-hits {
+  --hit-height: max(60px, calc(var(--text-sm) * 2.75 + 24px));
+  position: relative;
+  max-height: min(46dvh, 360px);
+  max-height: clamp(var(--hit-height), round(down, 46dvh, var(--hit-height)), 360px);
+  overscroll-behavior: contain;
+}
+.cxh-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--hit-height);
+  padding: 10px;
+  border-radius: 14px;
+  color: var(--text-main);
+  text-align: left;
+}
+.cxh-hit-body { flex: 1; display: grid; min-width: 0; gap: 3px; font-size: var(--text-sm); line-height: 1.28; }
+.cxh-hit-heading { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.cxh-hit-heading b, .cxh-excerpt { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cxh-hit-heading b { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.cxh-hit-heading time { flex: none; margin-left: auto; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.cxh-excerpt { min-width: 0; color: var(--text-2); font-size: var(--text-sm); line-height: 1.4; }
+.cxh-excerpt mark, .cxm-mark {
+  background: color-mix(in srgb, #ffcb4d 33%, transparent);
+  border-radius: 3px;
+  color: inherit;
+}
+.cxh-hit[aria-selected="true"] { background: var(--surface-selected); }
+.cxh-hit[aria-selected="true"] .cxh-excerpt { color: var(--text-main); }
+.cxh-hit[aria-selected="true"] mark, .cxm-row[data-search-current] .cxm-mark {
+  background: #ffda7c;
+  color: #38270a;
+}
+.cxm-row[data-search-current] .cxm-bubble { outline: 1px solid var(--accent-color); outline-offset: 2px; }
+.cxm-row[data-search-current][data-flash="true"] .cxm-bubble { animation: none; }
+.cxh-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 3px 4px 0 11px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.cxh-hits + .cxh-scope { margin-top: 4px; border-top: 1px solid var(--border-color); }
+.cxh-older { padding: 8px; border-radius: 10px; color: var(--accent-color); font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.cxh-older:disabled { color: var(--text-muted); cursor: progress; }
+@media (hover: hover) {
+  .cxh-count:hover, .cxh-hit:not([aria-selected="true"]):hover, .cxh-older:enabled:hover { background: var(--surface-hover); }
+}
+@container cxh (max-width: 420px) {
+  .cxh-search kbd { display: none; }
+  .cxh-finding .cxh-search { gap: 4px; padding-left: 12px; }
+  .cxh-search .nx-icon-btn { width: 30px; }
+  .cxh-steps::after { margin-left: 1px; }
+  .cxh-count { padding-inline: 5px; }
+  .cxh-hit { padding: 9px 8px; gap: 8px; }
+  .cxh-hit-heading time { font-size: var(--text-2xs); }
+}
+@media (pointer: coarse) { .cxh-search kbd { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .cxh-results { animation: nx-fade var(--duration-fast) var(--ease-out); }
+}
 
 /* Закреплённое — полоса во всю ширину шапки, как в Telegram: слева
    вертикальная черта (при нескольких — поделена на части, текущая ярче),
@@ -1869,9 +1993,6 @@ button.cxm-status { cursor: pointer; }
 /* Аватар в шапке крупнее (40px), пилюля та же (44px): внутренний отступ 2px. */
 .cxh-id { padding: 2px 14px 2px 2px; }
 .cxh-id .cxn-back { margin-left: 2px; }
-/* Поле поиска в шапке — не шире 300px, кнопки справа на своём месте. */
-.cxh:has(.cxh-search) { grid-template-columns: minmax(0, 300px) auto; justify-content: space-between; }
-.cxh-search { max-width: 300px; }
 /* Профиль прокручивается сам; у эмодзи прокрутка внутри своих областей. */
 .cxp-body.nx-scroll-y { overflow-x: hidden; overflow-y: auto; }
 

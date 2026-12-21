@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  ArrowLeft, BellOff, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, X,
+  ArrowLeft, BellOff, CheckCircle2, RotateCcw, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
@@ -12,6 +12,7 @@ import {
   setPanel, useChatStore, type Msg,
 } from './store';
 import { Spinner } from '@/shared/ui/Spinner';
+import ChatSearch, { type SearchState } from './ChatSearch';
 
 /**
  * Шапка переписки пилюлями, как панель инструментов macOS: слева —
@@ -20,12 +21,6 @@ import { Spinner } from '@/shared/ui/Spinner';
  *
  * Поиск по чату превращает шапку в поле поиска со счётчиком и стрелками.
  */
-
-export interface SearchState {
-  query: string;
-  index: number;
-  matches: string[];
-}
 
 export default function ChatHeader({
   chatId, onBack, search, onSearch, pinned, onJump,
@@ -44,7 +39,7 @@ export default function ChatHeader({
   const panel = useChatStore((s) => s.panel);
   const [pinIndex, setPinIndex] = useState(0);
   const [requestBusy, setRequestBusy] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
 
   const uid = String(me?.id ?? '');
   const title = chat ? chatTitle(chat, me, users) : 'Чат';
@@ -72,7 +67,6 @@ export default function ChatHeader({
     subtitle = 'Заметки для себя';
   }
 
-  useEffect(() => { if (search) inputRef.current?.focus(); }, [search !== null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPinIndex(0); }, [chatId, pinned.length]);
 
   const setRequest = async (resolved: boolean) => {
@@ -95,41 +89,10 @@ export default function ChatHeader({
   const pin = pinned.length ? pinned[Math.min(pinIndex, pinned.length - 1)] : null;
 
   if (search) {
-    const total = search.matches.length;
-    const step = (d: number) => {
-      if (!total) return;
-      const index = (search.index + d + total) % total;
-      onSearch({ ...search, index });
-    };
-    return (
-      <div className="cxh">
-        <div className="cxh-pill cxh-search" role="search">
-          <SearchIcon size={15} aria-hidden="true" />
-          <label className="nx-sr" htmlFor="cxh-search-input">Поиск в чате</label>
-          <input
-            id="cxh-search-input"
-            ref={inputRef}
-            type="search"
-            value={search.query}
-            placeholder="Поиск в чате"
-            autoComplete="off"
-            onChange={(e) => onSearch({ ...search, query: e.target.value, index: 0 })}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') onSearch(null);
-              else if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-            }}
-          />
-          {search.query.trim() && (
-            <span className="cxh-count" aria-live="polite">{total ? `${search.index + 1} из ${total}` : 'Не найдено'}</span>
-          )}
-        </div>
-        <div className="cxh-pill cxh-actions">
-          <button type="button" className="nx-icon-btn" disabled={total < 2} onClick={() => step(1)} aria-label="Раньше"><ChevronUp size={18} /></button>
-          <button type="button" className="nx-icon-btn" disabled={total < 2} onClick={() => step(-1)} aria-label="Позже"><ChevronDown size={18} /></button>
-          <button type="button" className="nx-icon-btn" onClick={() => onSearch(null)} aria-label="Закрыть поиск"><X size={18} /></button>
-        </div>
-      </div>
-    );
+    return <ChatSearch key={chatId} chatId={chatId} title={title} search={search} onJump={onJump} onSearch={(next) => {
+      onSearch(next);
+      if (!next) requestAnimationFrame(() => searchTrigger.current?.focus({ preventScroll: true }));
+    }} />;
   }
 
   // Шапка — сетка из трёх колонок, а не абсолютное позиционирование, как в
@@ -186,7 +149,7 @@ export default function ChatHeader({
             {requestResolved ? 'Возобновить заявку' : 'Закрыть заявку'}
           </button>
         )}
-        <button type="button" className="cxh-round cxh-find" onClick={() => onSearch({ query: '', index: 0, matches: [] })} aria-label="Поиск в чате">
+        <button type="button" ref={searchTrigger} className="cxh-round cxh-find" onClick={() => onSearch({ query: '' })} aria-label="Поиск в чате" title="Поиск в чате (Ctrl+F)">
           <SearchIcon size={19} aria-hidden="true" />
         </button>
       </div>

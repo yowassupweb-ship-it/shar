@@ -202,9 +202,10 @@ class MessageLine extends Component<LineProps, object, ReactionLayout | null> {
 }
 
 export const MessageRow = memo(function MessageRow({
-  m, prev, next, reply, enter, ctx,
+  m, prev, next, reply, enter, ctx, searchCurrent,
 }: {
   m: Msg; prev?: Msg; next?: Msg; reply?: Message; enter: boolean; ctx: RowCtx;
+  searchCurrent?: boolean;
 }) {
   const md = (m.metadata || {}) as Record<string, unknown>;
   const isCall = String(m.notificationType || '').toLowerCase() === 'call';
@@ -467,6 +468,7 @@ export const MessageRow = memo(function MessageRow({
       ref={rowRef}
       className="cxm-row"
       data-msg-id={m.id}
+      data-search-current={searchCurrent || undefined}
       data-mine={mine ? 'true' : 'false'}
       data-no-avatar={!mine && !avatarCol ? 'true' : undefined}
       data-grouped-prev={groupedPrev ? 'true' : undefined}

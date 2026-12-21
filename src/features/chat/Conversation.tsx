@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ChatHeader, { type SearchState } from './ChatHeader';
+import ChatHeader from './ChatHeader';
+import type { SearchState } from './ChatSearch';
 import Composer from './Composer';
 import EmojiPanel from './EmojiPanel';
 import PersonProfile from './PersonProfile';
@@ -79,20 +80,19 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
     return () => ro.disconnect();
   }, [chatId]);
 
-  // Совпадения поиска — по загруженной ленте, от новых к старым.
-  const query = search?.query.trim().toLowerCase() || '';
-  const matches = useMemo(() => {
-    if (!query || !thread) return [];
-    const out: string[] = [];
-    for (let i = thread.ids.length - 1; i >= 0; i--) {
-      const m = thread.byId[thread.ids[i]];
-      if (m.content && m.content.toLowerCase().includes(query)) out.push(String(m.id));
-    }
-    return out;
-  }, [query, thread]);
-  const searchState = search ? { ...search, matches, index: Math.min(search.index, Math.max(0, matches.length - 1)) } : null;
-  const activeMatch = searchState?.matches[searchState.index];
-  useEffect(() => { if (activeMatch) setJumpTo((j) => ({ chatId, id: activeMatch, n: (j?.n || 0) + 1 })); }, [chatId, activeMatch]);
+  // Ctrl/Cmd+F принадлежит открытой переписке, пока фокус не ушёл в другую панель.
+  useEffect(() => {
+    const find = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (!e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || e.code !== 'KeyF') return;
+      if (e.target !== document.body && !bodyRef.current?.contains(e.target as Node)) return;
+      e.preventDefault();
+      const field = headerRef.current?.querySelector<HTMLInputElement>('.cxh-search input');
+      if (field) { field.focus(); field.select(); }
+      else setSearch({ query: '' });
+    };
+    document.addEventListener('keydown', find);
+    return () => document.removeEventListener('keydown', find);
+  }, []);
 
   const pinned = useMemo(() => {
     if (!thread) return [] as Msg[];
@@ -123,13 +123,14 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
             <ChatHeader
               chatId={chatId}
               onBack={onBack}
-              search={searchState}
+              search={search}
               onSearch={setSearch}
               pinned={pinned}
               onJump={jump}
             />
           </div>
-          <Timeline key={chatId} chatId={chatId} compact={compact} chat={chat} query={searchState?.query || ''} jumpTo={jumpTo?.chatId === chatId ? jumpTo : null} onAvatar={openPerson} />
+          <Timeline key={chatId} chatId={chatId} compact={compact} chat={chat} query={search?.query || ''} currentMatch={search?.current}
+            jumpTo={jumpTo?.chatId === chatId ? jumpTo : null} onAvatar={openPerson} />
           <div ref={composerRef} className="cxn-composer-wrap">
             <Composer key={chatId} chatId={chatId} readOnly={Boolean(chat && isNotifications(chat))} />
           </div>
@@ -158,7 +159,7 @@ export default function Conversation({ chatId, onBack, compact = false }: { chat
           onPerson={openPerson}
           chatId={chatId}
           // На телефоне профиль закрывает переписку — уходим к ней, иначе поиска и сообщения не видно.
-          onSearch={() => { if (narrow) setPanel(null); setSearch({ query: '', index: 0, matches: [] }); }}
+          onSearch={() => { if (narrow) setPanel(null); setSearch({ query: '' }); }}
           onJump={(id, createdAt) => { if (narrow) setPanel(null); jump(id, createdAt); }}
         />
       )}

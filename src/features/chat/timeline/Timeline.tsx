@@ -174,7 +174,8 @@ function readMap(chat: ChatRow | undefined, thread: Thread, myId: string): Recor
   return out;
 }
 
-export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest, onAvatar, compact = false }: {
+export default function Timeline({ chatId, chat, query = '', currentMatch, jumpTo: jumpRequest, onAvatar, compact = false }: {
+  currentMatch?: string;
   chatId: string; compact?: boolean; chat?: ChatRow; query?: string; jumpTo?: { id: string; n: number; createdAt?: string } | null; onAvatar?: (userId: string) => void;
 }) {
   const recent = useChatStore((s) => s.threads[chatId]) || EMPTY;
@@ -848,6 +849,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
         <MessageRow
           key={m._key}
           m={m}
+          searchCurrent={String(m.id) === currentMatch}
           prev={prev}
           next={next}
           reply={m.replyToId ? thread.byId[m.replyToId] : undefined}
@@ -866,7 +868,7 @@ export default function Timeline({ chatId, chat, query = '', jumpTo: jumpRequest
     });
     closeDay();
     return days;
-  }, [thread, shownIds, range, history, myId, notificationsChat, reads, users, ctx]);
+  }, [thread, shownIds, range, history, myId, notificationsChat, reads, users, ctx, currentMatch]);
 
   let content: ReactNode;
   if (!thread.ids.length && (thread.phase === 'loading' || thread.phase === 'idle')) {
