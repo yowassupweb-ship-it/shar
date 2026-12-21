@@ -1,6 +1,6 @@
 {
   "name": "shar-os-client",
-  "version": "0.2.141",
+  "version": "0.2.142",
   "private": true,
   "author": "Shar OS",
   "main": "electron/main.cjs",
