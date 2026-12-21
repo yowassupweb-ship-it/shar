@@ -19,7 +19,7 @@ import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import Splitter from '@/shared/ui/Splitter';
 import {
-  assigneesOf, canAddToFolder, canManageFolder, chainOf, chainOwnerOf, deleteTask, doersOf, isDone, isDraft, loadTasks, makeChain, myId, newDraft, relevantLists, removeFromChain, setChain, shownAssignees, STATUSES, statusOf,
+  assigneesOf, canAddToFolder, canManageFolder, chainOf, chainOwnerOf, deleteTask, doersOf, isDone, isDraft, loadTasks, makeChain, myId, newDraft, relevantLists, removeFromChain, reorderFolders, setChain, shownAssignees, STATUSES, statusOf,
   type Status, taskMarkdown, updateTask, useTasks, useTaskStream, markTaskSeen, type Task, type TaskList,
 } from './api';
 import { FolderMenu, FolderSheet, FolderShareSheet } from './Folders';
@@ -140,6 +140,8 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
 
 /** Перетаскивание задачи: в папку, в статус, к человеку (группы списка — цели сброса). */
 const DRAG_TYPE = 'application/x-shar-task';
+/** Перетаскивание самой папки: меняет порядок папок в дереве заданий. */
+const FOLDER_DRAG_TYPE = 'application/x-shar-folder';
 const PRIORITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
 type Grouping = 'folder' | 'status' | 'people';
@@ -201,6 +203,7 @@ export default function TasksScreen() {
   const [shareList, setShareList] = useState<TaskList | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ list: TaskList; anchor: MenuAnchor } | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
+  const [folderOver, setFolderOver] = useState<string | null>(null);
   // Выделение нескольких задач — чтобы объединить их в цепочку (порядок этапов — порядок выделения).
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -427,12 +430,54 @@ export default function TasksScreen() {
     for (const t of c.stages) { const cur = chainOf(t); if (cur) void setChain(t.id, { ...cur, name: name.trim() || undefined }); }
   };
   const dragFrom = useRef<string | undefined>(undefined);
+  // Папку бросили на другую папку (или на «Без папки» — в конец): переставляем порядок и запоминаем.
+  const reorderFoldersByDrag = (dragId: string, beforeId: string | null) => {
+    if (dragId === beforeId) return;
+    const current = relevantLists(useTasks.getState().lists, useTasks.getState().tasks);
+    const dragged = current.find((l) => l.id === dragId);
+    if (!dragged) return;
+    const rest = current.filter((l) => l.id !== dragId);
+    let at = beforeId ? rest.findIndex((l) => l.id === beforeId) : rest.length;
+    if (at < 0) at = rest.length;
+    const next = [...rest];
+    next.splice(at, 0, dragged);
+    void reorderFolders(next).then((ok) => { if (!ok) showToast('Порядок папок сохранён на этом устройстве — на сервер не дошло', 'info'); });
+  };
   const dropProps = (g: Group) => ({
-    onDragOver: (e: React.DragEvent) => { if (!e.dataTransfer.types.includes(DRAG_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropKey !== g.key) setDropKey(g.key); },
-    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey((k) => (k === g.key ? null : k)); },
-    onDrop: (e: React.DragEvent) => { const id = e.dataTransfer.getData(DRAG_TYPE); setDropKey(null); if (id) { e.preventDefault(); dropOn(g, id, dragFrom.current); } },
+    onDragOver: (e: React.DragEvent) => {
+      if (e.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) {
+        if (grouping !== 'folder' || !(g.folder || g.key === 'folder:')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (folderOver !== g.key) setFolderOver(g.key);
+        return;
+      }
+      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dropKey !== g.key) setDropKey(g.key);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      setDropKey((k) => (k === g.key ? null : k));
+      setFolderOver((k) => (k === g.key ? null : k));
+    },
+    onDrop: (e: React.DragEvent) => {
+      const folderId = e.dataTransfer.getData(FOLDER_DRAG_TYPE);
+      if (folderId) {
+        if (!(g.folder || g.key === 'folder:')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setFolderOver(null);
+        reorderFoldersByDrag(folderId, g.folder ? g.folder.id : null);
+        return;
+      }
+      const id = e.dataTransfer.getData(DRAG_TYPE);
+      setDropKey(null);
+      if (id) { e.preventDefault(); dropOn(g, id, dragFrom.current); }
+    },
     onDragStartCapture: () => { dragFrom.current = g.key; },
-    onDragEndCapture: () => { dragFrom.current = undefined; setDropKey(null); },
+    onDragEndCapture: () => { dragFrom.current = undefined; setDropKey(null); setFolderOver(null); },
   });
 
   if (!mounted) return null;
@@ -482,8 +527,16 @@ export default function TasksScreen() {
     const isFolder = Boolean(g.folder);
     return (
       <section key={g.key} className="ntl-group" data-tree={grouping === 'folder' || undefined} data-drop={dropKey === g.key || undefined}
+        data-folder-over={folderOver === g.key || undefined}
         style={g.tone ? ({ '--tone': g.tone } as CSSProperties) : undefined} aria-label={g.label} {...dropProps(g)}>
         <div className="ntl-group-head" role="button" tabIndex={0} aria-expanded={!shut}
+          draggable={grouping === 'folder' && Boolean(g.folder) && !selecting || undefined}
+          onDragStart={(e) => {
+            if (!g.folder || grouping !== 'folder') return;
+            e.dataTransfer.setData(FOLDER_DRAG_TYPE, g.folder.id);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragEnd={() => setFolderOver(null)}
           onClick={() => toggleGroup(key)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup(key); } }}
           onContextMenu={g.folder ? (e) => { e.preventDefault(); setFolderMenu({ list: g.folder!, anchor: { x: e.clientX, y: e.clientY } }); } : undefined}>
           <ChevronRight size={14} className="ntl-caret" aria-hidden="true" />

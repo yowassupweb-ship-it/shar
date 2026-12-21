@@ -49,11 +49,22 @@ export interface Task {
 
 export interface TaskList {
   id: string; name: string; color?: string; creatorId?: string; allowedUsers?: string[];
+  /** Ручной порядок папки на сервере (todo_lists.list_order): меньше — выше в дереве. */
+  listOrder?: number;
   /** Папка открыта мне другим человеком: view — только смотреть, edit — править и добавлять задачи. */
   sharedLevel?: 'view' | 'edit';
 }
 
-/** Списки, которые касаются меня: мои, открытые мне лично или где лежат мои задачи. Плюс текущий. */
+const FOLDER_ORDER_KEY = (uid: string) => `nx:tasks:folder-order:${uid}`;
+function readFolderOrder(): string[] {
+  try { const raw = JSON.parse(localStorage.getItem(FOLDER_ORDER_KEY(myId())) || '[]'); return Array.isArray(raw) ? raw.map(String) : []; } catch { return []; }
+}
+function writeFolderOrder(ids: string[]) {
+  try { localStorage.setItem(FOLDER_ORDER_KEY(myId()), JSON.stringify(ids)); } catch { /* приватный режим — не запомним */ }
+}
+
+/** Списки, которые касаются меня: мои, открытые мне лично или где лежат мои задачи. Плюс текущий.
+ *  Порядок: сначала перетащенный вручную (на этом устройстве), потом порядок с сервера, потом по имени. */
 export function relevantLists(lists: TaskList[], tasks: Record<string, Task>, currentId?: string | null): TaskList[] {
   const me = myId();
   const used = new Set<string>();
@@ -61,9 +72,15 @@ export function relevantLists(lists: TaskList[], tasks: Record<string, Task>, cu
     if (!t.listId) continue;
     if (assigneesOf(t).includes(me) || [t.assignedById, t.authorId].some((id) => id && String(id) === me)) used.add(String(t.listId));
   }
+  const local = readFolderOrder();
+  const pos = new Map(local.map((id, i) => [id, i]));
   return lists
     .filter((l) => l.id === currentId || l.sharedLevel || String(l.creatorId || '') === me || (l.allowedUsers || []).map(String).includes(me) || used.has(l.id))
-    .sort((x, y) => x.name.localeCompare(y.name, 'ru'));
+    .sort((x, y) => {
+      const px = pos.get(x.id), py = pos.get(y.id);
+      if (px !== undefined || py !== undefined) return (px ?? Number.MAX_SAFE_INTEGER) - (py ?? Number.MAX_SAFE_INTEGER);
+      return (Number(x.listOrder) || 0) - (Number(y.listOrder) || 0) || x.name.localeCompare(y.name, 'ru');
+    });
 }
 
 export const STATUSES: { id: Status; label: string; tone: string }[] = [
@@ -475,9 +492,12 @@ function setLists(fn: (lists: TaskList[]) => TaskList[]) {
 /** Новая папка. По умолчанию личная: в allowedUsers — только я (пустой список сервер считает «открыт всем»). */
 export async function createFolder(name: string, color: string): Promise<TaskList> {
   const me = myId();
-  const saved = (await listCall('POST', { name, color, allowedUsers: [me] })) as unknown as TaskList;
-  const list: TaskList = { ...saved, id: String(saved.id), name: saved.name || name, color: saved.color || color, creatorId: me };
+  const maxOrder = Math.max(0, ...useTasks.getState().lists.map((l) => Number(l.listOrder) || 0));
+  const order = maxOrder + 1024;
+  const saved = (await listCall('POST', { name, color, allowedUsers: [me], order })) as unknown as TaskList;
+  const list: TaskList = { ...saved, id: String(saved.id), name: saved.name || name, color: saved.color || color, creatorId: me, listOrder: Number(saved.listOrder) || order };
   setLists((l) => [...l, list]);
+  writeFolderOrder([...readFolderOrder(), list.id]);
   return list;
 }
 
@@ -485,6 +505,29 @@ export async function updateFolder(id: string, patch: { name?: string; color?: s
   const before = useTasks.getState().lists;
   setLists((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   try { await listCall('PUT', { id, ...patch }); } catch (e) { setLists(() => before); throw e; }
+}
+
+/**
+ * Переставить папки: порядок запоминаем у себя сразу (он общий для дерева, фильтров и выпадающих списков),
+ * а свои папки заодно сохраняем на сервере (list_order), чтобы порядок пришёл и на другие устройства.
+ * Чужие папки сервер менять не даст — они остаются в порядке этого устройства.
+ */
+export async function reorderFolders(ordered: TaskList[]): Promise<boolean> {
+  const ids = ordered.map((l) => l.id);
+  writeFolderOrder(ids);
+  const nextOrder = new Map(ids.map((id, i) => [id, (i + 1) * 1024]));
+  const before = useTasks.getState().lists;
+  useTasks.setState((s) => ({ lists: s.lists.map((l) => (nextOrder.has(l.id) ? { ...l, listOrder: nextOrder.get(l.id)! } : l)) }));
+  writeCacheSoon();
+  const changed = ordered.filter((l) => canManageFolder(l) && (Number(l.listOrder) || 0) !== nextOrder.get(l.id));
+  if (!changed.length) return true;
+  try {
+    await Promise.all(changed.map((l) => listCall('PUT', { id: l.id, order: nextOrder.get(l.id) })));
+    return true;
+  } catch {
+    useTasks.setState({ lists: before });
+    return false;
+  }
 }
 
 /** Удалить папку. Задачи остаются у своих участников — просто без папки. */
