@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import {
-  Check, Link2, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, UserPlus, Volume2, VolumeX,
+  Check, Link2, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, UserPlus, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
@@ -25,6 +25,7 @@ import './meeting.css';
  */
 export default function MeetingPage() {
   const { token = '' } = useParams();
+  const navigate = useNavigate();
   const [info, setInfo] = useState<MeetingInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -32,6 +33,16 @@ export default function MeetingPage() {
   const [joining, setJoining] = useState(false);
   const [linked, setLinked] = useState(false);
   const [session, setSession] = useState<MeetingJoin | null>(null);
+
+  // Выход из звонка — не только из комнаты, но и со страницы встречи: в приложении у неё нет адресной строки
+  // и браузерной кнопки «назад», поэтому без явной кнопки со страницы было не выбраться.
+  const exit = useCallback(() => navigate('/'), [navigate]);
+  useEffect(() => {
+    if (session) return undefined;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) exit(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [session, exit]);
 
   useEffect(() => {
     let alive = true;
@@ -120,6 +131,7 @@ export default function MeetingPage() {
   return (
     <div className="mcall mcall-landing">
       <div className="mcall-card">
+        <button type="button" className="mcall-close" onClick={exit} aria-label="Закрыть звонок и вернуться в Шар" title="Закрыть (Esc)"><X size={18} /></button>
         <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={24} height={24} /><b>Шар · звонок</b></div>
         <h1>{info.title}</h1>
         <p className="mcall-hint">
@@ -152,6 +164,7 @@ export default function MeetingPage() {
           </button>
         </div>
         <p className="mcall-note">Ссылку может открыть любой человек — аккаунт в Шаре не нужен.</p>
+        <button type="button" className="mcall-back" onClick={exit}>Вернуться в Шар</button>
       </div>
     </div>
   );

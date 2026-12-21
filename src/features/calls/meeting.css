@@ -57,6 +57,7 @@
 .mcall-landing { display: grid; place-items: center; padding: 24px 16px; }
 
 .mcall-card {
+  position: relative;
   width: min(440px, 100%);
   padding: 30px 26px 24px;
   border: 1px solid var(--mcall-border);
@@ -64,6 +65,36 @@
   background: var(--mcall-surface);
   box-shadow: 0 18px 50px rgba(15, 23, 42, .10);
 }
+.mcall-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--mcall-muted);
+  cursor: pointer;
+}
+.mcall-close:hover { background: var(--mcall-surface-2); color: var(--mcall-text); }
+.mcall-back {
+  display: block;
+  margin: 14px auto 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mcall-muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.mcall-back:hover { color: var(--mcall-text); }
 
 .mcall-brand { display: flex; align-items: center; gap: 9px; color: var(--mcall-muted); font-size: 13px; }
 .mcall-brand img { border-radius: 7px; }
