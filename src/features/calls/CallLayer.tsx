@@ -39,6 +39,18 @@ export default function CallLayer() {
   const forceVideoSink = speakerOn && !canSelectSink();
 
   useEffect(() => {
+    if (phase !== 'active') return;
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || !e.shiftKey || !(e.ctrlKey || e.metaKey) || e.code !== 'KeyM') return;
+      if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"], [role="menu"]')) return;
+      e.preventDefault();
+      useCallStore.getState().toggleMic();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [phase]);
+
+  useEffect(() => {
     startCallEvents();
     return () => stopCallEvents();
   }, []);
@@ -129,7 +141,7 @@ export default function CallLayer() {
   if (desktop) {
     if (!minimized || phase === 'ended') return null;
     return (
-      <div className="shcall-layer" aria-live="polite">
+      <div className="shcall-layer">
         <CallIsland />
       </div>
     );
@@ -323,7 +335,7 @@ function CallCard() {
       >
         <span className="shcall-head-text">
           <b>{st.peer.name}</b>
-          <span className="shcall-status" data-live={st.phase === 'active' ? 'true' : undefined}>
+          <span className="shcall-status" data-live={st.phase === 'active' && st.connection === 'connected' ? 'true' : undefined}>
             {status}
             {!ended && st.phase === 'active' && st.quality !== 'unknown' && (
               <span
@@ -364,13 +376,14 @@ function CallCard() {
       </div>
 
       {!ended && (
-        <div className="shcall-controls">
-          <button type="button" className="shcall-round" data-on={st.micOn || undefined} onClick={st.toggleMic}
+        <div className="shcall-controls" role="group" aria-label="Управление звонком">
+          <button type="button" className="shcall-round" data-on={st.micOn || undefined} data-muted={!st.micOn || undefined}
+            aria-pressed={st.micOn} aria-keyshortcuts="Control+Shift+M" onClick={st.toggleMic}
             aria-label={st.micOn ? 'Выключить микрофон' : 'Включить микрофон'} title={st.micOn ? 'Выключить микрофон' : 'Включить микрофон'}>
             {st.micOn ? <Mic size={20} /> : <MicOff size={20} />}
           </button>
           {video && (
-            <button type="button" className="shcall-round" data-on={st.camOn || undefined} onClick={st.toggleCam}
+            <button type="button" className="shcall-round" data-on={st.camOn || undefined} aria-pressed={st.camOn} onClick={st.toggleCam}
               aria-label={st.camOn ? 'Выключить камеру' : 'Включить камеру'} title={st.camOn ? 'Выключить камеру' : 'Включить камеру'}>
               {st.camOn ? <Video size={20} /> : <VideoOff size={20} />}
             </button>
@@ -535,7 +548,8 @@ function CallIsland() {
   const incoming = st.phase === 'incoming';
   const subtitle = incoming
     ? (st.kind === 'video' ? 'Входящий видеозвонок' : 'Входящий звонок')
-    : st.startedAt ? formatDuration(elapsed)
+    : st.startedAt && st.connection !== 'connected' ? 'Возвращаем связь…'
+    : st.startedAt ? `${formatDuration(elapsed)}${st.micOn ? '' : ' · Без микрофона'}`
       : st.phase === 'connecting' ? 'Соединяем…'
         : st.phase === 'outgoing' ? 'Звоним…' : 'Звонок';
 
@@ -575,7 +589,7 @@ function CallIsland() {
         </>
       ) : (
         <>
-          <button type="button" className="shcall-icon" onClick={st.toggleMic} aria-label={st.micOn ? 'Выключить микрофон' : 'Включить микрофон'}>
+          <button type="button" className="shcall-icon" aria-pressed={st.micOn} data-muted={!st.micOn || undefined} onClick={st.toggleMic} aria-label={st.micOn ? 'Выключить микрофон' : 'Включить микрофон'}>
             {st.micOn ? <Mic size={16} /> : <MicOff size={16} />}
           </button>
           <CallAudioMenu className="shcall-icon" iconSize={16} />

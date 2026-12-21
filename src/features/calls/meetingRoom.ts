@@ -17,6 +17,7 @@ export interface MeetingCallbacks {
   onScreen: (participantId: string, on: boolean) => void;
   onStatus: (text: string, tone?: MeetingStatusTone) => void;
   onMic: (on: boolean) => void;
+  onMicError: (message: string) => void;
   onScreenSelf: (stream: MediaStream | null, on: boolean) => void;
   onEnded: (reason: string) => void;
 }
@@ -61,6 +62,7 @@ export class MeetingConnection {
   private intentional = false;
   private closed = false;
   private reconnectAttempts = 0;
+  private left = false;
   private reconnectTimer = 0;
   private fallbackTimer = 0;
 
@@ -76,10 +78,25 @@ export class MeetingConnection {
     this.participants.set(this.self.id, this.self);
   }
 
-  async start(): Promise<void> {
-    await this.ensureMic();
+  async start(withMic: boolean): Promise<void> {
     if (this.closed) return;
     this.connectSocket();
+    // Вход без микрофона не запрашивает доступ. Даже при открытом системном
+    // диалоге разрешений уже слышно тех, кто в комнате.
+    if (withMic) await this.setMic(true);
+  }
+
+  /** Только метаданные уже получаемых аудиодорожек, без второго аудиовыхода. */
+  speakingPeers(): string[] {
+    const now = performance.now();
+    const active: string[] = [];
+    for (const [id, { pc }] of this.peers) {
+      if (pc.connectionState !== 'connected') continue;
+      const receiver = pc.getReceivers().find((r) => r.track.kind === 'audio');
+      const sources = receiver?.getSynchronizationSources?.() ?? [];
+      if (sources.some((s) => now - s.timestamp < 480 && (s.audioLevel ?? 0) > 0.035)) active.push(id);
+    }
+    return active;
   }
 
   private emitParticipants(): void {
@@ -92,7 +109,6 @@ export class MeetingConnection {
     const url = this.wsPath.startsWith('ws') ? this.wsPath : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}${this.wsPath}`;
     const ws = new WebSocket(url);
     this.ws = ws;
-    this.callbacks.onStatus('В звонке', 'ok');
 
     ws.onmessage = (event) => {
       try {
@@ -100,6 +116,7 @@ export class MeetingConnection {
       } catch { /* мусорный кадр не должен ронять звонок */ }
     };
     ws.onopen = () => {
+      if (this.closed || ws !== this.ws) return;
       this.reconnectAttempts = 0;
       this.callbacks.onStatus('В звонке', 'ok');
     };
@@ -379,10 +396,7 @@ export class MeetingConnection {
 
   private async ensureMic(): Promise<boolean> {
     if (this.closed) return false;
-    if (this.localStream?.getAudioTracks().length) {
-      this.callbacks.onMic(true);
-      return true;
-    }
+    if (this.localStream?.getAudioTracks().some((track) => track.readyState === 'live')) return true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
       if (this.closed) {
@@ -390,15 +404,23 @@ export class MeetingConnection {
         return false;
       }
       this.localStream = stream;
-      this.callbacks.onMic(true);
+      const track = stream.getAudioTracks()[0];
+      track.onended = () => {
+        if (this.closed || stream !== this.localStream) return;
+        this.localStream = null;
+        this.callbacks.onMic(false);
+        this.callbacks.onMicError('Микрофон отключён. Подключите устройство и включите микрофон снова.');
+      };
       for (const peer of this.peers.values()) {
-        const track = stream.getAudioTracks()[0];
         if (track && peer.audioSender) await peer.audioSender.replaceTrack(track).catch(() => undefined);
       }
       return true;
-    } catch {
+    } catch (error) {
+      if (this.closed) return false;
       this.callbacks.onMic(false);
-      this.callbacks.onStatus('Микрофон недоступен — можно слушать', 'warn');
+      this.callbacks.onMicError(error instanceof DOMException && error.name === 'NotAllowedError'
+        ? 'Нет доступа к микрофону. Разрешите доступ в настройках и попробуйте снова.'
+        : 'Микрофон недоступен. Проверьте устройство. Вы по-прежнему можете слушать.');
       return false;
     }
   }
@@ -408,23 +430,21 @@ export class MeetingConnection {
       const ok = await this.ensureMic();
       if (!ok) return;
     }
+    if (this.closed) return;
     const track = this.localStream?.getAudioTracks()[0];
     if (track) track.enabled = on;
-    this.callbacks.onMic(on);
+    this.callbacks.onMic(!!track && on);
   }
 
   async startScreen(): Promise<boolean> {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      this.callbacks.onStatus('Демонстрация экрана недоступна на этом устройстве', 'error');
-      return false;
-    }
+    if (this.closed || !navigator.mediaDevices?.getDisplayMedia) return false;
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 15 } },
         audio: false,
       });
       const track = stream.getVideoTracks()[0];
-      if (!track) {
+      if (!track || this.closed) {
         stream.getTracks().forEach((t) => t.stop());
         return false;
       }
@@ -434,6 +454,7 @@ export class MeetingConnection {
       for (const peer of this.peers.values()) {
         if (peer.videoSender) await peer.videoSender.replaceTrack(track).catch(() => undefined);
       }
+      if (this.closed || this.screenTrack !== track) return false;
       this.callbacks.onScreenSelf(stream, true);
       await this.sendSignal('*', 'screen', { on: true });
       return true;
@@ -465,7 +486,10 @@ export class MeetingConnection {
     this.closed = true;
     window.clearTimeout(this.reconnectTimer);
     window.clearTimeout(this.fallbackTimer);
-    if (leave) void meetingApi.leave(this.token, this.self.id, this.self.secret, true);
+    if (leave && !this.left) {
+      this.left = true;
+      void meetingApi.leave(this.token, this.self.id, this.self.secret, true);
+    }
     try { this.ws?.close(); } catch { /* уже закрыт */ }
     this.ws = null;
     for (const peerId of Array.from(this.peers.keys())) this.closePeer(peerId);

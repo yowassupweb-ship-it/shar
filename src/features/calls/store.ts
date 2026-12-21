@@ -655,7 +655,10 @@ function sendLeave(st: CallState) {
 /** Микрофон/камеру могли переключить в островке — окно должно знать. */
 function syncDesktopControls(state = useCallStore.getState()) {
   if (!state.desktop) return;
-  callDesktop()?.syncControls?.({ muted: !state.micOn, cameraOff: !state.camOn });
+  callDesktop()?.syncControls?.({
+    muted: !state.micOn, cameraOff: !state.camOn,
+    reconnecting: state.connection !== 'connected', poor: state.quality === 'poor',
+  });
 }
 
 function applyDesktopAction(action: DesktopCallAction | null | undefined) {
@@ -1159,6 +1162,11 @@ export function startCallEvents() {
   // Действия из отдельного окна звонка (ответ, сброс, микрофон) и его островок.
   const offAction = desk.onAction(applyDesktopAction);
   const offIsland = desk.onIslandUpdate(applyIslandState);
+  desktopOff.push(useCallStore.subscribe((next, prev) => {
+    if (next.desktop && next.phase === 'active' && (next.phase !== prev.phase || next.connection !== prev.connection || next.quality !== prev.quality)) {
+      syncDesktopControls(next);
+    }
+  }));
   if (typeof offAction === 'function') desktopOff.push(offAction);
   if (typeof offIsland === 'function') desktopOff.push(offIsland);
 }

@@ -4,6 +4,7 @@ import {
   Check, Link2, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, UserPlus, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
+import { MeetingClock, MeetingStage } from './MeetingStage';
 import { plural } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
 import { meetingApi, meetingLink, MeetingError, type MeetingInfo, type MeetingJoin, type MeetingParticipant } from './meetingApi';
@@ -33,6 +34,10 @@ export default function MeetingPage() {
   const [joining, setJoining] = useState(false);
   const [linked, setLinked] = useState(false);
   const [session, setSession] = useState<MeetingJoin | null>(null);
+  const [withMic, setWithMic] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const joinRequest = useRef<symbol | null>(null);
+  const full = !!info?.maxParticipants && info.participantCount >= info.maxParticipants;
 
   // Выход из звонка — не только из комнаты, но и со страницы встречи: в приложении у неё нет адресной строки
   // и браузерной кнопки «назад», поэтому без явной кнопки со страницы было не выбраться.
@@ -47,6 +52,7 @@ export default function MeetingPage() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setInfo(null);
     setError('');
     meetingApi.info(token)
       .then((meeting) => {
@@ -60,7 +66,13 @@ export default function MeetingPage() {
         setError(err instanceof MeetingError ? err.message : 'Не удалось открыть встречу');
       })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; document.title = 'Шар'; };
+    return () => { alive = false; joinRequest.current = null; document.title = 'Шар'; };
+  }, [token, attempt]);
+
+  const onLeave = useCallback(() => {
+    setSession(null);
+    setWithMic(false);
+    void meetingApi.info(token).then(setInfo).catch(() => undefined);
   }, [token]);
 
   const copy = useCallback(async () => {
@@ -74,29 +86,41 @@ export default function MeetingPage() {
   }, [token]);
 
   const join = async () => {
-    if (!info || joining) return;
+    if (!info || joining || full || joinRequest.current) return;
     if (!info.me && !name.trim()) {
       setError('Введите имя, чтобы войти');
       return;
     }
     // Жест нажатия ещё активен: готовим тихий трек для маршрута звука на iOS.
     primeIOSAudioCompanion();
+    const request = Symbol();
+    joinRequest.current = request;
     setJoining(true);
     setError('');
     try {
       const joined = await meetingApi.join(token, name.trim());
+      if (joinRequest.current !== request) {
+        void meetingApi.leave(token, joined.participant.id, joined.participant.secret, true);
+        return;
+      }
       setSession(joined);
     } catch (err) {
       setError(err instanceof MeetingError ? err.message : 'Не удалось войти в звонок');
     } finally {
-      setJoining(false);
+      if (joinRequest.current === request) {
+        joinRequest.current = null;
+        setJoining(false);
+      }
     }
   };
 
   if (loading) {
     return (
       <div className="mcall mcall-landing">
-        <div className="mcall-card"><p className="mcall-hint">Открываем встречу…</p></div>
+        <div className="mcall-card mcall-wait" role="status" aria-busy="true">
+          <img src="/logo-shar-120.png" alt="" width={32} height={32} />
+          <p className="mcall-hint">Открываем встречу…</p>
+        </div>
       </div>
     );
   }
@@ -108,7 +132,10 @@ export default function MeetingPage() {
           <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={24} height={24} /><b>Шар · звонок</b></div>
           <h1>Встреча не открылась</h1>
           <p className="mcall-hint">{error || 'Ссылка устарела или встреча закончилась.'}</p>
-          <a className="mcall-primary" href="/">Открыть Шар</a>
+          <div className="mcall-landing-actions">
+            <button className="mcall-primary" type="button" onClick={() => setAttempt((n) => n + 1)}>Попробовать снова</button>
+            <a className="mcall-ghost" href="/">Открыть Шар</a>
+          </div>
         </div>
       </div>
     );
@@ -119,58 +146,66 @@ export default function MeetingPage() {
       <MeetingRoom
         token={token}
         session={session}
-        onLeave={() => {
-          setSession(null);
-          void meetingApi.info(token).then(setInfo).catch(() => undefined);
-        }}
+        withMic={withMic}
+        onLeave={onLeave}
       />
     );
   }
 
-  const full = Boolean(info.maxParticipants && info.participantCount >= info.maxParticipants);
   return (
     <div className="mcall mcall-landing">
       <div className="mcall-card">
         <button type="button" className="mcall-close" onClick={exit} aria-label="Закрыть звонок и вернуться в Шар" title="Закрыть (Esc)"><X size={18} /></button>
-        <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={24} height={24} /><b>Шар · звонок</b></div>
+        <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={26} height={26} /><b>Шар · конференция</b></div>
         <h1>{info.title}</h1>
         <p className="mcall-hint">
-          {info.creatorName ? `Вас приглашает ${info.creatorName}` : 'Встреча в Шаре'}
-          {info.active ? ` · в звонке ${info.participantCount} ${plural(info.participantCount, ['участник', 'участника', 'участников'])}` : ' · вы будете первым'}
+          {info.creatorName && `Организатор · ${info.creatorName}`}
         </p>
+        <div className="mcall-presence" data-live={info.active || undefined}>
+          {info.participantCount ? `В комнате ${info.participantCount} ${plural(info.participantCount, ['участник', 'участника', 'участников'])}` : 'Пока никого нет'}
+        </div>
         {info.me ? (
-          <p className="mcall-me">Вы вошли как <b>{info.me.name}</b></p>
+          <div className="mcall-me"><Avatar name={info.me.name} seed={info.me.id} size={36} person />
+            <div><span>Вы войдёте как</span><b>{info.me.name}</b></div>
+          </div>
         ) : (
           <label className="mcall-field">
             <span>Ваше имя</span>
             <input
               value={name}
               onChange={(event) => { setName(event.target.value); setError(''); }}
-              onKeyDown={(event) => { if (event.key === 'Enter') void join(); }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void join(); }}
               placeholder="Как вас представить"
               maxLength={60}
               autoFocus
             />
           </label>
         )}
+        <button type="button" className="mcall-preflight" role="switch" aria-checked={withMic}
+          aria-label="Микрофон при входе" disabled={joining || full} onClick={() => setWithMic((value) => !value)}>
+          {withMic ? <Mic size={19} /> : <MicOff size={19} />}
+          <span>{withMic ? 'Войти с микрофоном' : 'Войти без микрофона'}</span>
+          <i aria-hidden="true" />
+        </button>
         {error && <p className="mcall-error" role="alert">{error}</p>}
         <div className="mcall-landing-actions">
           <button type="button" className="mcall-primary" disabled={joining || full || (!info.me && !name.trim())} onClick={() => void join()}>
-            {full ? 'В комнате нет мест' : joining ? 'Входим…' : 'Войти в звонок'}
+            {full ? 'В комнате нет мест' : joining ? 'Подключаемся…' : 'Присоединиться'}
           </button>
-          <button type="button" className="mcall-ghost" onClick={() => void copy()}>
+          {full && <button type="button" className="mcall-ghost" onClick={() => setAttempt((n) => n + 1)}>Проверить свободные места</button>}
+          <button type="button" className="mcall-ghost" onClick={() => void copy()} data-linked={linked || undefined}>
             {linked ? <Check size={16} /> : <Link2 size={16} />}
             {linked ? 'Ссылка скопирована' : 'Скопировать ссылку'}
           </button>
         </div>
-        <p className="mcall-note">Ссылку может открыть любой человек — аккаунт в Шаре не нужен.</p>
+        <p className="mcall-note">По ссылке можно войти без аккаунта в Шаре.</p>
         <button type="button" className="mcall-back" onClick={exit}>Вернуться в Шар</button>
       </div>
     </div>
   );
 }
 
-function MeetingRoom({ token, session, onLeave }: { token: string; session: MeetingJoin; onLeave: () => void }) {
+function MeetingRoom({ token, session, withMic, onLeave }: { token: string; session: MeetingJoin; withMic: boolean; onLeave: () => void }) {
   const [participants, setParticipants] = useState<MeetingParticipant[]>(() => {
     const map = new Map<string, MeetingParticipant>();
     for (const participant of session.participants) map.set(participant.id, participant);
@@ -180,6 +215,10 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
   const [audio, setAudio] = useState<Record<string, MediaStream>>({});
   const [video, setVideo] = useState<Record<string, MediaStream>>({});
   const [micOn, setMicOn] = useState(false);
+  const [micBusy, setMicBusy] = useState(withMic);
+  const [micIssue, setMicIssue] = useState('');
+  const [screenBusy, setScreenBusy] = useState(false);
+  const canShare = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   const [screenOn, setScreenOn] = useState(false);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [speakerOn, setSpeakerOn] = useState(false);
@@ -218,7 +257,8 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
           setParticipants((previous) => previous.map((p) => (p.id === participantId ? { ...p, screenOn: on } : p)));
         },
         onStatus: (text, tone = 'ok') => setStatus({ text, tone }),
-        onMic: setMicOn,
+        onMic: (on) => { setMicOn(on); if (on) setMicIssue(''); },
+        onMicError: setMicIssue,
         onScreenSelf: (stream, on) => { setScreenStream(stream); setScreenOn(on); },
         onEnded: (reason) => { showToast(reason, 'info'); onLeave(); },
       },
@@ -227,7 +267,9 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
     // StrictMode в dev монтирует эффект дважды. Не начинаем переговоры в
     // первом (сразу убитом) экземпляре — иначе собеседник получает два offer
     // подряд и рвёт соединение. Таймер 0 переживает только второй монтаж.
-    startTimer.current = window.setTimeout(() => { void conn.start(); }, 0);
+    startTimer.current = window.setTimeout(() => {
+      void conn.start(withMic).finally(() => { if (connection.current === conn) setMicBusy(false); });
+    }, 0);
     return () => {
       window.clearTimeout(startTimer.current);
       connection.current = null;
@@ -237,12 +279,7 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
       // того же участника. При настоящем уходе таймер отправит leave.
       leaveTimer.current = window.setTimeout(() => conn.leave(), 450);
     };
-  }, [token, session, onLeave, setStream]);
-
-  useEffect(() => () => {
-    window.clearTimeout(leaveTimer.current);
-    window.clearTimeout(startTimer.current);
-  }, []);
+  }, [token, session, withMic, onLeave, setStream]);
 
   // Устройства вывода и маршрут звука встречи (как в обычном звонке).
   useEffect(() => {
@@ -293,21 +330,27 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
     }
   };
 
-  const toggleMic = () => { void connection.current?.setMic(!micOn); };
+  const toggleMic = async () => {
+    const conn = connection.current;
+    if (!conn || micBusy) return;
+    setMicBusy(true);
+    setMicIssue('');
+    try { await conn.setMic(!micOn); } finally { setMicBusy(false); }
+  };
 
   const toggleScreen = async () => {
     const conn = connection.current;
-    if (!conn) return;
-    if (screenOn) {
-      await conn.stopScreen();
-      return;
-    }
-    const ok = await conn.startScreen();
-    if (!ok) showToast('Не удалось показать экран', 'error');
+    if (!conn || screenBusy) return;
+    setScreenBusy(true);
+    try {
+      if (screenOn) await conn.stopScreen();
+      else if (!await conn.startScreen() && connection.current === conn) showToast('Показ экрана не начался', 'info');
+    } finally { setScreenBusy(false); }
   };
 
   const toggleSpeaker = async () => {
     const next = !speakerOn;
+    speakerState.current = next;
     setSpeakerOn(next);
     if (!canSelectSink()) {
       if (!next) setOutputId(null);
@@ -349,58 +392,62 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
   return (
     <div className="mcall mcall-room">
       <header className="mcall-head">
-        <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={24} height={24} /><b>Шар · звонок</b></div>
+        <img className="mcall-logo" src="/logo-shar-120.png" alt="Шар" width={34} height={34} />
         <div className="mcall-title">
-          <b>{session.meeting.title}</b>
-          <span>{participants.length} {plural(participants.length, ['участник', 'участника', 'участников'])} · {status.text}</span>
+          <b title={session.meeting.title}>{session.meeting.title}</b>
+          <div className="mcall-meta">
+            <span className="mcall-signal" data-tone={status.tone} role="status">{status.tone === 'error' ? 'Нет связи' : status.text}</span>
+            <span>{participants.length} {plural(participants.length, ['участник', 'участника', 'участников'])}</span>
+            <MeetingClock connected={status.tone === 'ok'} />
+          </div>
         </div>
         <div className="mcall-head-actions">
-          <button type="button" className="mcall-ghost" onClick={() => void copy()}>
+          <button type="button" className="mcall-ghost" onClick={() => void copy()}
+            title="Скопировать ссылку" aria-label={linked ? 'Ссылка скопирована' : 'Скопировать ссылку'} data-linked={linked || undefined}>
             {linked ? <Check size={16} /> : <Link2 size={16} />}
             <span>{linked ? 'Скопировано' : 'Ссылка'}</span>
           </button>
           {!session.participant.guest && (
-            <button type="button" className="mcall-ghost" onClick={() => setInviteOpen(true)} aria-haspopup="dialog">
-              <UserPlus size={16} />
-              <span>Пригласить</span>
+            <button type="button" className="mcall-ghost" onClick={() => setInviteOpen(true)} aria-label="Пригласить" title="Пригласить" aria-haspopup="dialog">
+              <UserPlus size={16} /><span>Пригласить</span>
             </button>
           )}
-          <button type="button" className="mcall-ghost mcall-leave" onClick={leave}>
-            <PhoneOff size={16} /><span>Выйти</span>
-          </button>
         </div>
       </header>
 
       {status.tone === 'error' && <div className="mcall-banner" role="alert">{status.text}</div>}
+      {micIssue && <div className="mcall-banner" role="alert">{micIssue}</div>}
 
-      <main className="mcall-stage" data-count={Math.min(ordered.length, 6)}>
-        {ordered.map((participant) => (
-          <MeetingTile
-            key={participant.id}
-            participant={participant}
-            self={participant.id === meId}
-            screen={participant.id === meId ? screenOn : Boolean(participant.screenOn)}
-            video={participant.id === meId ? screenStream : video[participant.id] || null}
-          />
-        ))}
-      </main>
+      <MeetingStage people={ordered} selfId={meId} micOn={micOn} screenOn={screenOn} video={video}
+        screenStream={screenStream} connection={connection} dialogOpen={inviteOpen} />
 
-      <footer className="mcall-controls" aria-label="Управление звонком">
-        <button type="button" className="mcall-control" data-on={micOn || undefined} onClick={toggleMic}
-          aria-label={micOn ? 'Выключить микрофон' : 'Включить микрофон'} title={micOn ? 'Выключить микрофон' : 'Включить микрофон'}>
-          {micOn ? <Mic size={21} /> : <MicOff size={21} />}
-        </button>
-        <button type="button" className="mcall-control" data-on={screenOn || undefined} onClick={() => void toggleScreen()}
-          aria-label={screenOn ? 'Остановить показ экрана' : 'Показать экран'} title={screenOn ? 'Остановить показ экрана' : 'Показать экран'}>
-          {screenOn ? <MonitorOff size={21} /> : <MonitorUp size={21} />}
-        </button>
-        <button type="button" className="mcall-control mcall-speaker" data-on={speakerOn || undefined} onClick={() => void toggleSpeaker()}
-          aria-label={speakerOn ? 'Выключить громкую связь' : 'Включить громкую связь'} title={speakerOn ? 'Выключить громкую связь' : 'Громкая связь'}>
-          {speakerOn ? <Volume2 size={21} /> : <VolumeX size={21} />}
-        </button>
-        <button type="button" className="mcall-control mcall-control-end" onClick={leave} aria-label="Выйти из звонка" title="Выйти">
-          <PhoneOff size={22} />
-        </button>
+      <footer className="mcall-controls" aria-label="Управление конференцией">
+        <div className="mcall-dock">
+          <button type="button" className="mcall-control" data-muted={!micOn || undefined} aria-pressed={micOn}
+            disabled={micBusy} aria-busy={micBusy} onClick={() => void toggleMic()}
+            aria-label={micOn ? 'Выключить микрофон' : 'Включить микрофон'} title={micOn ? 'Выключить микрофон' : 'Включить микрофон'}>
+            {micOn ? <Mic size={21} /> : <MicOff size={21} />}
+            <span>{micBusy ? 'Доступ…' : micOn ? 'Микрофон' : 'Микр. выкл.'}</span>
+          </button>
+          {canShare && (
+            <button type="button" className="mcall-control" data-on={screenOn || undefined} aria-pressed={screenOn} disabled={screenBusy}
+              aria-busy={screenBusy} onClick={() => void toggleScreen()}
+              aria-label={screenOn ? 'Остановить показ экрана' : 'Показать экран'} title={screenOn ? 'Остановить показ экрана' : 'Показать экран'}>
+              {screenOn ? <MonitorOff size={21} /> : <MonitorUp size={21} />}
+              <span>{screenBusy ? 'Выбор…' : screenOn ? 'Остановить' : 'Экран'}</span>
+            </button>
+          )}
+          <button type="button" className="mcall-control mcall-speaker" data-on={speakerOn || undefined}
+            aria-pressed={speakerOn} onClick={() => void toggleSpeaker()}
+            aria-label={speakerOn ? 'Выключить громкую связь' : 'Включить громкую связь'} title={speakerOn ? 'Выключить громкую связь' : 'Громкая связь'}>
+            {speakerOn ? <Volume2 size={21} /> : <VolumeX size={21} />}
+            <span>Динамик</span>
+          </button>
+          <span className="mcall-separator" aria-hidden="true" />
+          <button type="button" className="mcall-control mcall-control-end" onClick={leave} aria-label="Выйти из звонка" title="Выйти">
+            <PhoneOff size={21} /><span>Выйти</span>
+          </button>
+        </div>
       </footer>
 
       {Object.entries(audio).map(([participantId, stream]) => (
@@ -414,44 +461,6 @@ function MeetingRoom({ token, session, onLeave }: { token: string; session: Meet
           meId={session.participant.userId || null}
           onClose={() => setInviteOpen(false)}
         />
-      )}
-    </div>
-  );
-}
-
-function MeetingTile({ participant, self, screen, video }: {
-  participant: MeetingParticipant;
-  self: boolean;
-  screen: boolean;
-  video: MediaStream | null;
-}) {
-  const ref = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || !video) return undefined;
-    element.srcObject = video;
-    void element.play?.().catch(() => undefined);
-    return () => {
-      if (element.srcObject === video) element.srcObject = null;
-    };
-  }, [video, screen]);
-
-  return (
-    <div className="mcall-tile" data-self={self || undefined} data-screen={(screen && video) || undefined}>
-      {screen && video ? (
-        <video ref={ref} autoPlay playsInline muted />
-      ) : (
-        <div className="mcall-person">
-          <Avatar name={participant.name} seed={participant.id} person size={self ? 74 : 58} />
-          <b>{participant.name}{self ? ' · вы' : ''}</b>
-          <span>{participant.guest ? 'гость' : 'участник'}</span>
-        </div>
-      )}
-      {screen && (
-        <span className="mcall-tile-label">
-          {self ? 'Ваш экран' : video ? `${participant.name} показывает экран` : 'Экран подключается…'}
-        </span>
       )}
     </div>
   );

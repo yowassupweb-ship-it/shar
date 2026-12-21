@@ -23,7 +23,7 @@
       --call-bg: rgba(255, 255, 255, .98);
       --call-border: rgba(15, 23, 42, .10);
       --call-text: #111111;
-      --call-text-dim: rgba(0, 0, 0, .45);
+      --call-text-dim: rgba(0, 0, 0, .62);
       --call-surface: rgba(0, 0, 0, .05);
       --call-surface-border: rgba(0, 0, 0, .08);
       --call-surface-hover: rgba(0, 0, 0, .09);
@@ -33,7 +33,7 @@
         --call-bg: rgba(44, 44, 46, .98);
         --call-border: rgba(255, 255, 255, .11);
         --call-text: #ffffff;
-        --call-text-dim: rgba(255, 255, 255, .55);
+        --call-text-dim: rgba(255, 255, 255, .73);
         --call-surface: rgba(255, 255, 255, .1);
         --call-surface-border: rgba(255, 255, 255, .12);
         --call-surface-hover: rgba(255, 255, 255, .18);
@@ -96,7 +96,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 18px;
+      gap: 12px;
       padding: 16px 24px;
     }
 
@@ -138,6 +138,12 @@
     }
 
     .caller-name {
+      margin-top: 21px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+      line-height: 1.18;
       font-size: 24px;
       font-weight: 600;
       color: var(--call-text);
@@ -157,20 +163,16 @@
       transition: opacity .25s ease;
     }
 
-    .status-dot {
-      width: 7px; height: 7px;
-      border-radius: 50%;
-      background: #34d399;
-      /* Точка в статусе больше не нужна: состояние пишем словами. */
-      display: none;
-    }
-    .status-dot.pulse {
-      animation: dot-pulse 1.4s ease-in-out infinite;
-    }
-    @keyframes dot-pulse {
-      0%, 100% { opacity: 0.45; transform: scale(0.78); }
-      50%       { opacity: 1;    transform: scale(1); }
-    }
+    .call-kind { margin-right: auto; font-size: 13px; font-weight: 600; color: var(--call-text-dim); }
+    .call-status { min-height: 24px; font-variant-numeric: tabular-nums; }
+    .status-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: #27b568; }
+    [data-phase="active"] .status-dot { display: block; }
+    [data-warn] .status-dot { background: #e68a13; }
+    #call-timer { display: none; color: var(--call-text); font-weight: 600; }
+    [data-phase="active"] #call-timer { display: block; }
+    #call-timer::before { content: '·'; margin-right: 6px; color: var(--call-text-dim); }
+    .ctrl-btn { width: 78px; }
+    button:focus-visible { outline: 3px solid #2788fe; outline-offset: 3px; }
 
     /* ── Controls ─────────────────────────────────────────── */
     .controls {
@@ -185,7 +187,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 24px;
+      gap: 36px;
     }
 
     /* Small icon buttons (mute, video) */
@@ -201,61 +203,34 @@
       -webkit-app-region: no-drag;
       transition: color 0.15s, transform 0.15s;
     }
-    .ctrl-btn:hover { color: var(--call-text); transform: scale(1.05); }
-    .ctrl-btn.active .ctrl-icon { background: var(--call-text); }
-    .ctrl-btn.active .ctrl-icon svg { stroke: var(--call-bg); }
+    .ctrl-btn:hover { color: var(--call-text); }
+    .ctrl-btn.active .ctrl-icon { background: #d70015; color: white; border-color: transparent; }
+    .ctrl-btn:disabled { opacity: .5; cursor: default; }
 
     .ctrl-icon {
-      width: 54px; height: 54px;
+      width: 62px; height: 62px;
       border-radius: 50%;
       background: var(--call-surface);
       border: 1px solid var(--call-surface-border);
       display: flex; align-items: center; justify-content: center;
       transition: background 0.15s;
     }
-    .ctrl-btn:hover .ctrl-icon { background: var(--call-surface-hover); }
+    .ctrl-btn:enabled:not(.active):hover .ctrl-icon { background: var(--call-surface-hover); }
 
     .ctrl-label { font-size: 12px; font-weight: 500; }
 
-    /* Big call action buttons */
-    .btn-answer {
-      width: 68px; height: 68px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #22c55e, #16a34a);
-      box-shadow: 0 8px 24px rgba(34, 197, 94, 0.5);
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; border: none; color: white;
-      -webkit-app-region: no-drag;
-      transition: transform 0.15s, box-shadow 0.15s;
-      animation: answer-pulse 2s ease-in-out infinite;
+    .btn-answer, .btn-reject, .btn-hangup {
+      width: 62px; height: 62px; border: 0; border-radius: 50%;
+      display: grid; place-items: center; cursor: pointer; color: #fff;
+      background: #dc2335; -webkit-app-region: no-drag;
     }
-    .btn-answer:hover { transform: scale(1.08); box-shadow: 0 10px 28px rgba(34, 197, 94, 0.65); animation: none; }
-
-    @keyframes answer-pulse {
-      0%, 100% { box-shadow: 0 8px 24px rgba(34, 197, 94, 0.4); }
-      50%       { box-shadow: 0 8px 32px rgba(34, 197, 94, 0.7), 0 0 0 8px rgba(34, 197, 94, 0.12); }
-    }
-
-    .btn-reject, .btn-hangup {
-      width: 68px; height: 68px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #ef4444, #dc2626);
-      box-shadow: 0 8px 24px rgba(239, 68, 68, 0.4);
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; border: none; color: white;
-      -webkit-app-region: no-drag;
-      transition: transform 0.15s, box-shadow 0.15s;
-    }
-    .btn-reject:hover, .btn-hangup:hover { transform: scale(1.08); box-shadow: 0 10px 28px rgba(239, 68, 68, 0.6); }
-
-    /* Timer */
-    #call-timer {
-      font-size: 20px;
-      font-weight: 500;
-      color: var(--call-text);
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 1px;
-      text-align: center;
+    .btn-answer { background: #149c56; }
+    .btn-answer:hover, .btn-reject:hover, .btn-hangup:hover { filter: brightness(1.09); }
+    @media (prefers-reduced-motion: no-preference) {
+      button { transition: transform .14s ease, filter .14s ease, background .14s ease; }
+      button:enabled:active { transform: scale(.95); transition-duration: .06s; }
+      .controls-row { animation: reveal .16s ease; }
+      @keyframes reveal { from { opacity: .4; } }
     }
 
     /* SVGs */
@@ -268,6 +243,7 @@
 
   <!-- Top bar -->
   <div class="top-bar">
+    <span class="call-kind" id="call-kind">Шар · Аудиозвонок</span>
     <button class="minimize-btn" id="audio-btn" title="Звук" style="margin-right:8px">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
@@ -294,8 +270,9 @@
     </div>
     <div class="caller-name" id="caller-name">...</div>
     <div class="call-status" id="call-status">
-      <div class="status-dot pulse" id="status-dot"></div>
-      <span id="status-text">Подключение...</span>
+      <div class="status-dot" aria-hidden="true"></div>
+      <span id="status-text" role="status">Подключение…</span>
+      <span id="call-timer" role="timer">0:00</span>
     </div>
   </div>
 
@@ -337,9 +314,6 @@
 
   <!-- ── Active call controls ── -->
   <div class="controls" id="ctrl-active" style="display:none">
-    <div style="text-align:center;margin-bottom:2px">
-      <div id="call-timer">0:00</div>
-    </div>
     <div class="controls-row">
       <button class="ctrl-btn" id="btn-mute" title="Заглушить">
         <div class="ctrl-icon">
@@ -384,7 +358,8 @@
   let isMuted = false;
   let isVideoOff = false;
   let callState = 'connecting';
-  let statusHideTimer = null;
+  let reconnecting = false;
+  let poor = false;
 
   // ── Пульс аватарки ─────────────────────────────────────────
   // Тот же рендер, что в SHAR-call-pulse-demo: пока идёт вызов, вокруг аватарки
@@ -441,16 +416,19 @@
       ctx.globalAlpha = 1;
     }
 
+    let raf = 0;
     function frame(now) {
       draw(now);
-      requestAnimationFrame(frame);
+      if (mode === 'ringing' && !reduced.matches) raf = requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
+    reduced.addEventListener('change', () => { cancelAnimationFrame(raf); frame(performance.now()); });
 
     return {
       setMode(value) {
         mode = value;
         start = performance.now();
+        cancelAnimationFrame(raf);
+        frame(start);
       },
     };
   })();
@@ -491,55 +469,32 @@
     });
   }
 
+  function syncView() {
+    const active = callState === 'active';
+    const mute = document.getElementById('btn-mute');
+    mute.disabled = !active;
+    mute.classList.toggle('active', isMuted);
+    mute.setAttribute('aria-pressed', String(isMuted));
+    mute.setAttribute('aria-label', isMuted ? 'Включить микрофон' : 'Выключить микрофон');
+    mute.title = mute.getAttribute('aria-label') + ' (Ctrl+Shift+M)';
+    mute.querySelector('.ctrl-label').textContent = isMuted ? 'Включить' : 'Микрофон';
+    const root = document.querySelector('.window');
+    root.dataset.phase = callState;
+    root.toggleAttribute('data-warn', reconnecting || poor);
+    document.getElementById('status-text').textContent = callState === 'ringing-in' ? 'Входящий звонок'
+      : callState === 'ringing-out' ? 'Звоним…' : !active ? 'Соединяем…'
+      : reconnecting ? 'Восстанавливаем связь…' : isMuted ? 'Микрофон выключен' : poor ? 'Слабая связь' : 'На связи';
+  }
+
   function setCallState(state) {
     callState = state;
     if (callData) callData._currentCallState = state;
-
-    const ctrlIncoming = document.getElementById('ctrl-incoming');
-    const ctrlOutgoing = document.getElementById('ctrl-outgoing');
-    const ctrlActive   = document.getElementById('ctrl-active');
-    const statusDot  = document.getElementById('status-dot');
-    const statusText = document.getElementById('status-text');
-    const statusRow  = document.getElementById('call-status');
-
-    // Вернулись в звонок/разговор — снова показываем строку статуса.
-    if (statusHideTimer) { clearTimeout(statusHideTimer); statusHideTimer = null; }
-    statusRow.style.opacity = '1';
-
-    ctrlIncoming.style.display = 'none';
-    ctrlOutgoing.style.display = 'none';
-    ctrlActive.style.display   = 'none';
-
-    // Пульс аватарки: гудки во время вызова, чистый аватар в разговоре.
-    if (state === 'ringing-in') {
-      ctrlIncoming.style.display = 'flex';
-      statusText.textContent = callData?.callType === 'video' ? 'Входящий видеозвонок' : 'Входящий звонок';
-      statusDot.style.background = '#facc15';
-      setPulseMode('ringing');
-    } else if (state === 'ringing-out') {
-      ctrlOutgoing.style.display = 'flex';
-      statusText.textContent = 'Вызов...';
-      statusDot.style.background = '#60a5fa';
-      setPulseMode('ringing');
-    } else if (state === 'connecting') {
-      // Ответили, но ICE ещё не сошёлся: кнопки уже активные, таймер ждёт.
-      ctrlActive.style.display = 'flex';
-      statusText.textContent = 'Соединяем…';
-      setPulseMode('idle');
-      document.getElementById('call-timer').textContent = '0:00';
-    } else if (state === 'active') {
-      ctrlActive.style.display = 'flex';
-      statusText.textContent = 'Соединение';
-      // Слово подтверждает, что трубка взята, и через пару секунд уходит:
-      // дальше живой признак разговора — таймер, а не статичная подпись.
-      statusHideTimer = setTimeout(() => {
-        statusText.textContent = '';
-        statusRow.style.opacity = '0';
-        statusHideTimer = null;
-      }, 2000);
-      setPulseMode('idle');
-      if (!timerInterval) startTimer();
-    }
+    document.getElementById('ctrl-incoming').style.display = state === 'ringing-in' ? 'flex' : 'none';
+    document.getElementById('ctrl-outgoing').style.display = state === 'ringing-out' ? 'flex' : 'none';
+    document.getElementById('ctrl-active').style.display = state === 'active' || state === 'connecting' ? 'flex' : 'none';
+    setPulseMode(state.startsWith('ringing') ? 'ringing' : 'idle');
+    if (state === 'active' && !timerInterval) startTimer();
+    syncView();
   }
 
   // Аватар: если картинка не загрузилась, остаются инициалы, а не пустой круг.
@@ -562,6 +517,14 @@
   // ── Receive call data ─────────────────────────────────────
   ipcRenderer.on('call-data', (_, data) => {
     callData = data;
+    stopTimer();
+    callStartTime = null;
+    isMuted = poor = reconnecting = isVideoOff = false;
+    document.getElementById('call-timer').textContent = '0:00';
+    document.getElementById('call-kind').textContent = data.callType === 'video' ? 'Шар · Видеозвонок' : 'Шар · Аудиозвонок';
+    document.getElementById('avatar-img').removeAttribute('src');
+    document.getElementById('avatar-img').style.display = 'none';
+    document.getElementById('avatar-initials').style.display = '';
 
     document.getElementById('caller-name').textContent = data.callerName || 'Неизвестный';
     document.getElementById('avatar-initials').textContent = data.callerInitials || '?';
@@ -609,7 +572,9 @@
     if (!data) return;
     if (typeof data.muted === 'boolean') {
       isMuted = data.muted;
-      document.getElementById('btn-mute').classList.toggle('active', isMuted);
+      reconnecting = !!data.reconnecting;
+      poor = !!data.poor;
+      syncView();
     }
     if (typeof data.cameraOff === 'boolean') {
       isVideoOff = data.cameraOff;
@@ -655,9 +620,18 @@
 
   document.getElementById('btn-mute').onclick = function () {
     isMuted = !isMuted;
-    this.classList.toggle('active', isMuted);
+    syncView();
     ipcRenderer.send('call:action', { type: 'mute', value: isMuted });
   };
+
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || event.isComposing || event.defaultPrevented) return;
+    if (event.key === 'Escape') document.getElementById('minimize-btn').click();
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.code === 'KeyM') {
+      event.preventDefault();
+      document.getElementById('btn-mute').click();
+    }
+  });
 
   document.getElementById('btn-video').onclick = function () {
     isVideoOff = !isVideoOff;
