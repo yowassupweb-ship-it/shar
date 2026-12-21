@@ -514,12 +514,12 @@
     left: 0;
     right: 0;
     z-index: 9;
-    height: 78px;
+    height: 96px;
     pointer-events: none;
     background: linear-gradient(to bottom,
-      color-mix(in srgb, var(--bg-color) 94%, transparent) 0,
-      color-mix(in srgb, var(--bg-color) 88%, transparent) 24px,
-      color-mix(in srgb, var(--bg-color) 62%, transparent) 46px,
+      var(--bg-color) 0,
+      var(--bg-color) 46px,
+      color-mix(in srgb, var(--bg-color) 72%, transparent) 62px,
       transparent 100%);
   }
   .nmail:not([data-narrow="true"]) .nml-list { padding-top: 54px; }
@@ -527,18 +527,19 @@
     flex: 0 1 auto;
     justify-self: auto;
     min-width: 0;
-    max-width: 44%;
+    max-width: 52%;
     height: 40px;
-    padding: 0 12px;
+    padding: 0 11px;
     gap: 6px;
+    overflow: hidden;
     border-radius: var(--radius-pill);
     background: var(--glass);
     box-shadow: 0 0 0 1px var(--glass-brd, var(--border-color)), var(--glass-shadow);
     -webkit-backdrop-filter: blur(16px) saturate(1.2);
     backdrop-filter: blur(16px) saturate(1.2);
   }
-  .nmail:not([data-narrow="true"]) .nml-title h2 { font-size: var(--text-sm); }
-  .nmail:not([data-narrow="true"]) .nml-unread { font-size: var(--text-2xs); }
+  .nmail:not([data-narrow="true"]) .nml-title h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-sm); }
+  .nmail:not([data-narrow="true"]) .nml-unread { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xs); }
   .nmail:not([data-narrow="true"]) .nml-search-row { flex: 1 1 auto; min-width: 0; gap: 6px; }
   .nmail:not([data-narrow="true"]) .nml-search-row > .nx-search {
     flex: 1 1 auto;
