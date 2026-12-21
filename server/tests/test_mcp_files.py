@@ -152,6 +152,45 @@ def test_shared_folder_files_are_readable_and_editable_only_with_edit_access(cli
             db.conn.execute_query("UPDATE mcp_keys SET revoked_at = now() WHERE id = %s", (key,))
 
 
+def test_xlsx_file_read_returns_all_rows_and_pages_by_lines(client, users):
+    """Таблица Excel в «Файлах» больше не обрезается на 1000-й строке: все строки листа, листание по nextLine/nextOffset."""
+    import openpyxl
+
+    token, key_id = _keys(client, users, "anna")
+    try:
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet.title = "Реестр"
+        sheet.append(["Номер", "Контрагент", "Сумма"])
+        for i in range(1, 1201):
+            sheet.append([i, f"Контрагент {i}", i * 10])
+        buf = io.BytesIO()
+        book.save(buf)
+        made = _put(client, token, "бухгалтерия.xlsx", buf.getvalue())
+        first = _rpc(client, token, "file_read", id=made["id"], from_line=1, to_line=1)["structuredContent"]
+        assert first["totalLines"] == 1202  # «## Реестр» + шапка + 1200 строк
+        last = _rpc(client, token, "file_read", id=made["id"], from_line=1199, to_line=1202)["structuredContent"]
+        assert "1202\t1200\tКонтрагент 1200\t12000" in last["text"] and last["nextLine"] is None
+        # Большой текст листается по offset/nextOffset до конца, последняя строка не теряется.
+        chunks, offset = [], 0
+        while True:
+            page = _rpc(client, token, "file_read", id=made["id"], offset=offset, max_chars=1000)["structuredContent"]
+            chunks.append(page["text"])
+            if page.get("nextOffset") is None:
+                break
+            offset = page["nextOffset"]
+        assert "1200\tКонтрагент 1200\t12000" in "".join(chunks)
+        # Построчный режим тоже уважает бюджет знаков и отдаёт nextLine.
+        part = _rpc(client, token, "file_read", id=made["id"], from_line=1, max_chars=1000)["structuredContent"]
+        assert part["nextLine"] and part["nextLine"] <= 1203 and len(part["text"]) <= 1100
+        listed = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                             headers={"Authorization": f"Bearer {token}"}).json()["result"]["tools"]
+        schema = next(t for t in listed if t["name"] == "file_read")["inputSchema"]
+        assert schema["properties"]["max_chars"]["maximum"] > 60_000
+    finally:
+        db.conn.execute_query("UPDATE mcp_keys SET revoked_at = now() WHERE id = %s", (key_id,))
+
+
 def test_unknown_extension_text_is_editable_but_binary_is_not(client, users):
     token, key_id = _keys(client, users, "anna")
     try:

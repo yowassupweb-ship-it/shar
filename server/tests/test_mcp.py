@@ -559,6 +559,58 @@ def test_search_scope_and_per_section_authors(client, anna, boris, users):
         anna.delete(f"/api/mcp/keys/{key['id']}")
 
 
+def test_big_tables_page_without_losing_rows_and_columns(client, anna):
+    """Большая таблица читается целиком страницами: пустые строки посередине не стопорят листание, бюджет знаков режет
+    по строкам, а колонки за пределом max_cols продолжаются по nextColumnRange/nextRange."""
+    token, key = _key(anna)
+    try:
+        header = ["Номер", "Наименование", "Сумма"]
+        data = [[f"P{i}", f"Позиция {i}", i * 100] for i in range(1, 31)]
+        blank = [["", "", ""] for _ in range(120)]
+        tail = [[f"T{i}", f"Хвост {i}", i] for i in range(1, 6)]
+        rows = [header, *data, *blank, *tail]
+        table = _ok(client, token, "create_table", title="Большая таблица", sheets=[{"name": "Реестр", "rows": rows}])
+        # 1) Постранично по nextOffset до конца: все непустые строки на месте, пустая середина не зацикливает.
+        seen, offset, pages = [], 0, 0
+        while True:
+            page = _ok(client, token, "read_item", id=table["id"], sheet="Реестр", offset=offset, max_rows=50)["sheets"][0]
+            pages += 1
+            seen.extend(page["rows"])
+            if not page["hasMore"]:
+                break
+            assert page["nextOffset"] > offset, "страница должна двигаться вперёд даже через пустые строки"
+            offset = page["nextOffset"]
+            assert pages < 20
+        non_empty = [r for r in seen if any(str(v).strip() for v in r)]
+        assert non_empty == [header, *data, *tail]
+        # 2) Бюджет знаков: плотная таблица режется по строкам без потерь, nextOffset продолжает со следующей строки.
+        dense_rows = [["Номер", "Сумма"]] + [[f"P{i}", i * 100] for i in range(1, 101)]
+        dense = _ok(client, token, "create_table", title="Плотная", sheets=[{"name": "Лист", "rows": dense_rows}])
+        first = _ok(client, token, "read_item", id=dense["id"], sheet="Лист", max_chars=1000)["sheets"][0]
+        assert first["hasMore"] and 0 < len(first["rows"]) < 100 and first["nextOffset"] == len(first["rows"])
+        second = _ok(client, token, "read_item", id=dense["id"], sheet="Лист", offset=first["nextOffset"], max_chars=1000)["sheets"][0]
+        assert second["rows"][0] == dense_rows[first["nextOffset"]]
+        # 3) Больше 2000 ячеек за одну операцию (старый предел) — append_rows принимает крупную пачку.
+        extra = [["X", "Доп", i] for i in range(1, 2101)]
+        big = _ok(client, token, "update_table", id=table["id"], operations=[{"sheet": "Реестр", "append_rows": extra}])
+        assert big["operations"][0]["appendedRows"] == 2100
+        outline = _ok(client, token, "read_item", id=table["id"], mode="outline")["sheets"][0]
+        assert outline["rows"] == len(rows) + 2100
+        # 4) Колонки за пределом max_cols: nextRange ведёт к следующему блоку колонок.
+        small = _ok(client, token, "create_table", title="Колонки", sheets=[{"name": "Лист", "rows": [["a", "b", "c"], ["1", "2", "3"], ["4", "5", "6"]]}])
+        part = _ok(client, token, "read_item", id=small["id"], sheet="Лист", max_cols=2)["sheets"][0]
+        assert [len(r) for r in part["rows"]] == [2, 2, 2]
+        assert part["hasMore"] and part["columnsHasMore"] and part["nextColumnOffset"] == 2
+        assert part["nextColumnRange"] == "C1:C3" and part["nextRange"] == "C1:C3"
+        rest = _ok(client, token, "read_item", id=small["id"], sheet="Лист", range=part["nextRange"])["sheets"][0]
+        assert [r[0] for r in rest["rows"]] == ["c", "3", "6"] and not rest["hasMore"]
+        # 5) Живая матрица возможностей знает про большие таблицы и файлы.
+        matrix = {f["id"] for f in _ok(client, token, "capabilities")["features"]}
+        assert "big_tables" in matrix
+    finally:
+        anna.delete(f"/api/mcp/keys/{key['id']}")
+
+
 def test_duplicate_headings_are_read_by_stable_section_id(client, anna):
     """Одноимённые заголовки (обычное дело в сборнике жалоб) различимы по id, а не по первому совпадению."""
     token, key = _key(anna)

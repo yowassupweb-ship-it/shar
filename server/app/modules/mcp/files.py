@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,10 +23,28 @@ from app.core.storage import UPLOAD_DIR, is_upload_name, new_upload_name, s3_sto
 from app.modules.cloud import router as cloud
 from app.modules.mcp import fileformats
 
-MAX_WRITE = 10 * 1024 * 1024
-MAX_READ = 25 * 1024 * 1024
-MAX_CHARS = 60_000
-DEFAULT_CHARS = 15_000
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+def _size_label(value: int) -> str:
+    return f"{max(1, round(value / (1024 * 1024)))} МБ"
+
+
+# Большие файлы читаются кусками до 250 000 знаков (по умолчанию 80 000), а из xlsx берутся ВСЕ строки листа
+# (до 200 000 на лист), а не первые 1000 — бухгалтерская таблица больше не обрывается на середине.
+MAX_WRITE = _env_int("SHAR_MCP_FILE_WRITE_BYTES", 25 * 1024 * 1024)
+MAX_READ = _env_int("SHAR_MCP_FILE_MAX_BYTES", 100 * 1024 * 1024)
+MAX_CHARS = _env_int("SHAR_MCP_FILE_CHARS", 250_000)
+DEFAULT_CHARS = min(_env_int("SHAR_MCP_FILE_DEFAULT_CHARS", 80_000), MAX_CHARS)
+MAX_LINE_READ = _env_int("SHAR_MCP_FILE_LINES", 5_000)
+MAX_XLSX_ROWS = _env_int("SHAR_MCP_XLSX_ROWS", 200_000)
+MAX_PDF_PAGES = _env_int("SHAR_MCP_PDF_PAGES", 2_000)
+MAX_XLSX_CELLS = _env_int("SHAR_MCP_XLSX_CELLS", 5_000)
 KEEP_VERSIONS = 10  # сколько прежних версий файла хранить для отката
 MIME = {".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".json": "application/json", ".html": "text/html",
         ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
@@ -160,7 +179,7 @@ def _bytes(row: dict[str, Any]) -> bytes:
     if not key:
         raise _err("У файла нет содержимого в хранилище")
     if (row.get("size") or 0) > MAX_READ:
-        raise _err("Файл больше 25 МБ: читайте по ссылке url")
+        raise _err(f"Файл больше {_size_label(MAX_READ)}: читайте по ссылке url")
     return _read_key(key)
 
 
@@ -175,10 +194,12 @@ def extract_text(name: str, data: bytes) -> str:
         out = []
         for sheet in book.worksheets:
             out.append(f"## {sheet.title}")
+            total = sheet.max_row or 0
             # строка файла = строка листа, столбец = позиция после табуляций: по этому можно назвать ячейку для file_edit
             for index, row in enumerate(sheet.iter_rows(min_row=1, min_col=1, values_only=True)):
-                if index >= 1000:
-                    out.append("…")
+                if index >= MAX_XLSX_ROWS:
+                    tail = f" из {total} (" + f"ещё {total - MAX_XLSX_ROWS})" if total > MAX_XLSX_ROWS else ""
+                    out.append(f"… [лист «{sheet.title}»: показаны первые {MAX_XLSX_ROWS} строк{tail} — предел SHAR_MCP_XLSX_ROWS]")
                     break
                 out.append("\t".join("" if v is None else str(v) for v in row))
         return "\n".join(out)
@@ -187,7 +208,11 @@ def extract_text(name: str, data: bytes) -> str:
             from pypdf import PdfReader  # необязательная зависимость
         except ImportError as exc:
             raise _err("Текст из PDF сервер пока не достаёт: скачайте файл по url") from exc
-        return "\n\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages[:200])
+        pages = PdfReader(io.BytesIO(data)).pages
+        text = "\n\n".join(page.extract_text() or "" for page in pages[:MAX_PDF_PAGES])
+        if len(pages) > MAX_PDF_PAGES:
+            text += f"\n\n… [PDF: показаны первые {MAX_PDF_PAGES} страниц из {len(pages)} — предел SHAR_MCP_PDF_PAGES]"
+        return text
     if fileformats.looks_textual(name, data):
         return fileformats.decode(data)[0]
     raise _err(f"У файлов «{ext}» нет текста: скачайте по url")
@@ -223,11 +248,22 @@ def file_read(access, args: dict[str, Any]) -> dict[str, Any]:
     if fileformats.looks_textual(row.get("name") or "", data):
         info = fileformats.decode(data)[1]
         view.update(encoding=info["encoding"], newline="CRLF" if info["newline"] == "\r\n" else "LF")
-    if args.get("from_line") is not None:  # построчно, с номерами: удобно для кода и для file_edit mode=lines
+    if args.get("from_line") is not None:  # построчно, с номерами: удобно для кода, таблиц и file_edit mode=lines
         lines = text.split("\n")
         first = max(1, int(args["from_line"]))
-        last = min(len(lines), int(args.get("to_line") or first + 199), first + 999)
-        return {**view, "text": "\n".join(f"{n}\t{lines[n - 1]}" for n in range(first, last + 1)), "totalLines": len(lines),
+        want_last = min(len(lines), int(args.get("to_line") or first + 199), first + MAX_LINE_READ - 1)
+        line_budget = max(1000, min(int(args.get("max_chars") or MAX_CHARS), MAX_CHARS))
+        picked: list[str] = []
+        used = 0
+        last = first - 1
+        for n in range(first, want_last + 1):
+            line = f"{n}\t{lines[n - 1]}"
+            if picked and used + len(line) > line_budget:
+                break
+            picked.append(line)
+            used += len(line) + 1
+            last = n
+        return {**view, "text": "\n".join(picked), "totalLines": len(lines),
                 "fromLine": first, "toLine": last, "nextLine": last + 1 if last < len(lines) else None}
     offset = max(0, int(args.get("offset") or 0))
     limit = max(1000, min(int(args.get("max_chars") or DEFAULT_CHARS), MAX_CHARS))
@@ -262,7 +298,7 @@ def _content(args: dict[str, Any]) -> bytes:
     else:
         raise _err("Нужно содержимое: text, json или base64")
     if len(content) > MAX_WRITE:
-        raise _err("Не больше 10 МБ за раз")
+        raise _err(f"Не больше {_size_label(MAX_WRITE)} за раз: для правки на месте — file_edit, куски — частями")
     return content
 
 
@@ -399,7 +435,7 @@ def file_edit(access, args: dict[str, Any]) -> dict[str, Any]:
         before, after = extract_text(row["name"], data), extract_text(row["name"], out)
         return {"id": str(row["id"]), "preview": True, "diff": _diff(before, after), "changed": before != after, "baseUpdatedAt": _stamp(row.get("updated_at")), **note}
     if len(out) > MAX_WRITE:
-        raise _err("Результат больше 10 МБ")
+        raise _err(f"Результат больше {_size_label(MAX_WRITE)}")
     updated = _replace_bytes(access, row, out, args["base_updated_at"])
     return {"updated": _file_view(updated, access.me.user_id), "canUndo": True, **note}
 
@@ -473,16 +509,18 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Раздел «Файлы» (облако Шара): папки и файлы в папке (без folder_id — корень) или поиск по имени по всем видимым файлам (query).",
      "inputSchema": {"type": "object", "properties": {"folder_id": _FOLDER, "query": {"type": "string"}}}},
     {"name": "file_read", "app": "files", "handler": file_read, "level": "read",
-     "description": "Прочитать файл «Файлов»: текст (txt, md, csv, json, код, html, docx, pptx, xlsx, pdf; неизвестное расширение — если это текст) частями по 15 000 символов "
-                    "(max_chars до 60 000; offset/nextOffset) или построчно с номерами (from_line/to_line). В ответе: updatedAt (нужен для записи), rights (owner/edit/view), "
-                    "canEdit, editable и editWith — чем файл править на месте, encoding и newline. Картинки и прочее двоичное — по ссылке url. "
-                    "xlsx: строка файла = строка листа, столбцы разделены табуляцией, начиная с A.",
-     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}, "max_chars": {"type": "integer", "minimum": 1000, "maximum": 60000},
+     "description": f"Прочитать файл «Файлов»: текст (txt, md, csv, json, код, html, docx, pptx, xlsx, pdf; неизвестное расширение — если это текст) частями по {DEFAULT_CHARS} символов "
+                    f"(max_chars до {MAX_CHARS}; offset/nextOffset) или построчно с номерами (from_line/to_line — до {MAX_LINE_READ} строк и {MAX_CHARS} знаков за вызов, дальше по nextLine). "
+                    "В ответе: updatedAt (нужен для записи), rights (owner/edit/view), canEdit, editable и editWith — чем файл править на месте, encoding и newline. "
+                    f"Картинки и прочее двоичное — по ссылке url. xlsx: строка файла = строка листа (берутся ВСЕ строки листа, до {MAX_XLSX_ROWS}), столбцы разделены табуляцией, начиная с A. "
+                    "Большой файл листайте по nextOffset/nextLine, пока он не пропадёт, — это продолжение файла, а не конец.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "offset": {"type": "integer", "minimum": 0},
+                                                     "max_chars": {"type": "integer", "minimum": 1000, "maximum": MAX_CHARS},
                                                      "from_line": {"type": "integer", "minimum": 1}, "to_line": {"type": "integer", "minimum": 1}}, "required": ["id"]}},
     {"name": "file_write", "app": "files", "handler": file_write, "level": "create",
      "description": "Создать файл (name) или заменить содержимое существующего целиком (id + base_updated_at из file_read): id, папка и доступы сохраняются, "
                     "прежняя версия остаётся для отката (file_versions). Заменять можно свой файл и тот, где вам дано право редактирования. "
-                    "Передайте text, json или base64 до 10 МБ. Для точечной правки — file_edit.",
+                    f"Передайте text, json или base64 до {_size_label(MAX_WRITE)}. Для точечной правки — file_edit.",
      "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "имя с расширением: отчёт.csv"},
                                                      "id": {"type": "string", "description": "id существующего файла (свой или с правом редактирования); без id создаётся новый"},
                                                      "base_updated_at": {"type": "string", "description": "updatedAt из file_read; обязателен при замене"},
@@ -490,14 +528,14 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "file_edit", "app": "files", "handler": file_edit, "level": "edit",
      "description": "Править файл на месте, не трогая остальное. Текст и код: mode=replace (old_text/new_text или до 50 replacements; допускает переносы строк, "
                     "кодировка и CRLF сохраняются, пробелы/тире/кавычки-двойники учитываются), mode=lines (start_line, end_line, text; end_line=start_line-1 вставляет перед строкой), "
-                    "mode=append (text). docx и pptx: replace внутри абзаца с сохранением оформления; docx ещё append (абзацы). xlsx: cells=[{sheet, ref, value}] и append_rows=[{sheet, rows}]. "
+                    f"mode=append (text). docx и pptx: replace внутри абзаца с сохранением оформления; docx ещё append (абзацы). xlsx: cells=[{{sheet, ref, value}}] (до {MAX_XLSX_CELLS} за вызов) и append_rows=[{{sheet, rows}}]. "
                     "Нужен base_updated_at из file_read; dry_run покажет diff без записи. Права: владелец или редактор файла/папки. Откат — file_versions.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "base_updated_at": {"type": "string"},
                                                      "mode": {"type": "string", "enum": ["replace", "lines", "append", "cells"]}, "text": {"type": "string"},
                                                      "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"},
                                                      "replacements": {"type": "array", "maxItems": 50, "items": {"type": "object", "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}},
                                                      "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 0},
-                                                     "cells": {"type": "array", "maxItems": 500, "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "ref": {"type": "string"}, "value": {}}, "required": ["ref"]}},
+                                                     "cells": {"type": "array", "maxItems": MAX_XLSX_CELLS, "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "ref": {"type": "string"}, "value": {}}, "required": ["ref"]}},
                                                      "append_rows": {"type": "array", "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array"}}}, "required": ["rows"]}},
                                                      "dry_run": {"type": "boolean"}}, "required": ["id"]}},
     {"name": "file_versions", "app": "files", "handler": file_versions, "level": "read",

@@ -21,6 +21,7 @@ import difflib
 import io
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from datetime import datetime
@@ -41,14 +42,33 @@ log = logging.getLogger("shar.mcp")
 
 KIND_NAMES = {"note": "заметка", "document": "документ", "table": "таблица", "presentation": "презентация"}
 LEVELS = {"read": 0, "edit": 1, "create": 2}
-SERVER_VERSION = "1.2.0"
-MAX_TABLE_ROWS = 500
-MAX_TABLE_COLS = 50
-MAX_CHARS = 120_000
+SERVER_VERSION = "1.3.0"
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    """Целое из окружения: пределы чтения и записи больших материалов можно поднять на сервере без правки кода."""
+    try:
+        return max(minimum, int(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+# Пределы для больших таблиц и текстов: щедрые по умолчанию, чтобы бухгалтерская таблица в тысячи строк и десятки
+# колонок читалась страницами без обрезки посреди данных. Страницу таблицы дополнительно ограничивает бюджет знаков.
+MAX_TABLE_ROWS = _env_int("SHAR_MCP_TABLE_ROWS", 5000)
+MAX_TABLE_COLS = _env_int("SHAR_MCP_TABLE_COLS", 200)
+MAX_CHARS = _env_int("SHAR_MCP_MAX_CHARS", 250_000)
 # История разделов не должна тянуть мегабайты версий: дальше подписываем только то, что успели проверить.
-MAX_HISTORY_CHARS = 1_500_000
-# По умолчанию — кусок поменьше: каждый прочитанный символ агент тащит в контексте до конца сессии.
-DEFAULT_CHARS = 40_000
+MAX_HISTORY_CHARS = _env_int("SHAR_MCP_HISTORY_CHARS", 5_000_000)
+DEFAULT_CHARS = min(_env_int("SHAR_MCP_DEFAULT_CHARS", 100_000), MAX_CHARS)
+# Бюджет знаков JSON на одну страницу таблицы (строки режутся по строкам, а не посреди ответа).
+DEFAULT_TABLE_CHARS = min(_env_int("SHAR_MCP_TABLE_CHARS", 100_000), MAX_CHARS)
+# Запись таблиц: большие таблицы наполняются крупными пачками, а не по сотне строк за вызов.
+MAX_TABLE_CELLS = _env_int("SHAR_MCP_TABLE_CELLS", 10_000)
+MAX_TABLE_APPEND_ROWS = _env_int("SHAR_MCP_TABLE_APPEND_ROWS", 5_000)
+MAX_TABLE_OPERATIONS = _env_int("SHAR_MCP_TABLE_OPERATIONS", 100)
+MAX_CREATE_ROWS = _env_int("SHAR_MCP_CREATE_ROWS", 50_000)
+MAX_CREATE_COLS = _env_int("SHAR_MCP_CREATE_COLS", 1_000)
 HIDDEN = "Материал не найден или этому ключу он не открыт"
 _CELL = re.compile(r"^[A-Z]{1,3}[1-9][0-9]{0,6}$")
 _HYPERLINK_FORMULA = re.compile(r'^=\s*HYPERLINK\(\s*"([^"]+)"\s*(?:[,;]\s*"([^"]*)"\s*)?\)\s*$', re.IGNORECASE)
@@ -244,7 +264,8 @@ def _text(item: dict[str, Any], content: str | None = None) -> str:
     if kind == "table":
         try:
             return "\n".join(f"[{sheet['name']}]\n" + "\n".join("\t".join(str(v) for v in row) for row in sheet["rows"])
-                             for sheet in _table_rows(raw, {"max_rows": MAX_TABLE_ROWS, "max_cols": MAX_TABLE_COLS}))
+                             for sheet in _table_rows(raw, {"max_rows": MAX_TABLE_ROWS, "max_cols": MAX_TABLE_COLS,
+                                                            "max_chars": MAX_CHARS}))
         except Exception:  # noqa: BLE001 — старое представление остаётся доступным даже для повреждённой книги
             return store.text_of(kind, raw)
     return store.text_of(kind, raw)
@@ -484,6 +505,11 @@ def _note_tab(content: str, name: str) -> dict[str, Any]:
 
 
 def _table_rows(content: str, args: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Страница листа (или всей книги): строки режутся по max_rows и по бюджету знаков JSON, а не посреди данных.
+
+    Листание двумерное: nextRange сначала ведёт по строкам, а когда строки кончились — к следующему блоку колонок
+    (nextColumnRange/nextColumnOffset), так что таблица в сотни колонок читается целиком без ручного подбора букв.
+    """
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter, range_boundaries
 
@@ -504,45 +530,81 @@ def _table_rows(content: str, args: dict[str, Any] | None = None) -> list[dict[s
         raise ToolError("offset работает для одного листа: укажите sheet")
     max_rows = max(1, min(int(args.get("max_rows") or MAX_TABLE_ROWS), MAX_TABLE_ROWS))
     max_cols = max(1, min(int(args.get("max_cols") or MAX_TABLE_COLS), MAX_TABLE_COLS))
+    budget = max(1000, min(int(args.get("max_chars") or DEFAULT_TABLE_CHARS), MAX_CHARS))
     result = []
+    used = 0
     for sheet in sheets:
         # iter_rows создаёт пустые ячейки до запрошенной границы, поэтому исходный размер запоминаем до чтения.
         total_rows, total_cols = sheet.max_row or 0, sheet.max_column or 0
         if requested:
-            first_col, first_row, last_col, last_row = range_boundaries(requested)
-            last_row = min(last_row, first_row + max_rows - 1)
-            last_col = min(last_col, first_col + max_cols - 1)
+            first_col, first_row, ask_last_col, ask_last_row = range_boundaries(requested)
+            last_col = min(ask_last_col, first_col + max_cols - 1)
+            window_last = min(ask_last_row, first_row + max_rows - 1)
         else:
-            first_col = first_row = 1
-            first_row += offset
-            last_row = first_row + max_rows - 1
-            last_col = min(max_cols, total_cols)
+            first_col = 1
+            first_row = 1 + offset
+            last_col = min(max_cols, max(1, total_cols))
+            window_last = first_row + max_rows - 1
         rows: list[list[Any]] = []
         links: dict[str, str] = {}
-        for row in sheet.iter_rows(min_row=first_row, max_row=last_row, min_col=first_col, max_col=last_col):
-            values = []
-            for cell in row:
-                values.append(_cell_value(cell.value) if cell.value is not None else "")
-                link = cell.hyperlink
-                if link is not None and (link.target or link.location):
-                    links[cell.coordinate] = str(link.target or f"#{link.location}")
-            rows.append(values)
+        scanned_last = first_row - 1  # последняя просмотренная строка окна (включая пустые, чтобы не застрять на них)
+        stopped_row = 0  # строка, не влезшая в бюджет знаков: с неё начнётся следующая страница
+        hard_last = min(window_last, total_rows) if total_rows else window_last
+        if total_rows:
+            for row_index, row in enumerate(sheet.iter_rows(min_row=first_row, max_row=hard_last, min_col=first_col, max_col=last_col),
+                                           start=first_row):
+                values = [_cell_value(cell.value) if cell.value is not None else "" for cell in row]
+                row_links: dict[str, str] = {}
+                for cell in row:
+                    link = cell.hyperlink
+                    if link is not None and (link.target or link.location):
+                        row_links[cell.coordinate] = str(link.target or f"#{link.location}")
+                size = len(json.dumps(values, ensure_ascii=False, default=str)) + 2
+                if rows and used + size > budget:
+                    stopped_row = row_index
+                    break
+                rows.append(values)
+                links.update(row_links)
+                used += size
+                scanned_last = row_index
+        # Хвостовые пустые строки не показываем (в таблицах бывают оформленные пустые строки внизу), но из окна они ушли.
         while rows and not any(str(v).strip() for v in rows[-1]):
             rows.pop()
-        if not requested:
-            width = max((max((i + 1 for i, v in enumerate(r) if str(v).strip()), default=0) for r in rows), default=0)
-            rows = [r[:width] for r in rows]
-        actual_last_row = first_row + len(rows) - 1
-        has_more = last_row < total_rows or last_col < total_cols
-        next_first = max(first_row, actual_last_row + 1)
+        if rows:
+            cut_row = first_row + len(rows) - 1
+            links = {ref: url for ref, url in links.items() if int(re.sub(r"\D", "", ref) or 0) <= cut_row}
+        width = max((max((i + 1 for i, v in enumerate(r) if str(v).strip()), default=0) for r in rows), default=0)
+        rows = [r[:width] for r in rows]
+        next_first = stopped_row if stopped_row else scanned_last + 1
+        has_more_rows = bool(total_rows) and next_first <= total_rows
+        column_more = last_col < total_cols
+        has_more = has_more_rows or column_more
+        shown_last = max(scanned_last, first_row)
+        if rows and not stopped_row:
+            shown_last = max(scanned_last, first_row + len(rows) - 1)
+        if total_rows:
+            shown_last = min(shown_last, total_rows)
+        if shown_last < first_row:
+            shown_last = first_row
         entry: dict[str, Any] = {
-            "name": sheet.title, "rows": rows, "totalRows": total_rows, "totalColumns": total_cols,
+            "name": sheet.title, "rows": rows, "rowsReturned": len(rows), "totalRows": total_rows, "totalColumns": total_cols,
             "hasMore": has_more, "truncated": has_more,
-            "range": f"{get_column_letter(first_col)}{first_row}:{get_column_letter(last_col)}{last_row}",
+            "range": f"{get_column_letter(first_col)}{first_row}:{get_column_letter(last_col)}{shown_last}",
         }
-        if has_more:
+        if has_more_rows:
             entry["nextOffset"] = next_first - 1
-            entry["nextRange"] = f"{get_column_letter(first_col)}{next_first}:{get_column_letter(last_col)}{min(next_first + max_rows - 1, total_rows)}"
+            entry["nextRow"] = next_first
+            entry["nextRange"] = (f"{get_column_letter(first_col)}{next_first}:"
+                                  f"{get_column_letter(last_col)}{min(next_first + max_rows - 1, total_rows)}")
+        if column_more:
+            entry["columnsHasMore"] = True
+            entry["nextColumnOffset"] = last_col
+            c1 = last_col + 1
+            c2 = min(c1 + max_cols - 1, total_cols)
+            column_range = f"{get_column_letter(c1)}1:{get_column_letter(c2)}{min(max_rows, total_rows or max_rows)}"
+            entry["nextColumnRange"] = column_range
+            if not has_more_rows:
+                entry["nextRange"] = column_range
         if links:
             entry["links"] = links
         result.append(entry)
@@ -589,9 +651,22 @@ def _new_table(sheets: list[dict[str, Any]]) -> str:
     book = Workbook()
     book.remove(book.active)
     for index, sheet in enumerate(sheets or [{"name": "Лист1", "rows": []}]):
+        if not isinstance(sheet, dict):
+            raise ToolError("Каждый лист — объект {name, rows}")
+        rows = sheet.get("rows") or []
+        if not isinstance(rows, list):
+            raise ToolError(f"Лист «{sheet.get('name') or index + 1}»: rows — список строк")
+        if len(rows) > MAX_CREATE_ROWS:
+            raise ToolError(f"Слишком много строк за раз: {len(rows)} (до {MAX_CREATE_ROWS}). Создайте таблицу с началом и добавляйте "
+                            f"остальное через update_table append_rows")
+        width = max((len(row) for row in rows if isinstance(row, (list, tuple))), default=0)
+        if width > MAX_CREATE_COLS:
+            raise ToolError(f"Слишком много колонок: {width} (до {MAX_CREATE_COLS})")
         target = book.create_sheet(title=(str(sheet.get("name") or f"Лист{index + 1}"))[:31])
-        for row in (sheet.get("rows") or [])[:MAX_TABLE_ROWS * 4]:
-            target.append([_cell_value(cell) for cell in list(row)[:MAX_TABLE_COLS * 4]])
+        for row in rows:
+            if not isinstance(row, (list, tuple)):
+                raise ToolError("Строка таблицы — список значений ячеек")
+            target.append([_cell_value(cell) for cell in row])
     out = io.BytesIO()
     book.save(out)
     return base64.b64encode(out.getvalue()).decode("ascii")
@@ -958,8 +1033,8 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     operations = args.get("operations")
     if operations is None:
         operations = [args]
-    if not isinstance(operations, list) or not operations or len(operations) > 50:
-        raise ToolError("operations — от 1 до 50 операций {sheet, cells, append_rows, delete_rows, create_sheet}")
+    if not isinstance(operations, list) or not operations or len(operations) > MAX_TABLE_OPERATIONS:
+        raise ToolError(f"operations — от 1 до {MAX_TABLE_OPERATIONS} операций {{sheet, cells, append_rows, delete_rows, create_sheet}}")
     book = load_workbook(io.BytesIO(base64.b64decode(item.get("content") or "")))
     # Таблица открыта у кого-то — правим «на глазах» через совместную правку (agent_stream), без перезаписи файла.
     if not args.get("dry_run"):
@@ -973,8 +1048,8 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
         cells, rows, drop = operation.get("cells") or [], operation.get("append_rows") or [], operation.get("delete_rows") or []
         if not cells and not rows and not drop and not operation.get("create_sheet"):
             raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows и/или create_sheet")
-        if len(cells) > 2000 or len(rows) > 2000 or len(drop) > 2000:
-            raise ToolError("В одной операции — не больше 2000 ячеек и 2000 строк")
+        if len(cells) > MAX_TABLE_CELLS or len(rows) > MAX_TABLE_APPEND_ROWS or len(drop) > MAX_TABLE_APPEND_ROWS:
+            raise ToolError(f"В одной операции — не больше {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк (разделите на несколько операций)")
         if not all(isinstance(n, int) and n >= 1 for n in drop):
             raise ToolError("delete_rows — номера строк листа, начиная с 1")
         name = operation.get("sheet")
@@ -992,7 +1067,9 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
             _write_cell(sheet, ref, cell)
             refs.append(ref)
         for row in rows:
-            sheet.append([_cell_value(v) for v in list(row)[:MAX_TABLE_COLS * 4]])
+            if not isinstance(row, (list, tuple)):
+                raise ToolError("Строка append_rows — список значений ячеек")
+            sheet.append([_cell_value(v) for v in row])
         # Удаляем с конца, чтобы номера оставшихся строк не съезжали; номера — как в read_item (шапка = 1).
         for n in sorted(set(drop), reverse=True):
             sheet.delete_rows(n)
@@ -1074,8 +1151,8 @@ def _stream_table(access: Access, item: dict[str, Any], book: Any, operations: l
             return None
         if not operation.get("cells") and not operation.get("append_rows"):
             raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows и/или create_sheet")
-        if len(operation.get("cells") or []) > 2000 or len(operation.get("append_rows") or []) > 2000:
-            raise ToolError("В одной операции — не больше 2000 ячеек и 2000 строк")
+        if len(operation.get("cells") or []) > MAX_TABLE_CELLS or len(operation.get("append_rows") or []) > MAX_TABLE_APPEND_ROWS:
+            raise ToolError(f"В одной операции — не больше {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк (разделите на несколько операций)")
     ids = agent_stream.sheet_ids(item.get("content") or "", list(book.sheetnames))
     batches: list[tuple[str, list[tuple[int, int, Any]]]] = []
     results = []
@@ -1096,7 +1173,7 @@ def _stream_table(access: Access, item: dict[str, Any], book: Any, operations: l
         if rows:
             start = appended_at.get(sheet.title, _last_data_row(sheet))
             for i, row in enumerate(rows):
-                for c, value in enumerate(list(row)[:MAX_TABLE_COLS * 4]):
+                for c, value in enumerate(list(row)):
                     cell = agent_stream.cell_payload(_cell_value(value))
                     if cell is not None:
                         writes.append((start + i, c, cell))
@@ -1465,11 +1542,23 @@ _PAGE = {"section": {"type": "string", "description": "прочитать тол
 _DRY_RUN = {"dry_run": {"type": "boolean", "default": False, "description": "true — только diff и базовая версия, ничего не записывать"}}
 _TABLE_READ = {
     "sheet": {"type": "string", "description": "один лист книги"},
-    "range": {"type": "string", "description": "диапазон латиницей, например A1:B20"},
+    "range": {"type": "string", "description": "диапазон латиницей, например A1:B20; продолжение — в nextRange"},
     "offset": {"type": "integer", "minimum": 0, "description": "для таблицы — сколько строк пропустить; укажите sheet"},
     "max_rows": {"type": "integer", "minimum": 1, "maximum": MAX_TABLE_ROWS, "default": MAX_TABLE_ROWS},
     "max_cols": {"type": "integer", "minimum": 1, "maximum": MAX_TABLE_COLS, "default": MAX_TABLE_COLS},
+    "max_chars": {"type": "integer", "minimum": 1000, "maximum": MAX_CHARS,
+                  "description": f"бюджет знаков JSON на страницу таблицы (по умолчанию {DEFAULT_TABLE_CHARS}); строки режутся по строкам, без обрыва"},
 }
+_READ_ITEM_DESC = (
+    "Содержимое материала. mode=outline — только структура (заголовки и длины разделов) без текста: для длинного материала сначала он, потом section. "
+    "Для заметки tab читает одну вкладку; для таблицы — sheet, range, offset, max_rows, max_cols, max_chars; mode=outline у таблицы — листы и размеры. "
+    f"Страница текста — до {DEFAULT_CHARS} знаков (max_chars до {MAX_CHARS}); нужный раздел читайте по section или offset, дальше — по nextOffset. "
+    "Для edit_document используйте format=text. С with_history=true у outline — автор и дата последней правки раздела (в пределах history_versions версий). "
+    "У разделов есть стабильный id (путь заголовков и номер): section принимает id, путь или название, одноимённые без уточнения — ошибка. "
+    f"Таблица: страница до {MAX_TABLE_ROWS} строк, {MAX_TABLE_COLS} колонок и {DEFAULT_TABLE_CHARS} знаков JSON. Если hasMore=true — это не конец: "
+    "листайте по nextOffset/nextRange (строки), а после них по nextColumnRange (следующие колонки), пока hasMore не станет false. "
+    "Строка в rows — значения ячеек подряд, формулы возвращаются строкой с =; первая строка листа — строка 1, как в Excel."
+)
 _CELLS = {"type": "array", "items": {"type": "object", "properties": {
     "ref": {"type": "string", "description": "адрес латиницей, например B2"}, "value": {},
     "link": {"type": "string", "description": "адрес ссылки ячейки"}}, "required": ["ref"]}}
@@ -1494,11 +1583,7 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Папки, открытые этому ключу, с путём и числом материалов каждого вида.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "read_item", "handler": read_item, "level": "read",
-     "description": "Содержимое материала. mode=outline — только структура (заголовки и длины разделов) без текста: для длинного материала сначала он, потом section. "
-                    "Для заметки tab читает одну вкладку; для таблицы — sheet, range, пагинация, hasMore/nextRange и формулы; mode=outline у таблицы — листы и размеры. "
-                    "Для edit_document используйте format=text. С with_history=true у outline — автор и дата последней правки раздела (в пределах history_versions версий). "
-                    "У разделов есть стабильный id (путь заголовков и номер): section принимает id, путь или название, одноимённые без уточнения — ошибка. "
-                    "Страница — до 40 000 знаков; нужный раздел читайте по section или offset, дальше — по nextOffset.",
+     "description": _READ_ITEM_DESC,
      "inputSchema": {"type": "object", "properties": {"id": _ID, "format": {"type": "string", "enum": ["markdown", "text"]},
                                                      "mode": {"type": "string", "enum": ["content", "outline"], "default": "content",
                                                               "description": "content — текст страницей; outline — только заголовки без текста"},
@@ -1566,13 +1651,15 @@ TOOLS: list[dict[str, Any]] = [
                                                      "after_text": {"type": "string", "description": "для insert — уникальный фрагмент одного абзаца из format=text"},
                                                      **_DRY_RUN}, "required": ["id"]}},
     {"name": "update_table", "handler": update_table, "level": "edit",
-     "description": "Изменить ячейки, строки и листы. operations — несколько листов атомарно одной записью. value заменяет прежнюю ссылку; формулы передаются строками с =. Если таблица открыта у людей, ячейки и новые строки появляются у них на глазах (совместная правка, ответ live: true), их правки не сбрасываются; удаление строк и новый лист перезаписывают файл.",
+     "description": "Изменить ячейки, строки и листы. operations — несколько листов и пачек атомарно одной записью "
+                    f"(до {MAX_TABLE_OPERATIONS} операций; в операции — до {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк, так что большие таблицы "
+                    "заполняются крупными пачками). value заменяет прежнюю ссылку; формулы передаются строками с =. Если таблица открыта у людей, ячейки и новые строки появляются у них на глазах (совместная правка, ответ live: true), их правки не сбрасываются; удаление строк и новый лист перезаписывают файл.",
      "inputSchema": {"type": "object", "properties": {
          "id": _ID, "sheet": {"type": "string"}, "cells": _CELLS,
          "append_rows": {"type": "array", "items": {"type": "array", "items": {}}},
          "delete_rows": {"type": "array", "items": {"type": "integer", "minimum": 1}},
          "create_sheet": {"type": "boolean"},
-         "operations": {"type": "array", "maxItems": 50, "items": _TABLE_OPERATION}, **_DRY_RUN}, "required": ["id"]}},
+         "operations": {"type": "array", "maxItems": MAX_TABLE_OPERATIONS, "items": _TABLE_OPERATION}, **_DRY_RUN}, "required": ["id"]}},
     {"name": "restore_item_version", "handler": restore_item_version, "level": "edit",
      "description": "Вернуть сохранённую версию. Сначала dry_run=true для diff; для записи обязателен confirm=true. Текущее состояние тоже сохраняется.",
      "inputSchema": {"type": "object", "properties": {"id": _ID, "version_id": {"type": "string"}, "confirm": {"type": "boolean"}, **_DRY_RUN},
@@ -1607,7 +1694,8 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "markdown": {"type": "string"}, "folder_id": _FOLDER},
                      "required": ["title", "markdown"]}},
     {"name": "create_table", "handler": create_table, "level": "create",
-     "description": "Создать таблицу: rows — строки ячеек одного листа или sheets — несколько листов {name, rows}. Первая строка обычно — заголовки.",
+     "description": f"Создать таблицу: rows — строки ячеек одного листа или sheets — несколько листов {{name, rows}}. Первая строка обычно — заголовки. "
+                    f"За раз — до {MAX_CREATE_ROWS} строк и {MAX_CREATE_COLS} колонок на лист; больше — частями через update_table append_rows.",
      "inputSchema": {"type": "object", "properties": {
          "title": {"type": "string"}, "folder_id": _FOLDER,
          "rows": {"type": "array", "items": {"type": "array", "items": {}}},
@@ -1655,6 +1743,9 @@ FEATURES: list[dict[str, Any]] = [
      "since": "1.0", "date": "2026-11-02", "check": 'edit_note {"id": "…", "old_text": "…", "new_text": "…", "dry_run": true}'},
     {"id": "table_ranges", "title": "Диапазоны и страницы таблиц", "tools": ["read_item"], "since": "1.0", "date": "2026-11-02",
      "check": 'read_item {"id": "…", "sheet": "Лист1", "range": "A1:B20"}'},
+    {"id": "big_tables", "title": "Большие таблицы и файлы: тысячи строк без обрезки, листание по строкам, колонкам и знакам",
+     "tools": ["read_item", "update_table", "create_table", "file_read", "file_edit"], "since": "1.3.0", "date": "2026-12-21",
+     "check": 'read_item {"id": "…", "sheet": "Лист1", "max_rows": 5000, "max_chars": 100000} → hasMore/nextRange/nextColumnRange'},
     {"id": "batch", "title": "Пакет вызовов и пакетные разрешения", "tools": ["batch", "request_permission"], "since": "1.0", "date": "2026-11-02",
      "check": 'batch {"calls": [{"tool": "…", "arguments": {…}}]}'},
     {"id": "doc_heading", "title": "Правка документа по заголовку", "tools": ["update_document"], "since": "1.0", "date": "2026-11-06",
