@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MessageCircle, MessageSquareText, Minimize2, RotateCcw, RotateCw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MessageCircle, MessageSquareText, Minimize2, Trash2, X } from 'lucide-react';
 import { thumbUrl } from './media';
 import { downloadFile } from '@/shared/platform/download';
 import './imageViewerComments.css';
@@ -534,10 +534,6 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
   useLayoutEffect(() => { apply(); }, [apply, index]);
 
-  const zoomCenter = (k: number) => {
-    const r = stageRef.current?.getBoundingClientRect();
-    if (r) zoomAt(view.current.scale * k, r.left + r.width / 2, r.top + r.height / 2, true);
-  };
   const resetAll = () => {
     setRotation(0);
     rotationRef.current = 0;
@@ -628,13 +624,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
 
       {/* Нижний док: панель масштаба и действий прижата к ленте превью; в шапке остаётся только крестик. */}
       <div className="nxv-dock">
-        <div className="nxv-tools" role="toolbar" aria-label="Масштаб и действия" onPointerEnter={hold} onPointerLeave={release}>
-          <button type="button" className="nxv-tool" onClick={() => zoomCenter(1 / 1.4)} aria-label="Уменьшить" title="Уменьшить (−)"><ZoomOut size={18} /></button>
-          <button type="button" className="nxv-tool" onClick={() => zoomCenter(1.4)} aria-label="Увеличить" title="Увеличить (+)"><ZoomIn size={18} /></button>
-          <span className="nxv-tool-sep" aria-hidden="true" />
-          <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 270) % 360)} aria-label="Повернуть влево" title="Повернуть влево (R)"><RotateCcw size={18} /></button>
-          <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 90) % 360)} aria-label="Повернуть вправо" title="Повернуть вправо"><RotateCw size={18} /></button>
-          <span className="nxv-tool-sep" aria-hidden="true" />
+        <div className="nxv-tools" role="toolbar" aria-label="Действия с фото" onPointerEnter={hold} onPointerLeave={release}>
           {showComments && (
             <button type="button" className="nxv-btn nxv-btn-comments" data-active={commentsOpen || undefined} aria-pressed={commentsOpen}
               onClick={toggleComments} aria-label="Комментарии к фото" title={commentsOpen ? 'Свернуть комментарии' : 'Комментарии к фото'}>
