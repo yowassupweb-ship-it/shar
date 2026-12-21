@@ -57,6 +57,8 @@ export default function ElectronTitlebar() {
   const [showSystemLoad, setShowSystemLoad] = useState(() => readChatPrefs().showSystemLoad === true);
   const [sysLoad, setSysLoad] = useState<{ cpu: number | null; ram: number | null; vram: number | null } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const zoomRequest = useRef(0);
 
   // Настройка «Показать состояние системы» из «Внешнего вида» — сразу реагируем.
   useEffect(() => {
@@ -113,16 +115,55 @@ export default function ElectronTitlebar() {
 
   useEffect(() => {
     if (!menu) return undefined;
-    void Promise.resolve(desk?.windowControls.getZoom()).then((z) => { if (typeof z === 'number') setZoom(clampZoom(z)); }).catch(() => undefined);
+    const request = zoomRequest.current;
+    void Promise.resolve(desk?.windowControls.getZoom()).then((z) => {
+      if (typeof z === 'number' && request === zoomRequest.current) setZoom(clampZoom(z));
+    }).catch(() => undefined);
     const outside = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const dismiss = () => setMenu(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setMenu(false);
+        menuButton.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.altKey || e.ctrlKey || e.metaKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.ntb-menu button:enabled') || []);
+      if (!buttons.length) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const prev = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+      const next = e.key === 'Home' ? 0 : e.key === 'End' || (i < 0 && prev) ? buttons.length - 1
+        : (i + (prev ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next].focus({ preventScroll: true });
+    };
     document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', dismiss);
+    };
   }, [menu, desk]);
 
   const applyZoom = useCallback(async (next: number) => {
+    const request = ++zoomRequest.current;
     const value = clampZoom(next);
     setZoom(value);
-    try { const applied = await desk?.windowControls.setZoom(value); if (typeof applied === 'number') setZoom(clampZoom(applied)); } catch { /* масштаб не применился */ }
+    try {
+      const applied = await desk?.windowControls.setZoom(value);
+      if (request === zoomRequest.current && typeof applied === 'number') setZoom(clampZoom(applied));
+    } catch {
+      const actual = await desk?.windowControls.getZoom().catch(() => undefined);
+      if (request !== zoomRequest.current) return;
+      if (typeof actual === 'number') setZoom(clampZoom(actual));
+      showToast('Не удалось изменить масштаб окна', 'error');
+    }
   }, [desk]);
 
   // Ctrl+колесо при включённой настройке: Electron сам окно не масштабирует (только сообщает о жесте), поэтому
@@ -132,7 +173,10 @@ export default function ElectronTitlebar() {
   zoomNow.current = zoom;
   useEffect(() => {
     if (!desk || !wheelZoom) return undefined;
-    void Promise.resolve(desk.windowControls.getZoom()).then((z) => { if (typeof z === 'number') { zoomNow.current = clampZoom(z); setZoom(zoomNow.current); } }).catch(() => undefined);
+    const request = zoomRequest.current;
+    void Promise.resolve(desk.windowControls.getZoom()).then((z) => {
+      if (typeof z === 'number' && request === zoomRequest.current) { zoomNow.current = clampZoom(z); setZoom(zoomNow.current); }
+    }).catch(() => undefined);
     let acc = 0;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey || e.defaultPrevented) return;
@@ -215,14 +259,27 @@ export default function ElectronTitlebar() {
           </button>
         )}
 
-        <div className="ntb-menu-wrap" ref={menuRef}>
-          <button type="button" className="ntb-btn" aria-label="Меню" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}><MoreVertical size={14} /></button>
+        <div className="ntb-menu-wrap" ref={menuRef} onBlur={(e) => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenu(false);
+        }}>
+          <button ref={menuButton} type="button" className="ntb-btn" aria-label="Меню" aria-haspopup="menu" aria-expanded={menu}
+            onKeyDown={(e) => {
+              if (menu || e.metaKey || e.ctrlKey || e.altKey || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+              e.preventDefault();
+              const fromEnd = e.key === 'ArrowUp';
+              setMenu(true);
+              requestAnimationFrame(() => {
+                const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('.ntb-menu button:enabled');
+                if (items?.length) items[fromEnd ? items.length - 1 : 0].focus({ preventScroll: true });
+              });
+            }}
+            onClick={() => setMenu((v) => !v)}><MoreVertical size={14} /></button>
           {menu && (
-            <div className="ntb-menu" role="menu">
+            <div className="ntb-menu" role="menu" aria-label="Меню окна">
               <div className="ntb-zoom" role="group" aria-label="Масштаб">
-                <button type="button" title="Меньше" onClick={() => void applyZoom(zoom - 5)}>−</button>
-                <button type="button" title="Сбросить масштаб" onClick={() => void applyZoom(100)}>{zoom}%</button>
-                <button type="button" title="Больше" onClick={() => void applyZoom(zoom + 5)}>+</button>
+                <button type="button" title="Меньше" disabled={zoom <= 50} onClick={() => void applyZoom(zoom - 5)}>−</button>
+                <button type="button" title="Сбросить масштаб" aria-live="polite" onClick={() => void applyZoom(100)}>{zoom}%</button>
+                <button type="button" title="Больше" disabled={zoom >= 300} onClick={() => void applyZoom(zoom + 5)}>+</button>
               </div>
               <button type="button" role="menuitemcheckbox" aria-checked={wheelZoom} className="ntb-item ntb-check" onClick={toggleWheelZoom}>
                 <span className="ntb-checkbox" aria-hidden="true">{wheelZoom && <Check size={11} strokeWidth={3} />}</span> Увеличение через Ctrl+скролл

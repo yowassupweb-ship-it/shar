@@ -212,6 +212,9 @@
 .ntb-zoom button:hover { background: var(--surface-selected); }
 .ntb-item { display: flex; align-items: center; gap: var(--space-2); width: 100%; margin-top: var(--space-1); padding: 6px var(--space-2); border: 0; border-radius: var(--radius-sm, 6px); background: transparent; color: var(--text-main); font-size: var(--text-xs); text-align: left; cursor: pointer; }
 .ntb-item:hover { background: var(--surface-hover); }
+.ntb-menu button:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -2px; }
+.ntb-zoom button:disabled { opacity: .4; cursor: default; }
+.ntb-zoom { font-variant-numeric: tabular-nums; }
 
 @keyframes ntb-spin { to { transform: rotate(360deg); } }
 /* Галочка-настройка в меню окна («Увеличение через Ctrl+скролл»). */

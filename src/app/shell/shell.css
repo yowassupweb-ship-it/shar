@@ -230,11 +230,7 @@
   .nx-account { display: none; }
 }
 
-/* ── «Ядро»: выдвижная панель справа ──────────────────────────────────────
-   Вторая колонка каркаса на всю высоту (вместе со строкой меню): выезжая, панель
-   сжимает раздел и нижнюю полосу, а не ложится поверх. Ширина колонки анимируется
-   от нуля; содержимое прижато к правому краю и своей ширины не меняет — въезжает
-   справа налево. На телефоне — слой во весь экран. */
+/* «Ядро» — вторая колонка каркаса. На телефоне занимает весь экран. */
 .nx-app { grid-template-columns: minmax(0, 1fr) auto; }
 .nx-app-main { grid-column: 1; grid-row: 1; }
 .nx-nav { grid-column: 1; grid-row: 2; }
@@ -248,12 +244,25 @@
   overflow: hidden;
   background: var(--surface-panel, var(--bg-color));
 }
-/* Ширину не анимируем: раздел слева (документ, таблица) перекладывался бы в каждом кадре — редактор «Офиса»
-   на каждый кадр перемеряет свою панель инструментов, и открытие шло рывками. Ширина меняется один раз,
-   а мягко въезжает только содержимое панели — это не трогает раскладку раздела. */
-.nx-core-panel[data-open] .nx-core-panel-inner { animation: nx-core-in var(--duration-base) var(--ease-out); }
-@keyframes nx-core-in { from { opacity: 0; transform: translateX(16px); } }
-@media (prefers-reduced-motion: reduce) { .nx-core-panel[data-open] .nx-core-panel-inner { animation: none; } }
+/* Колонка меняет размер один раз. При закрытии содержимое кратко гаснет на прежнем
+   месте поверх уже развернувшегося раздела. Сразу выключаем события через inert. */
+@media (min-width: 760px) and (prefers-reduced-motion: no-preference) {
+  html[data-platform="electron"] .nx-core-panel {
+    z-index: 2;
+    visibility: hidden;
+    opacity: 0;
+    overflow: visible;
+    transition: opacity 110ms var(--ease-out), visibility 0s linear 110ms;
+  }
+  html[data-platform="electron"] .nx-core-panel[data-open] {
+    visibility: visible;
+    opacity: 1;
+    overflow: hidden;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+  html[data-platform="electron"] .nx-core-panel-inner { background: var(--surface-panel); }
+  html[data-platform="electron"] .nx-core-panel:not([data-open]) .nx-core-sash { display: none; }
+}
 /* Граница — тенью, а не рамкой: закрытая панель не занимает ни пикселя. Чёткая черта (--border-strong, обычной
    на светлой теме почти не видно) плюс мягкая тень на раздел — панель читается как слой поверх. */
 .nx-core-panel[data-open] {
@@ -263,8 +272,7 @@
 }
 .nx-core-panel[data-resizing] { transition: none; user-select: none; }
 .nx-core-panel-inner { position: absolute; inset: 0 0 0 auto; width: var(--nx-core-w); }
-.nx-core-sash { position: absolute; inset: 0 auto 0 0; z-index: 3; width: 6px; cursor: col-resize; touch-action: none; }
-.nx-core-sash:hover, .nx-core-panel[data-resizing] .nx-core-sash { background: color-mix(in srgb, var(--accent-color) 35%, transparent); }
+.nx-core-panel > .nx-core-sash { left: 0; margin-left: -3px; z-index: 3; }
 
 /* Кнопка «Агент» у аватара — та же пилюля, что «Поиск по Шару» в шапке окна (.ntb-search). */
 .nx-agent-btn {

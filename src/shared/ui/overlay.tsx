@@ -255,7 +255,9 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
     };
   }, [onClose, anchor, closing]);
 
+  const typed = useRef({ prefix: '', at: 0 });
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.defaultPrevented) return;
     const inSearch = e.target instanceof HTMLInputElement;
     if (inSearch && e.key === 'Enter') {
       e.preventDefault();
@@ -263,6 +265,24 @@ export function Menu({ anchor, onClose, label, children, compact, minWidth, widt
       return;
     }
     if (inSearch && (e.key === 'Home' || e.key === 'End')) return;
+    // В обычном меню можно набрать начало названия. Одинаковая буква перебирает одноимённые пункты.
+    if (!inSearch && !search && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && e.key.trim()
+        && e.target instanceof HTMLElement && e.target.closest('.nx-menu-item')) {
+      const items = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('.nx-menu-item:not(:disabled)') || []);
+      const now = performance.now();
+      const letter = e.key.toLowerCase();
+      const prev = now - typed.current.at < 650 ? typed.current.prefix : '';
+      const prefix = prev === letter ? letter : prev + letter;
+      const start = items.findIndex((b) => b === document.activeElement) + (prefix.length === 1 ? 1 : 0);
+      const ordered = [...items.slice(start), ...items.slice(0, start)];
+      const match = (key: string) => ordered.find((b) => b.textContent?.trim().toLowerCase().startsWith(key));
+      const target = match(prefix);
+      typed.current = { prefix: target ? prefix : letter, at: now };
+      e.preventDefault();
+      e.stopPropagation();
+      (target ?? match(letter))?.focus();
+      return;
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('.nx-menu-item:not(:disabled)') || []);
