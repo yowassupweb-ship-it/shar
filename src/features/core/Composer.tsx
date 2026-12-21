@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarDays, Check, MoreHorizontal, Plus, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
@@ -203,9 +203,11 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [agent?.id, catalog?.agents]);
   useEffect(() => { onSelect?.(agentValue); }, [agentValue]); // eslint-disable-line react-hooks/exhaustive-deps
   const [historyPos, setHistoryPos] = useState(-1);
+  const commandListId = useId();
+  const commandList = useRef<HTMLDivElement>(null);
   const [highlight, setHighlight] = useState(0);
-  /** Esc закрыл подсказки команд для этого текста — пока его не изменят, они не всплывают. */
-  const [dismissed, setDismissed] = useState('');
+  // Черновик со слешем не должен перекрывать переписку, пока поле не в фокусе.
+  const [showCommands, setShowCommands] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -247,10 +249,20 @@ export const Composer = forwardRef<ComposerHandle, {
   // Набранную целиком команду Enter выполняет сразу.
   const exact = COMMANDS.some((c) => c.cmd === slash.trim());
   const suggestions = useMemo(
-    () => (slash && slash !== dismissed ? COMMANDS.filter((c) => c.cmd.startsWith(slash.split(' ')[0]) && c.cmd !== slash.trim()) : []),
-    [slash, dismissed],
+    () => (slash && showCommands ? COMMANDS.filter((c) => c.cmd.startsWith(slash.split(' ')[0]) && c.cmd !== slash.trim()) : []),
+    [slash, showCommands],
   );
-  useEffect(() => { setHighlight(0); }, [slash]);
+  // В коротком окне прокручиваем только команды, не затрагивая переписку.
+  const current = suggestions[highlight] ?? suggestions[0];
+  useLayoutEffect(() => {
+    const list = commandList.current;
+    const item = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !item) return;
+    if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+    }
+  }, [current]);
 
   const uploading = drafts.some((d) => !d.key && !d.error);
   const ready = drafts.filter((d) => d.key);
@@ -283,21 +295,23 @@ export const Composer = forwardRef<ComposerHandle, {
 
   function accept(cmd: string) {
     setText(cmd.endsWith('rename') ? `${cmd} ` : cmd);
+    setHighlight(0);
     area.current?.focus();
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (suggestions.length) {
+    if (e.nativeEvent.isComposing) return;
+    if (current) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((i) => (i + 1) % suggestions.length); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); setHighlight((i) => (i - 1 + suggestions.length) % suggestions.length); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setDismissed(slash); return; }
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !exact && suggestions[highlight])) {
+      if (e.key === 'Escape') { e.preventDefault(); setShowCommands(false); return; }
+      if (!e.shiftKey && (e.key === 'Tab' || (e.key === 'Enter' && !exact))) {
         e.preventDefault();
-        accept(suggestions[highlight].cmd);
+        accept(current.cmd);
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); return; }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); return; }
     if (e.key === 'Escape' && replyTo) { e.preventDefault(); onCancelReply(); return; }
     // ↑ в пустом поле (или листая историю) — прошлые сообщения этого чата, ↓ — обратно.
     if (e.key === 'ArrowUp' && history.length && (!text || historyPos >= 0)) {
@@ -322,17 +336,21 @@ export const Composer = forwardRef<ComposerHandle, {
       <WhereChips items={where} attached={attached} struck={struck} onToggle={toggleWhere} />
       {forwarded.length > 0 && <ForwardCard items={forwarded} />}
       {suggestions.length > 0 && (
-        <div className="ncore-suggest" role="listbox" aria-label="Команды">
+        <div ref={commandList} id={commandListId} className="ncore-suggest nx-scroll-y" role="listbox" aria-label="Команды">
           {suggestions.map((s, i) => (
-            <button key={s.cmd} type="button" role="option" aria-selected={i === highlight} data-active={i === highlight || undefined}
-              onMouseDown={(e) => { e.preventDefault(); accept(s.cmd); }}>
+            <button key={s.cmd} id={`${commandListId}-${s.cmd.slice(1)}`} type="button" role="option" tabIndex={-1}
+              aria-selected={s === current} data-active={s === current || undefined}
+              onPointerMove={(e) => { if (e.pointerType === 'mouse' && s !== current) setHighlight(i); }}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s.cmd)}>
               <Slash size={12} aria-hidden="true" /><b>{s.cmd.slice(1)}</b><em>{s.hint}</em>
+              <kbd aria-hidden="true">Tab</kbd>
             </button>
           ))}
         </div>
       )}
       {/* Одна рамка: что прикладываем, текст и панель — скрепка, кто отвечает, модель, усилие, отправка. */}
-      <form className="ncore-box" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <form className="ncore-box" data-ready={Boolean(canSend) || undefined} aria-busy={uploading}
+        onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {replyTo && (
           <div className="ncore-reply-bar">
             <CornerDownRight size={13} aria-hidden="true" />
@@ -360,8 +378,18 @@ export const Composer = forwardRef<ComposerHandle, {
           rows={1}
           placeholder={noAgents ? 'Сообщение сохранится в чате — агент ещё не подключён' : `Спросите ${agent?.name || 'агента'}…`}
           aria-label="Сообщение"
+          aria-autocomplete="list"
+          aria-controls={current ? commandListId : undefined}
+          aria-activedescendant={current ? `${commandListId}-${current.cmd.slice(1)}` : undefined}
           spellCheck
-          onChange={(e) => { setText(e.target.value); if (historyPos >= 0) setHistoryPos(-1); }}
+          onFocus={() => setShowCommands(true)}
+          onBlur={() => setShowCommands(false)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setHighlight(0);
+            setShowCommands(true);
+            if (historyPos >= 0) setHistoryPos(-1);
+          }}
           onKeyDown={onKeyDown}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); addFiles(files); } }}
         />
@@ -421,7 +449,8 @@ export const Composer = forwardRef<ComposerHandle, {
               <MenuItem icon={<Plug size={15} />} onSelect={() => { setMore(null); navigate(`${paths.settings}?section=core`); }}>Подключить агента</MenuItem>
             </Menu>
           )}
-          <button type="submit" className="ncore-send" disabled={!canSend} aria-label="Отправить" title={uploading ? 'Дождитесь загрузки файлов' : 'Отправить (Enter) · Shift+Enter — новая строка · / — команды'}>
+          <button type="submit" className="ncore-send" disabled={!canSend} onMouseDown={(e) => e.preventDefault()}
+            aria-label="Отправить" title={uploading ? 'Дождитесь загрузки файлов' : 'Отправить (Enter) · Shift+Enter — новая строка · / — команды'}>
             <ArrowUp size={17} strokeWidth={2.4} />
           </button>
         </div>

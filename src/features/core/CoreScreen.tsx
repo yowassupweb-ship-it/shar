@@ -8,6 +8,7 @@ import { attachToAgent, isHiddenFromAgent, useAgentBridge } from '@/shared/core/
 import { realtime } from '@/shared/realtime/realtime';
 import { links, paths } from '@/shared/navigation/routes';
 import { useCompactLayout } from '@/shared/layout/policy';
+import { reduced } from '@/shared/motion/sharMotion';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
@@ -318,6 +319,10 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
   // картинка). Читаем выше — то сообщение, что было у верха окна, остаётся на том же месте при любой перестройке.
   const anchor = useRef<{ id: string; offset: number } | null>(null);
   const toBottom = useCallback(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, []);
+  const updateJump = useCallback((el: HTMLElement) => {
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setFarFromBottom(gap > Math.max(80, Math.min(300, el.clientHeight * .65)));
+  }, []);
   const restore = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -341,11 +346,12 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
     const el = scroller.current;
     const inner = el?.firstElementChild;
     if (!el || !inner) return undefined;
-    const ro = new ResizeObserver(() => restore());
+    // Ответ может вырасти на целый экран, пока человек читает выше и не прокручивает ленту.
+    const ro = new ResizeObserver(() => { restore(); updateJump(el); });
     ro.observe(inner);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [restore, threadId]);
+  }, [restore, threadId, updateJump]);
 
   const search = useRef<{ target: PanelTarget; cursor?: string; refreshed?: boolean } | null>(null);
   const highlight = useRef<{ row: HTMLElement; timer: number } | null>(null);
@@ -406,7 +412,7 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
     if (!el) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     atBottom.current = gap < 80;
-    setFarFromBottom(gap > 600);
+    updateJump(el);
     remember();
     if (el.scrollTop < 200) {
       if (shown.length < messages.length) setWindowSize((n) => n + WINDOW_STEP);
@@ -467,13 +473,16 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
   const handlers = useMemo<MessageHandlers>(() => ({
     reply: (m) => { setReplyTo(m); composer.current?.focus(); },
     answer: (m, value) => { atBottom.current = true; coreApi.answer(m.id, value).then(upsertMessage).catch((cause) => showToast(cause instanceof Error ? cause.message : 'Не получилось', 'error')); },
-    cancel: (m) => { coreApi.cancel(m.id).then(upsertMessage).catch((cause) => showToast(cause instanceof Error ? cause.message : 'Не получилось', 'error')); },
+    cancel: async (m) => {
+      try { upsertMessage(await coreApi.cancel(m.id)); }
+      catch (cause) { showToast(cause instanceof Error ? cause.message : 'Не удалось остановить ответ', 'error'); }
+    },
     retry: (m) => retryMessage(m.id),
     forward: (m) => { if (!insertIntoOpenChat(m.body)) setForwarding(m); },
     jump: (id) => {
       const row = scroller.current?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`);
       if (!row) { showToast('Это сообщение выше — прокрутите историю', 'info'); return; }
-      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      row.scrollIntoView({ block: 'center', behavior: reduced() ? 'instant' : 'smooth' });
       row.dataset.flash = '';
       window.setTimeout(() => { delete row.dataset.flash; }, 1400);
     },
@@ -651,9 +660,16 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
         </div>
       </div>
       {farFromBottom && (
-        <button type="button" className="ncore-to-bottom" onClick={() => { atBottom.current = true; const el = scroller.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }} aria-label="К последним сообщениям">
-          <ArrowDown size={18} />
-        </button>
+        <div className="ncore-jump-anchor">
+          <button type="button" className="ncore-to-bottom" aria-label="К последним сообщениям" title="К последним сообщениям"
+            onClick={() => {
+              const el = scroller.current;
+              atBottom.current = true;
+              if (el) el.scrollTo({ top: el.scrollHeight, behavior: reduced() ? 'instant' : 'smooth' });
+            }}>
+            <ArrowDown size={18} />
+          </button>
+        </div>
       )}
       {dropping && <div className="ncore-drop" aria-hidden="true">{dropping === 'device' ? 'Отпустите, чтобы приложить файлы' : 'Отпустите, чтобы добавить в сообщение'}</div>}
       <Composer ref={composer} threadId={threadId} catalog={catalog} replyTo={replyTo} onCancelReply={() => setReplyTo(null)}

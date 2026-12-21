@@ -160,7 +160,6 @@
 /* ── Сообщение ────────────────────────────────────────────────────────── */
 .ncore-row { display: flex; gap: 10px; margin: 18px 0; }
 .ncore-row[data-mine] { justify-content: flex-end; margin: 10px 0 6px; }
-.ncore-row[data-flash] .ncore-bubble, .ncore-row[data-flash] .ncore-md { background: var(--ncore-soft); transition: background .3s; }
 /* Знак агента — сам логотип, без подложки и рамки; чуть крупнее строки имени и вплотную к ней. */
 .ncore-agent-avatar { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: -3px; color: var(--text-main); }
 .ncore-col { display: flex; flex: 1; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
@@ -176,6 +175,8 @@
 @keyframes ncore-caret { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ncore-bubble[data-streaming] .ncore-md > :last-child::after { animation: none; } }
 .ncore-row[data-mine] .ncore-bubble { padding: 6px 11px; border-radius: 14px; background: var(--ncore-mine); line-height: var(--leading-normal); }
+.ncore-bubble { transition: background-color var(--duration-base) var(--ease-out), opacity var(--duration-fast); }
+.ncore-row[data-flash] .ncore-bubble { background-color: var(--surface-selected); }
 .ncore-row[data-status="sending"] .ncore-bubble { opacity: .7; }
 .ncore-row[data-status="failed"] .ncore-bubble, .ncore-bubble[data-failed] { padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state-danger) 45%, var(--ncore-line)); }
 .ncore-text { white-space: pre-wrap; }
@@ -183,7 +184,7 @@
 .ncore-quote { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 5px; width: 100%; margin: 0 0 6px; padding: 3px 8px; border: 0; border-left: 2px solid var(--text-muted); border-radius: 0 6px 6px 0; background: none; color: var(--text-2); font: inherit; font-size: var(--text-xs); text-align: left; cursor: pointer; }
 .ncore-quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-meta { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
-.ncore-meta .ncore-tools { min-height: 0; margin: 0; }
+.ncore-meta .ncore-tools { position: relative; min-height: 0; margin: 0; }
 .ncore-retry { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--state-danger); font: inherit; cursor: pointer; }
 
 /* Markdown ответа агента */
@@ -269,19 +270,29 @@
 .ncore-permit[data-state="denied"] .ncore-permit-icon { color: var(--text-muted); }
 
 /* Под ответом: копировать, в чат, ответить, время — тихо, при наведении. */
-.ncore-tools { display: flex; align-items: center; gap: 2px; min-height: 22px; margin-left: -4px; opacity: 0; transition: opacity var(--duration-fast); }
-.ncore-row:hover .ncore-tools, .ncore-tools:focus-within { opacity: 1; }
+.ncore-tools { display: flex; align-items: center; gap: 2px; min-height: 22px; margin-left: -4px; opacity: 0; transition: opacity var(--duration-base) ease-in-out 110ms; }
+.ncore-row:hover .ncore-tools, .ncore-tools:focus-within, .ncore-tools:has(.ncore-copied, [aria-expanded="true"], :disabled) {
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
 @media (hover: none) { .ncore-tools { opacity: 1; } }
 .ncore-tools .ncore-rate[aria-pressed="true"] { color: var(--accent-color); }
 .ncore-tools .ncore-rate[data-bad][aria-pressed="true"] { color: var(--note-red); }
+.ncore-copied { margin-left: 6px; color: var(--text-2); font-size: var(--text-xs); white-space: nowrap; }
+.ncore-meta .ncore-copied { position: absolute; right: calc(100% + 6px); }
 .ncore-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.ncore-why .nx-field { flex: 1 1 200px; min-height: 30px; }
+.ncore-why .nx-field { flex: 1 1 200px; min-width: 0; min-height: 30px; }
+.ncore-why-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.ncore-why .nx-primary { min-width: 8em; }
 .ncore-why .nx-primary, .ncore-why .nx-ghost { min-height: 30px; padding: 0 12px; font-size: var(--text-sm); }
 .ncore-tools button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--text-muted); cursor: pointer; }
-@media (hover: hover) { .ncore-tools button:hover { background: var(--ncore-soft); color: var(--text-main); } }
+@media (hover: hover) { .ncore-tools button:enabled:hover { background: var(--ncore-soft); color: var(--text-main); } }
+.ncore-tools button:disabled, .ncore-stop:disabled { opacity: .6; cursor: progress; }
+.ncore-tools .ncore-rate[aria-expanded="true"] { background: var(--ncore-soft); color: var(--text-main); }
 .ncore-tools-meta { overflow: hidden; margin-left: 6px; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 
-.ncore-to-bottom { position: absolute; right: var(--space-5); bottom: 150px; z-index: 3; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--surface-panel); color: var(--text-main); box-shadow: 0 2px 10px rgb(0 0 0 / .12), 0 0 0 1px var(--ncore-line); cursor: pointer; }
+.ncore-jump-anchor { position: relative; flex: none; width: 100%; max-width: var(--ncore-col); height: 0; margin: 0 auto; }
+.ncore-to-bottom { position: absolute; right: var(--space-5); bottom: var(--space-3); z-index: 3; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--surface-panel); color: var(--text-main); box-shadow: 0 2px 10px rgb(0 0 0 / .12), 0 0 0 1px var(--ncore-line); cursor: pointer; }
 
 /* Пересланное у своего сообщения в ленте. */
 .ncore-fwd { align-self: flex-end; max-width: 100%; font-size: var(--text-xs); color: var(--text-2); }
@@ -301,7 +312,8 @@
 .ncore-where-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-where-chip[data-here] { color: var(--text-main); }
 .ncore-where-chip[data-off] { color: var(--text-muted); box-shadow: inset 0 0 0 1px transparent; }
-.ncore-where-chip[data-off] span { text-decoration: line-through; }
+button.ncore-where-chip span { text-decoration: line-through transparent; transition: text-decoration-color var(--duration-fast); }
+.ncore-where-chip[data-off] span { text-decoration-color: currentColor; }
 @media (hover: hover) { .ncore-where-chip:hover { box-shadow: inset 0 0 0 1px var(--border-strong); } }
 
 /* Пересланное из чатов — над рамкой. */
@@ -317,6 +329,7 @@
 /* Пустое поле — тоже место для мысли: строка ввода высокая, а не в пару пикселей над панелью кнопок. */
 .ncore-input { width: 100%; max-height: 220px; min-height: 52px; margin: 0; padding: 6px 8px 2px; overflow-y: hidden; border: 0; outline: none; resize: none; background: transparent; color: var(--text-main); font: inherit; font-size: var(--msg-font); line-height: 1.45; }
 .nx .ncore-input:focus-visible { box-shadow: none; }
+.ncore-input { caret-color: var(--accent-color); }
 @media (max-width: 759.98px) { .ncore { --msg-font: var(--chat-font-size-mobile, 17px); } }
 .ncore-input::placeholder { color: var(--text-muted); }
 .ncore-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; min-width: 0; min-height: 36px; }
@@ -330,6 +343,7 @@
 @media (hover: hover) { .ncore-plus:hover { background: var(--ncore-soft); } }
 .ncore-plus:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
 .ncore-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-left: 2px; padding: 0; border: 0; border-radius: 50%; background: var(--text-main); color: var(--surface-panel); cursor: pointer; transition: opacity var(--duration-fast); }
+.ncore-box[data-ready] .ncore-send { background-color: var(--accent-fill); color: var(--on-accent); }
 .ncore-send:disabled { opacity: .25; cursor: default; }
 .ncore-model-static { flex: none; padding: 0 4px; color: var(--text-2); font-size: var(--text-xs); white-space: nowrap; }
 
@@ -372,18 +386,41 @@
 
 .ncore-suggest { position: absolute; left: var(--space-4); right: var(--space-4); bottom: calc(100% - 2px); z-index: 6; display: grid; gap: 1px; padding: 4px; border-radius: 10px; background: var(--surface-panel); box-shadow: 0 8px 28px rgb(0 0 0 / .14), 0 0 0 1px var(--ncore-line); }
 .ncore-suggest button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-main); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
-.ncore-suggest button[data-active] { background: var(--ncore-soft); }
+.ncore-suggest { max-height: min(38dvh, 320px); overscroll-behavior: contain; }
+.ncore-suggest button[data-active] { background: var(--surface-selected); }
+.ncore-suggest button[data-active] b { color: var(--accent-color); }
+.ncore-suggest kbd { flex: none; padding: 1px 5px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-2); font: inherit; font-size: var(--text-2xs); opacity: 0; }
+.ncore-suggest button[data-active] kbd { opacity: 1; }
+@media (pointer: coarse) { .ncore-suggest kbd { display: none; } }
 .ncore-suggest em { margin-left: auto; color: var(--text-muted); font-style: normal; font-size: var(--text-xs); }
 .ncore-reply-bar { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0 0 4px; padding: 4px 4px 4px 10px; overflow: hidden; border-left: 2px solid var(--text-muted); color: var(--text-2); font-size: var(--text-sm); }
 .ncore-reply-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ncore-drafts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
 .ncore-draft { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; overflow: hidden; padding: 4px 4px 4px 8px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--ncore-line); color: var(--text-2); font-size: var(--text-xs); }
-.ncore-draft > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ncore-soft); transition: width .2s; }
-.ncore-draft[data-done] > i { display: none; }
+.ncore-draft > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--surface-selected); transition: width var(--duration-fast) linear, opacity var(--duration-base); }
+.ncore-draft[data-done] > i { opacity: 0; transition-delay: 0s, var(--duration-fast); }
+.ncore-draft[data-error] > i { opacity: 0; }
 .ncore-draft[data-error] { color: var(--state-danger); }
 .ncore-draft > * { position: relative; }
 .ncore-draft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ncore-draft em { flex: none; font-style: normal; opacity: .75; }
+.ncore-draft em { flex: none; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+
+/* Отклик в месте действия. Лента, строка ввода и таймер не перерисовываются с анимацией. */
+.ncore :is(.ncore-send, .ncore-stop, .ncore-tools button, .ncore-suggest button, .ncore-action, .ncore-starter, button.ncore-where-chip) {
+  --btn-transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast), opacity var(--duration-fast),
+    box-shadow var(--duration-fast), border-color var(--duration-fast), transform .08s ease;
+  transition: var(--btn-transition);
+}
+.ncore-suggest b { transition: color var(--duration-fast); }
+.ncore-suggest kbd { transition: opacity var(--duration-fast); }
+@media (prefers-reduced-motion: no-preference) {
+  .ncore-suggest, .ncore-copied, .ncore-why, .ncore-drop, .ncore-reply-bar, .ncore-to-bottom {
+    animation: ncore-reveal var(--duration-fast) var(--ease-out);
+  }
+  .ncore-live-phase > span { animation: ncore-phase var(--duration-base) var(--ease-out); }
+}
+@keyframes ncore-reveal { from { opacity: 0; } }
+@keyframes ncore-phase { from { opacity: .5; } }
 .ncore-draft button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
 
 /* Узко (панель справа, телефон): плотнее, имена агентов — только у выбранного. */

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Brain, Copy, CornerDownRight, FileText, Forward, Hourglass, Reply, RotateCw, ShieldCheck, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { copyImage, CopyIcon } from '@/features/chat';
 import { CoreMini } from '@/shared/ui/CoreIcon';
@@ -17,7 +17,7 @@ const IMAGE_PHASE = 'Создаёт изображение';
 export interface MessageHandlers {
   reply: (message: CoreMessage) => void;
   answer: (message: CoreMessage, value: string) => void;
-  cancel: (message: CoreMessage) => void;
+  cancel: (message: CoreMessage) => Promise<void>;
   retry: (message: CoreMessage) => void;
   jump: (id: string) => void;
   /** Переслать текст в чат Шара (меню по правой кнопке). */
@@ -171,14 +171,46 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
   const phase = drawing ? IMAGE_PHASE : message.status === 'queued' ? 'Ждёт подключения'
     : p.phase ? p.phase.charAt(0).toUpperCase() + p.phase.slice(1) : 'Думает';
   const failed = message.status === 'failed' || p.failed;
-  const copy = () => { void navigator.clipboard?.writeText(message.body).then(() => showToast('Скопировано', 'success')); };
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    try { await h.cancel(message); } finally { setStopping(false); }
+  };
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.body);
+      window.clearTimeout(copyTimer.current);
+      setCopied(true);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+      showToast('Не удалось скопировать текст', 'error');
+    }
+  };
+  const copyButton = !!message.body && (
+    <button type="button" className="ncore-copy" onClick={copy} aria-label="Копировать" title={copied ? undefined : 'Копировать текст'}>
+      <Copy size={13} aria-hidden="true" />
+    </button>
+  );
+  const copyStatus = copied && <span className="ncore-copied" role="status">Скопировано</span>;
   const stats = workParts(p.work);
   const [menu, setMenu] = useState<{ anchor: MenuAnchor; image?: string } | null>(null);
   // Оценка ответа: 👍 сразу, 👎 — с вопросом «что не так» (агент запомнит причину). Ответ сервера приходит событием core_message.
   const [why, setWhy] = useState<string | null>(null);
-  const rate = (rating: -1 | 0 | 1, reason = '') => {
-    coreApi.feedback(message.id, rating, reason).catch(() => showToast('Оценка не сохранилась — нет связи', 'error'));
-    if (rating === -1) showToast('Запомнили — учтём', 'success');
+  const [ratingPending, setRatingPending] = useState(false);
+  const rate = async (rating: -1 | 0 | 1, reason = '') => {
+    if (ratingPending) return;
+    setRatingPending(true);
+    try {
+      await coreApi.feedback(message.id, rating, reason);
+      setWhy(null);
+      if (rating === -1) showToast('Запомнили — учтём', 'success');
+    } catch {
+      showToast('Не удалось сохранить оценку. Попробуйте ещё раз', 'error');
+    } finally { setRatingPending(false); }
   };
   const onContextMenu = (e: React.MouseEvent) => {
     if (message.local || working) return;
@@ -199,7 +231,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
         <Menu anchor={menu.anchor} onClose={() => setMenu(null)} label="Действия с сообщением" compact>
           {menu.image && <MenuItem icon={<CopyIcon size={16} />} onSelect={() => { void copyImage(menu.image!); setMenu(null); }}>Копировать картинку</MenuItem>}
           {!!message.body && <MenuItem icon={<Forward size={15} />} onSelect={() => { setMenu(null); h.forward(message); }}>Переслать в чат</MenuItem>}
-          {!!message.body && <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); copy(); }}>Копировать текст</MenuItem>}
+          {!!message.body && <MenuItem icon={<Copy size={15} />} onSelect={() => { setMenu(null); void copy(); }}>Копировать текст</MenuItem>}
           <MenuItem icon={<Reply size={15} />} onSelect={() => { setMenu(null); h.reply(message); }}>Ответить</MenuItem>
         </Menu>
       )}
@@ -218,9 +250,11 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
         {working && (
           <div className="ncore-live">
             <img className="ncore-live-spinner" src="/shar-agent-pulse.svg" alt="" aria-hidden="true" draggable={false} />
-            <span className="ncore-live-phase" role="status">{phase}</span>
+            <span className="ncore-live-phase" role="status">
+              <span key={stopping ? 'stop' : phase}>{stopping ? 'Останавливаю…' : phase}</span>
+            </span>
             <time className="ncore-live-time" aria-hidden="true"><Elapsed since={message.createdAt} /></time>
-            <button type="button" className="ncore-stop" onClick={() => h.cancel(message)} title="Остановить ответ агента" aria-label="Остановить ответ агента">
+            <button type="button" className="ncore-stop" disabled={stopping} aria-busy={stopping} onClick={stop} title="Остановить ответ агента" aria-label="Остановить ответ агента">
               <Square size={10} aria-hidden="true" /> Остановить
             </button>
           </div>
@@ -252,7 +286,8 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             )}
             {!message.local && (
               <span className="ncore-tools">
-                {!!message.body && <button type="button" onClick={copy} aria-label="Копировать" title="Копировать текст"><Copy size={13} aria-hidden="true" /></button>}
+                {copyStatus}
+                {copyButton}
                 {!!message.body && <button type="button" onClick={() => h.forward(message)} aria-label="Переслать в чат" title="Переслать в чат Шара"><Forward size={13} aria-hidden="true" /></button>}
                 <button type="button" onClick={() => h.reply(message)} aria-label="Ответить" title="Ответить на это сообщение"><Reply size={13} aria-hidden="true" /></button>
               </span>
@@ -278,21 +313,23 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
         )}
         {!mine && !message.local && !working && (
           <div className="ncore-tools">
-            {!!message.body && <button type="button" onClick={copy} aria-label="Копировать" title="Копировать текст"><Copy size={13} aria-hidden="true" /></button>}
+            {copyButton}
             {!!message.body && <button type="button" onClick={() => h.forward(message)} aria-label="Переслать в чат" title="Переслать в чат Шара"><Forward size={13} aria-hidden="true" /></button>}
             <button type="button" onClick={() => h.reply(message)} aria-label="Ответить" title="Ответить на это сообщение"><Reply size={13} aria-hidden="true" /></button>
             {!failed && <>
-              <button type="button" className="ncore-rate" aria-pressed={p.feedback?.rating === 1} onClick={() => { setWhy(null); rate(p.feedback?.rating === 1 ? 0 : 1); }} aria-label="Хороший ответ" title="Хороший ответ — агент запомнит"><ThumbsUp size={13} aria-hidden="true" /></button>
-              <button type="button" className="ncore-rate" data-bad="" aria-pressed={p.feedback?.rating === -1} onClick={() => { if (p.feedback?.rating === -1) { rate(0); setWhy(null); } else setWhy(p.feedback?.reason || ''); }} aria-label="Плохой ответ" title="Не так — расскажите, и агент не повторит"><ThumbsDown size={13} aria-hidden="true" /></button>
+              <button type="button" className="ncore-rate" disabled={ratingPending} aria-pressed={p.feedback?.rating === 1} onClick={() => void rate(p.feedback?.rating === 1 ? 0 : 1)} aria-label="Хороший ответ" title="Хороший ответ — агент запомнит"><ThumbsUp size={13} aria-hidden="true" /></button>
+              <button type="button" className="ncore-rate" data-bad="" disabled={ratingPending} aria-pressed={p.feedback?.rating === -1} aria-expanded={why !== null} onClick={() => { if (p.feedback?.rating === -1) void rate(0); else setWhy(why === null ? p.feedback?.reason || '' : null); }} aria-label="Плохой ответ" title="Не так — расскажите, и агент не повторит"><ThumbsDown size={13} aria-hidden="true" /></button>
             </>}
-            {stats.length > 0 && <span className="ncore-tools-meta" title={stats.join(' · ')}>{workBrief(p.work)}</span>}
+            {copyStatus || (stats.length > 0 && <span className="ncore-tools-meta" title={stats.join(' · ')}>{workBrief(p.work)}</span>)}
           </div>
         )}
         {why !== null && (
-          <form className="ncore-why" onSubmit={(e) => { e.preventDefault(); rate(-1, why.trim()); setWhy(null); }}>
-            <input className="nx-field" value={why} autoFocus maxLength={300} placeholder="Что было не так? Агент запомнит" aria-label="Что было не так" onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setWhy(null); }} />
-            <button type="submit" className="nx-primary">Запомнить</button>
-            <button type="button" className="nx-ghost" onClick={() => { rate(-1); setWhy(null); }}>Без причины</button>
+          <form className="ncore-why" aria-busy={ratingPending} onSubmit={(e) => { e.preventDefault(); void rate(-1, why.trim()); }}>
+            <input className="nx-field" value={why} readOnly={ratingPending} autoFocus maxLength={300} placeholder="Что было не так? Агент запомнит" aria-label="Что было не так" onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && !ratingPending) setWhy(null); }} />
+            <div className="ncore-why-actions">
+              <button type="submit" className="nx-primary" disabled={ratingPending}>{ratingPending ? 'Сохраняю…' : 'Запомнить'}</button>
+              <button type="button" className="nx-ghost" disabled={ratingPending} onClick={() => void rate(-1)}>Без причины</button>
+            </div>
           </form>
         )}
       </div>
