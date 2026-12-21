@@ -1,4 +1,5 @@
 import type { LiveStart } from './live/channel';
+import type { CommentColor } from './commentColors';
 
 /** Материалы рабочего пространства: заметки, документы, таблицы, презентации. */
 
@@ -106,7 +107,9 @@ export interface VersionsState {
 }
 
 /** К чему привязан комментарий: документ — выделенный текст, таблица — ячейка листа. */
-export type CommentAnchor = { kind: 'text'; quote: string } | { kind: 'cell'; sheet: string; cell: string };
+export type CommentAnchor = { kind: 'text'; quote: string; color?: CommentColor } | { kind: 'cell'; sheet: string; cell: string; color?: CommentColor };
+/** Привязка, которую принимает создание комментария: цвет можно выбрать и без выделенного текста. */
+export type CommentAnchorInput = CommentAnchor | { color?: CommentColor };
 /** У ответа в ветке — кому он: человек и начало его сообщения (в обсуждении нескольких людей видно, кто кому отвечает). */
 export type ReplyRef = { kind: 'reply'; to: string; name: string; quote: string };
 
@@ -116,6 +119,8 @@ export interface Comment {
   parentId: string | null;
   body: string;
   anchor: CommentAnchor | ReplyRef | Record<string, never>;
+  /** Цвет комментария (жёлтый по умолчанию, если поле пустое). */
+  color?: CommentColor;
   authorId: string;
   authorName: string;
   authorAvatar: string;

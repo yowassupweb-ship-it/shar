@@ -763,7 +763,12 @@ html[data-platform="electron"] .ntd-shell > :is(.nws-cm, .ntd-cm-scrim) { animat
   position: absolute; top: 0; right: 0; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
   background: var(--accent-fill, #0a66d6); color: #fff; font-size: 10px; font-weight: var(--weight-semibold); line-height: 15px; text-align: center;
 }
-::highlight(ntd-comment) { background-color: color-mix(in srgb, #f5c518 32%, transparent); color: inherit; }
+::highlight(ntd-comment), ::highlight(ntd-comment-yellow) { background-color: color-mix(in srgb, #f5c518 32%, transparent); color: inherit; }
+::highlight(ntd-comment-blue) { background-color: color-mix(in srgb, #4da3ff 34%, transparent); color: inherit; }
+::highlight(ntd-comment-green) { background-color: color-mix(in srgb, #34c759 32%, transparent); color: inherit; }
+::highlight(ntd-comment-orange) { background-color: color-mix(in srgb, #ff9f0a 32%, transparent); color: inherit; }
+::highlight(ntd-comment-pink) { background-color: color-mix(in srgb, #ff5fa2 32%, transparent); color: inherit; }
+::highlight(ntd-comment-purple) { background-color: color-mix(in srgb, #a78bfa 34%, transparent); color: inherit; }
 
 /* «Выполненные» внутри папки или человека — своей веткой, свёрнуты; линии дерева продолжаются.
    Внутренний уровень начинается под стрелкой «Выполненных»: 8px отступа шапки + половина стрелки 13px =

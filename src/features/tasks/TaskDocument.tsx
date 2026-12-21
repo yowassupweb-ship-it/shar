@@ -233,7 +233,15 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     setCmOpen(true);
     setCmFocus((n) => n + 1);
   }, [draft]);
-  const quotes = useMemo(() => comments.open.map((t) => (t.root.anchor && 'kind' in t.root.anchor && t.root.anchor.kind === 'text' ? t.root.anchor.quote : '')).filter(Boolean), [comments.open]);
+  const quotes = useMemo(() => {
+    const out: Array<{ quote: string; color?: string }> = [];
+    for (const t of comments.open) {
+      const a = t.root.anchor;
+      if (!a || !('kind' in a) || a.kind !== 'text' || !a.quote) continue;
+      out.push({ quote: a.quote, color: t.root.color || (a as { color?: string }).color });
+    }
+    return out;
+  }, [comments.open]);
   const quoteAt = useQuoteHighlights(pageRef, quotes, `${md}${mode}${title}`);
   const jumpToQuote = (anchor: CommentAnchor) => {
     if (anchor.kind !== 'text' || !pageRef.current) return;

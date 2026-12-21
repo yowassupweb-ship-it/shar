@@ -102,24 +102,32 @@ type HighlightRegistry = { set: (name: string, h: unknown) => void; delete: (nam
 const registry = (): HighlightRegistry | null => (typeof CSS !== 'undefined' && 'highlights' in CSS ? (CSS as unknown as { highlights: HighlightRegistry }).highlights : null);
 const HighlightCtor = (): (new (...ranges: Range[]) => unknown) | null => (typeof window !== 'undefined' && 'Highlight' in window ? (window as unknown as { Highlight: new (...r: Range[]) => unknown }).Highlight : null);
 
+const COMMENT_HIGHLIGHT_COLORS = ['yellow', 'blue', 'green', 'orange', 'pink', 'purple'];
+const commentHighlightNames = () => COMMENT_HIGHLIGHT_COLORS.map((color) => `ntd-comment-${color}`);
+const colorOf = (value?: string) => (value && COMMENT_HIGHLIGHT_COLORS.includes(value) ? value : 'yellow');
+
 /**
  * Подсветка прокомментированного текста (CSS Custom Highlight API — текст и редактор не меняются). Пересчёт — после
- * правки текста, смены режима и комментариев. Возвращает функцию: какая цитата под точкой экрана (для щелчка).
+ * правки текста, смены режима и комментариев. Цвет берём у комментария: у каждого цвета своя подсветка.
+ * Возвращает функцию: какая цитата под точкой экрана (для щелчка).
  */
-export function useQuoteHighlights(root: RefObject<HTMLElement | null>, quotes: string[], version: unknown): (x: number, y: number) => string | null {
+export function useQuoteHighlights(root: RefObject<HTMLElement | null>, entries: Array<{ quote: string; color?: string }>, version: unknown): (x: number, y: number) => string | null {
   const [ranges, setRanges] = useState<Array<{ quote: string; range: Range }>>([]);
-  const key = quotes.join('\u0001');
+  const key = entries.map((entry) => `${colorOf(entry.color)}:${entry.quote}`).join('\u0001');
   useEffect(() => {
     const reg = registry();
     const Ctor = HighlightCtor();
     const compute = () => {
       const el = root.current;
       if (!el) { setRanges([]); return; }
-      const found = quotes.map((quote) => ({ quote, range: findQuote(el, quote) })).filter((x): x is { quote: string; range: Range } => Boolean(x.range));
+      const found = entries.map((entry) => ({ quote: entry.quote, color: colorOf(entry.color), range: findQuote(el, entry.quote) }))
+        .filter((x): x is { quote: string; color: string; range: Range } => Boolean(x.range));
       setRanges(found);
       if (reg && Ctor) {
-        if (found.length) reg.set('ntd-comment', new Ctor(...found.map((f) => f.range)));
-        else reg.delete('ntd-comment');
+        for (const name of commentHighlightNames()) reg.delete(name);
+        const byColor = new Map<string, Range[]>();
+        for (const item of found) byColor.set(item.color, [...(byColor.get(item.color) || []), item.range]);
+        for (const [color, list] of byColor) reg.set(`ntd-comment-${color}`, new Ctor(...list));
       }
     };
     // Текст редактора дорисовывается после рендера — считаем на следующем кадре и ещё раз чуть позже.
@@ -127,7 +135,7 @@ export function useQuoteHighlights(root: RefObject<HTMLElement | null>, quotes: 
     const b = window.setTimeout(compute, 400);
     return () => { window.cancelAnimationFrame(a); window.clearTimeout(b); };
   }, [key, version, root]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => registry()?.delete('ntd-comment'), []);
+  useEffect(() => () => { const reg = registry(); for (const name of commentHighlightNames()) reg?.delete(name); }, []);
   return useMemo(() => (x: number, y: number) => {
     for (const r of ranges) for (const rect of Array.from(r.range.getClientRects())) {
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return r.quote;

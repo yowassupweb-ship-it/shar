@@ -63,25 +63,44 @@ def _clean_reply(anchor: Any) -> dict[str, Any]:
     return {}
 
 
+COMMENT_COLORS = ("yellow", "blue", "green", "orange", "pink", "purple")
+
+
+def _clean_color(value: Any) -> str:
+    color = str(value or "").strip().lower()
+    return color if color in COMMENT_COLORS else ""
+
+
 def _clean_anchor(anchor: Any) -> dict[str, Any]:
     if not isinstance(anchor, dict):
         return {}
+    color = _clean_color(anchor.get("color"))
     kind = anchor.get("kind")
     if kind == "text":
-        return {"kind": "text", "quote": str(anchor.get("quote") or "")[:MAX_QUOTE]}
-    if kind == "cell":
+        quote = str(anchor.get("quote") or "")[:MAX_QUOTE]
+        if not quote.strip():
+            return {"color": color} if color else {}
+        out: dict[str, Any] = {"kind": "text", "quote": quote}
+    elif kind == "cell":
         cell = str(anchor.get("cell") or "").upper()[:12]
         if not cell:
-            return {}
-        return {"kind": "cell", "sheet": str(anchor.get("sheet") or "")[:60], "cell": cell}
-    return {}
+            return {"color": color} if color else {}
+        out = {"kind": "cell", "sheet": str(anchor.get("sheet") or "")[:60], "cell": cell}
+    else:
+        return {"color": color} if color else {}
+    # Цвет комментария храним в той же JSON-привязке — схему ради него не меняем.
+    if color:
+        out["color"] = color
+    return out
 
 
 def _present(row: dict[str, Any], users: dict[str, dict[str, Any]]) -> dict[str, Any]:
     author = users.get(str(row["author_id"])) or {}
     resolver = users.get(str(row.get("resolved_by") or "")) or {}
+    anchor = row["anchor"] if isinstance(row["anchor"], dict) else {}
     return {
         "id": row["id"], "parentId": row["parent_id"], "body": row["body"], "anchor": row["anchor"] or {},
+        "color": _clean_color(anchor.get("color")),
         "authorId": str(row["author_id"]), "authorName": author.get("name") or author.get("username") or "",
         "authorAvatar": author.get("avatar") or "",
         "resolved": bool(row["resolved"]), "resolvedByName": (resolver.get("name") or resolver.get("username") or "") if row["resolved"] else "",

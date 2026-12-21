@@ -5,8 +5,9 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
 import { showToast } from '@/shared/ui/Toast';
 import { myId } from '@/shared/session/session';
-import type { Comment, CommentAnchor, ReplyRef } from './types';
+import type { Comment, CommentAnchor, CommentAnchorInput, ReplyRef } from './types';
 import type { Thread, useComments } from './useComments';
+import { COMMENT_COLORS, DEFAULT_COMMENT_COLOR, commentColor, type CommentColor } from './commentColors';
 // Стили панели — здесь: панель живёт и вне «Офиса» (комментарии задач).
 import './workspace.css';
 
@@ -43,9 +44,35 @@ function AnchorChip({ anchor, onJump }: { anchor: CommentAnchor; onJump?: () => 
     : <span className="nws-cm-anchor" data-kind={anchor.kind}>{body}</span>;
 }
 
+/** Выбор цвета комментария: ряд цветных точек слева от кнопки отправки. */
+function ColorPicker({ value, onChange }: { value: CommentColor; onChange: (color: CommentColor) => void }) {
+  return (
+    <div className="nws-cm-colors" role="radiogroup" aria-label="Цвет комментария">
+      {COMMENT_COLORS.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="radio"
+          aria-checked={value === item.id}
+          aria-label={item.label}
+          title={item.label}
+          className="nws-cm-color"
+          data-color={item.id}
+          data-on={value === item.id || undefined}
+          onClick={() => onChange(item.id)}
+        >
+          {value === item.id && <Check size={11} aria-hidden="true" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Поле ввода: Ctrl/⌘+Enter отправляет, Esc отменяет. Растёт по тексту. */
-function Composer({ placeholder, submit, onCancel, autoFocus, busyLabel = 'Отправить', initial = '' }: {
+function Composer({ placeholder, submit, onCancel, autoFocus, busyLabel = 'Отправить', initial = '', color, onColorChange }: {
   placeholder: string; submit: (text: string) => Promise<void>; onCancel?: () => void; autoFocus?: boolean; busyLabel?: string; initial?: string;
+  /** Цвет нового комментария (только у верхнего уровня ветки). */
+  color?: CommentColor; onColorChange?: (color: CommentColor) => void;
 }) {
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -77,8 +104,9 @@ function Composer({ placeholder, submit, onCancel, autoFocus, busyLabel = 'От�
           if (e.key === 'Escape' && onCancel) { e.preventDefault(); onCancel(); }
         }}
       />
-      {(text.trim() || onCancel) && (
+      {(text.trim() || onCancel || onColorChange) && (
         <div className="nws-cm-composer-actions">
+          {onColorChange && <ColorPicker value={color || DEFAULT_COMMENT_COLOR} onChange={onColorChange} />}
           {onCancel && <button type="button" className="nx-ghost" onClick={onCancel}>Отмена</button>}
           <button type="button" className="nx-primary" disabled={!text.trim() || busy} onClick={() => void send()}>{busyLabel}</button>
         </div>
@@ -144,6 +172,7 @@ function ThreadCard({ thread, comments, canModerate, active, onJump, onActivate 
   const stopReply = () => { setReplying(false); setReplyTo(null); };
   const [editingId, setEditingId] = useState<string | null>(null);
   const anchor = isAnchor(root.anchor) ? root.anchor : null;
+  const color = commentColor(root.color || anchor?.color);
 
   const remove = async (comment: Comment) => {
     const isRoot = !comment.parentId;
@@ -164,7 +193,8 @@ function ThreadCard({ thread, comments, canModerate, active, onJump, onActivate 
   };
 
   return (
-    <article className="nws-cm-thread" data-thread={root.id} data-resolved={root.resolved || undefined} data-active={active || undefined} onClick={onActivate}>
+    <article className="nws-cm-thread" data-thread={root.id} data-resolved={root.resolved || undefined} data-active={active || undefined}
+      data-color={color !== DEFAULT_COMMENT_COLOR || root.color ? color : undefined} onClick={onActivate}>
       {anchor && <AnchorChip anchor={anchor} onJump={onJump ? () => onJump(anchor) : undefined} />}
       <div className="nws-cm-resolve-row">
         <Message comment={root} canModerate={canModerate} editing={editingId === root.id} onEdit={() => setEditingId(root.id)} onDelete={() => void remove(root)} onDoneEdit={finishEdit(root)} />
@@ -213,6 +243,7 @@ export function CommentsPanel({ comments, canModerate, getAnchor, onJump, onClos
   useEffect(() => { if (focusTick) newBox.current?.querySelector('textarea')?.focus(); }, [focusTick]);
   const [tab, setTab] = useState<'open' | 'resolved'>('open');
   const [anchor, setAnchor] = useState<CommentAnchor | null>(null);
+  const [newColor, setNewColor] = useState<CommentColor>(DEFAULT_COMMENT_COLOR);
   const [activeId, setActiveId] = useState<string | null>(null);
   const resolved = useMemo(() => comments.threads.filter((t) => t.root.resolved), [comments.threads]);
   const shown = tab === 'open' ? comments.open : resolved;
@@ -257,7 +288,12 @@ export function CommentsPanel({ comments, canModerate, getAnchor, onJump, onClos
             {anchor
               ? <AnchorChip anchor={anchor} />
               : <p className="nws-cm-hint">{kind === 'table' ? 'Выберите ячейку, чтобы прокомментировать её' : 'Выделите текст, чтобы прокомментировать его'}</p>}
-            <Composer placeholder="Добавить комментарий" busyLabel="Комментировать" submit={async (text) => { await comments.add(text, anchor); setTab('open'); }} />
+            <Composer placeholder="Добавить комментарий" busyLabel="Комментировать" color={newColor} onColorChange={setNewColor}
+              submit={async (text) => {
+                const input: CommentAnchorInput | null = anchor ? { ...anchor, color: newColor } : (newColor !== DEFAULT_COMMENT_COLOR ? { color: newColor } : null);
+                await comments.add(text, input);
+                setTab('open');
+              }} />
           </div>
           <div className="nx-segment nws-cm-tabs" role="tablist">
             <button type="button" role="tab" aria-selected={tab === 'open'} onClick={() => setTab('open')}>Открытые{comments.open.length ? ` · ${comments.open.length}` : ''}</button>
