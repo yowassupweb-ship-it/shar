@@ -472,7 +472,7 @@
     .nx-app[data-nav-side="true"]:not([data-nav-labels="true"]) .nx-agent-btn:hover::after {
       opacity: 1;
       visibility: visible;
-      transition-delay: 300ms, 0s;
+      transition-delay: 500ms, 0s;
     }
   }
   /* С клавиатуры ждать нечего: подсказка заменяет подпись, показываем сразу. */
