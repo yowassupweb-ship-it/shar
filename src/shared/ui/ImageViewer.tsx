@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MessageCircle, MessageSquareText, RotateCcw, RotateCw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Maximize2, MessageCircle, MessageSquareText, Minimize2, RotateCcw, RotateCw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { thumbUrl } from './media';
 import { downloadFile } from '@/shared/platform/download';
 import './imageViewerComments.css';
@@ -139,10 +139,34 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     commentDirty.current = false;
   }, [onCommentsChange, localComments]);
 
+  // Полный экран: в Shar OS разворачиваем само окно (HTML-fullscreen в окне без рамки не срабатывает),
+  // в браузере — сам просмотрщик. Закрытие просмотрщика и Esc сначала выходят из полного экрана.
+  const [full, setFull] = useState(false);
+  const leaveFull = useCallback(() => {
+    const desktop = window.sharDesktop?.windowControls?.setFullScreen;
+    if (desktop) void desktop(false).catch(() => undefined);
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    setFull(false);
+  }, []);
+  const toggleFull = useCallback(async () => {
+    const desktop = window.sharDesktop?.windowControls?.setFullScreen;
+    if (full) { leaveFull(); return; }
+    try {
+      if (desktop) { const ok = await desktop(true); setFull(Boolean(ok)); }
+      else if (rootRef.current?.requestFullscreen) { await rootRef.current.requestFullscreen(); setFull(true); }
+    } catch { setFull(false); }
+  }, [full, leaveFull]);
+  useEffect(() => {
+    const onChange = () => { if (!window.sharDesktop?.windowControls?.setFullScreen && !document.fullscreenElement) setFull(false); };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
   const close = useCallback(() => {
     commitComments();
+    leaveFull();
     onClose();
-  }, [commitComments, onClose]);
+  }, [commitComments, leaveFull, onClose]);
 
   // Отбивка действий: кнопка сама показывает, что произошло (копируется → скопировано / не вышло), а короткая плашка сверху
   // говорит словами — масштаб, скачивание. Тосты Шара поверх просмотрщика не всегда видны, поэтому ответ — здесь же.
@@ -370,8 +394,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     if (s <= 1) { v.x = 0; v.y = 0; }
     apply(animate);
     setZoomPct(Math.round(s * base.current * 100));
-    say(`${Math.round(s * base.current * 100)}%`, 900);
-  }, [apply, say]);
+  }, [apply]);
   zoomAtRef.current = zoomAt;
 
   useEffect(() => {
@@ -380,7 +403,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
       wake();
       const field = (e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]');
       if (field) return;
-      if (e.key === 'Escape') { e.preventDefault(); if (commentsOpen) toggleComments(); else close(); }
+      if (e.key === 'Escape') { e.preventDefault(); if (full) leaveFull(); else if (commentsOpen) toggleComments(); else close(); }
       else if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === '+' || e.key === '=') { const r = stageRef.current?.getBoundingClientRect(); if (r) zoomAt(view.current.scale * 1.4, r.left + r.width / 2, r.top + r.height / 2, true); }
@@ -393,7 +416,7 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [go, close, commentsOpen, toggleComments, reset, zoomAt, toggleActual, items.length, wake]);
+  }, [go, close, commentsOpen, toggleComments, reset, zoomAt, toggleActual, items.length, wake, full, leaveFull]);
 
   // Колесо — зум (без модификаторов тоже: прокручивать тут нечего).
   useEffect(() => {
@@ -533,28 +556,8 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
           {(item.name || item.author) && <b title={item.name || item.author}>{item.name || item.author}</b>}
           <span>{[item.name ? item.author : '', item.date, natural ? `${natural.w}×${natural.h}` : '', items.length > 1 ? `${index + 1} из ${items.length}` : ''].filter(Boolean).join(' · ')}</span>
         </div>
+        <button type="button" className="nxv-pct" onClick={resetAll} aria-label={`Масштаб ${zoomPct}%, вписать в экран`} title="Сбросить масштаб и поворот (0)">{zoomPct}%</button>
         <div className="nxv-actions">
-          {showComments && (
-            <button type="button" className="nxv-btn nxv-btn-comments" data-active={commentsOpen || undefined} aria-pressed={commentsOpen}
-              onClick={toggleComments} aria-label="Комментарии к фото" title={commentsOpen ? 'Свернуть комментарии' : 'Комментарии к фото'}>
-              <MessageCircle size={18} />
-              {localComments.length > 0 && <span className="nxv-btn-count">{localComments.length}</span>}
-            </button>
-          )}
-          {onJump && item.messageId && (
-            <button type="button" className="nxv-btn" onClick={() => { onJump(item.messageId!); close(); }} aria-label="Перейти к сообщению" title="Перейти к сообщению">
-              <MessageSquareText size={18} />
-            </button>
-          )}
-          {onCopy && (
-            <button type="button" className="nxv-btn" data-state={copyState === 'idle' ? undefined : copyState} disabled={copyState === 'busy'}
-              onClick={() => void copy()} aria-label="Копировать картинку"
-              title={copyState === 'ok' ? 'Скопировано' : copyState === 'fail' ? 'Не вышло — попробуйте ещё раз' : 'Копировать'}>
-              {copyState === 'ok' ? <Check size={18} /> : copyState === 'fail' ? <X size={18} /> : <Copy size={18} />}
-            </button>
-          )}
-          <button type="button" className="nxv-btn" data-state={saving ? 'busy' : undefined} disabled={saving} onClick={() => void download()} aria-label="Скачать" title={saving ? 'Скачивается…' : 'Скачать'}><Download size={18} /></button>
-          {!hideExternal && <a className="nxv-btn" href={item.url} target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал" title="Открыть оригинал"><ExternalLink size={18} /></a>}
           <button ref={closeRef} type="button" className="nxv-btn" onClick={close} aria-label="Закрыть" title="Закрыть (Esc)"><X size={20} /></button>
         </div>
       </header>
@@ -623,15 +626,57 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
         </div>
       </div>
 
-      <div className="nxv-tools" role="toolbar" aria-label="Масштаб и поворот" onPointerEnter={hold} onPointerLeave={release}>
-        <button type="button" className="nxv-tool" onClick={() => zoomCenter(1 / 1.4)} aria-label="Уменьшить" title="Уменьшить (−)"><ZoomOut size={18} /></button>
-        <button type="button" className="nxv-tool nxv-tool-pct" onClick={() => reset(true)} aria-label={`Масштаб ${zoomPct}%, вписать в экран`} title="Вписать в экран (0)">{zoomPct}%</button>
-        <button type="button" className="nxv-tool" onClick={() => zoomCenter(1.4)} aria-label="Увеличить" title="Увеличить (+)"><ZoomIn size={18} /></button>
-        <span className="nxv-tool-sep" aria-hidden="true" />
-        <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 270) % 360)} aria-label="Повернуть влево" title="Повернуть влево (R)"><RotateCcw size={18} /></button>
-        <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 90) % 360)} aria-label="Повернуть вправо" title="Повернуть вправо"><RotateCw size={18} /></button>
-        <span className="nxv-tool-sep" aria-hidden="true" />
-        <button type="button" className="nxv-tool" onClick={resetAll} aria-label="Сбросить масштаб и поворот" title="Сбросить всё"><Maximize2 size={18} /></button>
+      {/* Нижний док: панель масштаба и действий прижата к ленте превью; в шапке остаётся только крестик. */}
+      <div className="nxv-dock">
+        <div className="nxv-tools" role="toolbar" aria-label="Масштаб и действия" onPointerEnter={hold} onPointerLeave={release}>
+          <button type="button" className="nxv-tool" onClick={() => zoomCenter(1 / 1.4)} aria-label="Уменьшить" title="Уменьшить (−)"><ZoomOut size={18} /></button>
+          <button type="button" className="nxv-tool" onClick={() => zoomCenter(1.4)} aria-label="Увеличить" title="Увеличить (+)"><ZoomIn size={18} /></button>
+          <span className="nxv-tool-sep" aria-hidden="true" />
+          <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 270) % 360)} aria-label="Повернуть влево" title="Повернуть влево (R)"><RotateCcw size={18} /></button>
+          <button type="button" className="nxv-tool" disabled={commentsOpen} onClick={() => setRotation((d) => (d + 90) % 360)} aria-label="Повернуть вправо" title="Повернуть вправо"><RotateCw size={18} /></button>
+          <span className="nxv-tool-sep" aria-hidden="true" />
+          {showComments && (
+            <button type="button" className="nxv-btn nxv-btn-comments" data-active={commentsOpen || undefined} aria-pressed={commentsOpen}
+              onClick={toggleComments} aria-label="Комментарии к фото" title={commentsOpen ? 'Свернуть комментарии' : 'Комментарии к фото'}>
+              <MessageCircle size={18} />
+              {localComments.length > 0 && <span className="nxv-btn-count">{localComments.length}</span>}
+            </button>
+          )}
+          {onJump && item.messageId && (
+            <button type="button" className="nxv-btn" onClick={() => { onJump(item.messageId!); close(); }} aria-label="Перейти к сообщению" title="Перейти к сообщению">
+              <MessageSquareText size={18} />
+            </button>
+          )}
+          {onCopy && (
+            <button type="button" className="nxv-btn" data-state={copyState === 'idle' ? undefined : copyState} disabled={copyState === 'busy'}
+              onClick={() => void copy()} aria-label="Копировать картинку"
+              title={copyState === 'ok' ? 'Скопировано' : copyState === 'fail' ? 'Не вышло — попробуйте ещё раз' : 'Копировать'}>
+              {copyState === 'ok' ? <Check size={18} /> : copyState === 'fail' ? <X size={18} /> : <Copy size={18} />}
+            </button>
+          )}
+          <button type="button" className="nxv-btn" data-state={saving ? 'busy' : undefined} disabled={saving} onClick={() => void download()} aria-label="Скачать" title={saving ? 'Скачивается…' : 'Скачать'}><Download size={18} /></button>
+          {!hideExternal && <a className="nxv-btn" href={item.url} target="_blank" rel="noopener noreferrer" aria-label="Открыть оригинал" title="Открыть оригинал"><ExternalLink size={18} /></a>}
+          <span className="nxv-tool-sep" aria-hidden="true" />
+          <button type="button" className="nxv-tool" onClick={() => void toggleFull()} aria-label={full ? 'Выйти из полноэкранного режима' : 'Открыть на весь экран'} title={full ? 'Выйти из полноэкранного режима' : 'На весь экран'}>
+            {full ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+          </button>
+        </div>
+        {items.length > 1 && (
+          <div ref={stripRef} className="nxv-strip" role="tablist" aria-label="Все фото" onPointerEnter={hold} onPointerLeave={release}>
+            {items.map((it, i) => (
+              <button
+                key={`${it.url}-${i}`}
+                type="button"
+                className="nxv-thumb"
+                aria-current={i === index ? 'true' : undefined}
+                onClick={() => setIndex(i)}
+                aria-label={`Фото ${i + 1}`}
+              >
+                <img src={thumbUrl(it.url, 64)} alt="" loading="lazy" draggable={false} />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {commentsOpen && (
@@ -672,21 +717,6 @@ export default function ImageViewer({ items, start, onClose, onJump, onCopy, com
         <>
           <button type="button" className="nxv-nav" data-dir="prev" disabled={index === 0} onPointerEnter={hold} onPointerLeave={release} onClick={() => go(-1)} aria-label="Предыдущее фото"><ChevronLeft size={26} /></button>
           <button type="button" className="nxv-nav" data-dir="next" disabled={index === items.length - 1} onPointerEnter={hold} onPointerLeave={release} onClick={() => go(1)} aria-label="Следующее фото"><ChevronRight size={26} /></button>
-          {/* Лента — полоски (текущее фото — длиннее); наведение раскрывает миниатюры. */}
-          <div ref={stripRef} className="nxv-strip" role="tablist" aria-label="Все фото" onPointerEnter={hold} onPointerLeave={release}>
-            {items.map((it, i) => (
-              <button
-                key={`${it.url}-${i}`}
-                type="button"
-                className="nxv-thumb"
-                aria-current={i === index ? 'true' : undefined}
-                onClick={() => setIndex(i)}
-                aria-label={`Фото ${i + 1}`}
-              >
-                <img src={thumbUrl(it.url, 64)} alt="" loading="lazy" draggable={false} />
-              </button>
-            ))}
-          </div>
         </>
       )}
     </div>,

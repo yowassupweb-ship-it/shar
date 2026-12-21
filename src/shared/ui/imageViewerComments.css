@@ -172,3 +172,55 @@
     max-height: 56vh;
   }
 }
+
+/* Нижний док просмотрщика: панель масштаба и действий прижата к ленте превью, а не висит посередине.
+   Лента при наведении раскрывается вверх и сама поднимает панель. */
+.nxv-dock {
+  grid-row: 3;
+  grid-column: 1;
+  align-self: end;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  pointer-events: none;
+}
+.nxv-dock > * { pointer-events: auto; }
+.nxv-dock .nxv-tools {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  align-self: center;
+  z-index: 1;
+  transform: none;
+}
+.nxv-dock .nxv-strip { padding-top: 10px; }
+.nxv-dock .nxv-tools .nxv-btn { width: 36px; height: 36px; }
+.nxv-dock:not(:has(.nxv-strip)) { padding-bottom: calc(16px + var(--nx-safe-bottom, 0px)); }
+
+/* Процент увеличения — в шапке по центру; щелчок сбрасывает масштаб и поворот. */
+.nxv-pct {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 56px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / .35);
+  color: var(--on-media);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+@media (hover: hover) { .nxv-pct:hover { background: rgb(255 255 255 / .16); } }
+.nxv-pct:focus-visible { outline: 2px solid var(--accent-color, #4da3ff); outline-offset: 2px; }
+@media (max-width: 759.98px) {
+  .nxv-pct { position: static; transform: none; margin-left: auto; background: none; }
+}
