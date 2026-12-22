@@ -106,8 +106,8 @@ export const workspaceApi = {
 
   shares: (id: string) => call<SharesState>(`/api/workspace/items/${enc(id)}/shares`),
   /** Выдать (или забрать, role = null) доступ человеку либо целому отделу. */
-  setShare: (id: string, target: { userId: string } | { departmentId: string }, role: 'view' | 'edit' | null) =>
-    call<SharesState>(`/api/workspace/items/${enc(id)}/shares`, { method: 'PUT', json: { ...target, role } }),
+  setShare: (id: string, target: { userId: string } | { departmentId: string }, role: 'view' | 'edit' | null, deliverDm = false) =>
+    call<SharesState>(`/api/workspace/items/${enc(id)}/shares`, { method: 'PUT', json: { ...target, role, ...(deliverDm ? { deliverDm: true } : {}) } }),
   links: (id: string) => call<{ links: LinkEntry[] }>(`/api/workspace/items/${enc(id)}/links`).then((r) => r.links),
   createLink: (id: string, mode: 'view' | 'edit', regenerate = false) =>
     call<{ link: LinkEntry; links: LinkEntry[] }>(`/api/workspace/items/${enc(id)}/links`, { method: 'POST', json: { mode, regenerate } }),

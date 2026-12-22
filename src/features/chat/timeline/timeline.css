@@ -2307,6 +2307,7 @@ button.cxm-status { cursor: pointer; }
 .cxm-notice[data-kind="post"] { --kind: var(--note-cyan); }
 .cxm-notice[data-kind="chat"] { --kind: var(--note-blue); }
 .cxm-notice[data-kind="file"] { --kind: var(--note-yellow); }
+.cxm-notice[data-kind="office"] { --kind: var(--note-blue); }
 .cxm-notice[data-kind="manager"] { --kind: var(--note-red); }
 .cxm-notice-icon {
   display: grid;

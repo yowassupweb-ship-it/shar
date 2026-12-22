@@ -80,7 +80,7 @@ def send_notification_endpoint(user_id: str, notification_data: dict, me: Identi
     return send_notification_message(user_id, notification_data)
 
 
-def send_notification_message(user_id: str, notification_data: dict, *, message_id: str | None = None):
+def send_notification_message(user_id: str, notification_data: dict, *, message_id: str | None = None, push: bool = True):
     """Отправить уведомление в чат уведомлений пользователя (для кода сервера)."""
     
     # Получаем или создаем чат уведомлений
@@ -187,7 +187,7 @@ def send_notification_message(user_id: str, notification_data: dict, *, message_
     # вкладка может держать живой сокет. Браузер/SW гасит пуш, если окно в фокусе.
     # Человек сейчас работает в Шаре — открытый Шар покажет уведомление сам, телефон не трогаем (push/activity.py).
     try:
-        if not push_activity.is_active(str(user_id)):
+        if push and not push_activity.is_active(str(user_id)):
             push_activity.mark_pushed(str(user_id), str(notifications_chat['id']))
             push_service.notify(
                 [str(user_id)],

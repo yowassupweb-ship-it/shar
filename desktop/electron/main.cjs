@@ -594,6 +594,9 @@ async function connectMainRealtime() {
       // и она опаздывала или теряла сообщения (карточка уже показана, а в ленте
       // пусто). Отдаём событие странице отсюда: повтор по тому же id она отсеивает.
       if (mainWindowRef && !mainWindowRef.isDestroyed()) mainWindowRef.webContents.send('realtime:event', event);
+      // Дублирующая запись в «Уведомлениях» (выдача доступа и т.п.) не показывает вторую карточку:
+      // основное системное уведомление приходит в личный чат.
+      if (message?.metadata?.silentNative === true) return;
       const authorId = String(message.authorId || message.author_id || '');
       // Свои сообщения карточкой не показываем — кроме системных уведомлений
       // (напоминание о событии и т.п.): они записываются от имени самого человека.

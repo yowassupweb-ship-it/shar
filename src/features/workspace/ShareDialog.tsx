@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Building2, Check, Copy, Link2, RefreshCw, X } from 'lucide-react';
-import { createChat, sendText } from '@/features/chat';
-import { absolute, links as routeLinks } from '@/shared/navigation/routes';
 import { Group, Row } from '@/shared/ui/controls';
 import { askConfirm, Sheet } from '@/shared/ui/overlay';
 import { Select } from '@/shared/ui/Select';
@@ -107,16 +105,16 @@ export function ShareDialog({ item, onClose, onChanged }: {
 
   async function setShare(userId: string, next: 'view' | 'edit' | null) {
     setError('');
-    try { applyShares(await workspaceApi.setShare(item.id, { userId }, next)); } catch (cause) { fail(cause); }
+    try { applyShares(await workspaceApi.setShare(item.id, { userId }, next, true)); } catch (cause) { fail(cause); }
   }
 
   async function setDeptShare(departmentId: string, next: 'view' | 'edit' | null) {
     setError('');
-    try { applyShares(await workspaceApi.setShare(item.id, { departmentId }, next)); } catch (cause) { fail(cause); }
+    try { applyShares(await workspaceApi.setShare(item.id, { departmentId }, next, true)); } catch (cause) { fail(cause); }
   }
 
-  /** Выдать доступ сразу нескольким. Человеку — ещё и ссылку одним сообщением в личный чат; отделу чат не пишем:
-   *  материал просто появляется у всех его сотрудников в «Офисе» (и приходит уведомление). */
+  /** Выдать доступ сразу нескольким. Личное сообщение со ссылкой и карточку в «Уведомления»
+   *  каждому получателю отправляет сервер — и человеку, и всем сотрудникам отдела. */
   async function giveMany(targets: PickTarget[], giveRole: string): Promise<boolean> {
     const role = giveRole as 'view' | 'edit';
     setBusy('send');
@@ -125,15 +123,11 @@ export function ShareDialog({ item, onClose, onChanged }: {
     try {
       for (const target of targets) {
         if (target.kind === 'department') {
-          applyShares(await workspaceApi.setShare(item.id, { departmentId: target.id }, role));
+          applyShares(await workspaceApi.setShare(item.id, { departmentId: target.id }, role, true));
         } else {
           // При «Все в Шаре» с правкой отдельное разрешение не нужно; в остальных случаях выдаём выбранное.
           const covered = level === 'all' && (mode === 'edit' || role === 'view');
-          if (!covered) applyShares(await workspaceApi.setShare(item.id, { userId: target.id }, role));
-          const chatId = await createChat([target.id]);
-          if (!chatId) throw new Error('Не удалось открыть чат — нет связи с сервером');
-          sendText(chatId, `Поделился с вами: «${item.title || info.untitled}»
-${absolute(routeLinks.office(item.kind, item.id))}`);
+          if (!covered) applyShares(await workspaceApi.setShare(item.id, { userId: target.id }, role, true));
         }
         done.push(target.name);
       }
@@ -168,7 +162,7 @@ ${absolute(routeLinks.office(item.kind, item.id))}`);
                 Ссылки и «Все в Шаре» настраивает владелец.
               </p>
             )}
-            <Group title="Дать доступ" note="Человеку — дадим доступ и пришлём ссылку в личный чат. Отделу — материал сразу появится у всех его сотрудников в «Офисе».">
+            <Group title="Дать доступ" note="Каждому получателю придёт сообщение со ссылкой в личный чат и уведомление; отделу — всем его сотрудникам.">
               <PeoplePicker
                 excludeUsers={shares.map((s) => s.userId)}
                 excludeDepartments={deptShares.map((d) => d.departmentId)}

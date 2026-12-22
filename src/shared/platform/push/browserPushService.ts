@@ -420,6 +420,9 @@ export class BrowserPushService {
 
     const messageId = String(msg.id || msg.messageId || '').trim();
     if (!chatId || !messageId) return; // без id дедупликация невозможна — оставим опросу
+    // Дублирующая запись в «Уведомлениях» (например, о выдаче доступа) не должна
+    // показывать вторую системную карточку — основное уведомление приходит в личку.
+    if (asRecord(msg.metadata).silentNative === true) return;
 
     // The durable main-process channel owns native message cards in Electron.
     if (this.mainRealtimeHandlesMessages && isElectronRuntime()) return;

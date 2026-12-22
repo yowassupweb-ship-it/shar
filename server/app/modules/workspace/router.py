@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from app.core.db import db
 from app.core.security import Identity, current_identity
 from app.modules.workspace import comments as cm
-from app.modules.workspace import live, store, table_repair
+from app.modules.workspace import live, notify as share_notify, store, table_repair
 from app.modules.workspace.store import WorkspaceError, ACCESS_LEVELS, ACCESS_MODES, KINDS
 
 router = APIRouter()
@@ -76,6 +76,9 @@ class ShareBody(BaseModel):
     userId: Optional[str] = None
     departmentId: Optional[str] = None
     role: Optional[Literal["view", "edit"]] = None
+    # Новый интерфейс сам не пишет личное сообщение (это делает сервер). Старые клиенты
+    # присылают запрос без флага и после ответа шлют сообщение сами — им не дублируем.
+    deliverDm: bool = False
 
 
 class PresenceBody(BaseModel):
@@ -380,6 +383,10 @@ def patch_item(item_id: str, body: ItemPatch, me: Identity = Depends(current_ide
             reason = "shared" if fresh["access_level"] == "all" and "accessLevel" in fields else "changed"
             everyone = store.audience(fresh) | (store.audience({**fresh, "access_level": "all"}) if fresh["access_level"] != "all" and "accessLevel" in fields else set())
             store.announce(everyone, fresh, reason, actor=me.user_id, exclude=me.user_id)
+            if ("accessLevel" in fields and row.get("access_level") != "all" and fresh["access_level"] == "all"
+                    and not fresh.get("is_template")):
+                all_users = {str(u["id"]) for u in (db.get_users() or []) if isinstance(u, dict) and u.get("id") and not u.get("is_disabled")}
+                share_notify.notify_share(fresh, all_users, actor=me.user_id, role=fresh.get("access_mode") or "view", dm=True)
         return {"item": store.present(store.get_row(item_id, full=False), me.user_id)}
     except WorkspaceError as exc:
         raise _raise(exc) from exc
@@ -527,6 +534,8 @@ def set_share(item_id: str, body: ShareBody, me: Identity = Depends(current_iden
             raise HTTPException(status_code=404, detail="Отдел не найден")
         affected = store.dept_members([body.departmentId])
         table, column, key = "workspace_item_dept_shares", "department_id", body.departmentId
+    old = db.conn.fetch_one(f"SELECT role FROM {table} WHERE item_id = %s AND {column} = %s", (int(item_id), key))
+    old_role = old["role"] if old else None
     if body.role is None:
         db.conn.execute_query(f"DELETE FROM {table} WHERE item_id = %s AND {column} = %s", (int(item_id), key))
     else:
@@ -538,6 +547,11 @@ def set_share(item_id: str, body: ShareBody, me: Identity = Depends(current_iden
     live.forget_access(item_id)
     # Человек (или весь отдел) получает материал в свой список сразу, без обновления страницы.
     store.announce(affected, row, "shared" if body.role else "changed", actor=me.user_id, exclude=me.user_id)
+    # Новая выдача (или повышение прав) — карточкой в «Уведомления»; личное сообщение шлёт
+    # новый интерфейс через deliverDm, отделу — всегда (старые клиенты ему личку не писали).
+    if body.role and body.role != old_role:
+        share_notify.notify_share(row, affected, actor=me.user_id, role=body.role,
+                                  dm=bool(body.deliverDm or body.departmentId))
     return _shares_payload(item_id)
 
 

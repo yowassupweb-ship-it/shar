@@ -54,7 +54,7 @@ def item_access(access, args: dict[str, Any]) -> dict[str, Any]:
         return _call(office.list_shares, item_id, access.me)
     role = _role(args, {"view", "edit"})
     kind, recipient = _recipient(args)
-    body = office.ShareBody(**({"userId": recipient} if kind == "user" else {"departmentId": recipient}), role=role)
+    body = office.ShareBody(**({"userId": recipient} if kind == "user" else {"departmentId": recipient}), role=role, deliverDm=True)
     return _call(office.set_share, item_id, body, access.me)
 
 

@@ -251,6 +251,11 @@ def test_department_access_and_instant_delivery(users, admin, anna, boris, clara
     assert got["role"] == "view" and not got["canEdit"]
     # подраздел входит в отдел
     assert clara.get(url).status_code == 200
+    # каждому сотруднику отдела — личное сообщение со ссылкой и карточка в «Уведомлениях»
+    for client, uid in ((boris, users.ids["boris"]), (clara, users.ids["clara"])):
+        dm, note = _share_messages(client, item, uid, users.ids["anna"])
+        assert dm and f"/office?kind=document&id={item['id']}" in dm["content"]
+        assert note and item["title"] in note["content"] and note["metadata"]["linkedOfficeId"] == str(item["id"])
     # поимённая правка сильнее чтения отдела
     anna.put(f"{url}/shares", json={"userId": users.ids["boris"], "role": "edit"})
     assert boris.get(url).json()["item"]["canEdit"]
@@ -267,6 +272,47 @@ def test_department_access_and_instant_delivery(users, admin, anna, boris, clara
     assert anna.put(f"{url}/shares", json={"role": "view"}).status_code == 400
     assert anna.put(f"{url}/shares", json={"departmentId": "нет-такого", "role": "view"}).status_code == 404
     assert boris.put(f"{url}/shares", json={"departmentId": parent, "role": "view"}).status_code == 404
+
+
+def _share_messages(client, item, uid, actor_id):
+    """Личное сообщение со ссылкой и карточка в «Уведомлениях» для получателя."""
+    link = f"/office?kind={item['kind']}&id={item['id']}"
+    dm = None
+    for chat in client.get("/api/chats").json():
+        if chat.get("isGroup") or chat.get("isNotificationsChat") or chat.get("isSystemChat"):
+            continue
+        participants = {str(x) for x in (chat.get("participantIds") or [])}
+        if actor_id not in participants or str(uid) not in participants:
+            continue
+        msgs = client.get(f"/api/chats/{chat['id']}/messages", params={"limit": 100}).json()["messages"]
+        dm = next((m for m in msgs if link in (m.get("content") or "")), None)
+        if dm:
+            break
+    note_chat = client.get(f"/api/chats/notifications/{uid}").json()
+    notes = client.get(f"/api/chats/{note_chat['id']}/messages", params={"limit": 100}).json()["messages"]
+    note = next((m for m in notes if m.get("notificationType") == "office_access"
+                 and str((m.get("metadata") or {}).get("linkedOfficeId")) == str(item["id"])), None)
+    return dm, note
+
+
+def test_share_sends_dm_and_notification(anna, boris, users):
+    """Выдача доступа человеку: сервер сам пишет в личку и дублирует карточку в «Уведомления»."""
+    item = _create(anna, "document", title="Правила для менеджеров", content=DOC)
+    url = f"/api/workspace/items/{item['id']}/shares"
+    assert anna.put(url, json={"userId": users.ids["boris"], "role": "edit", "deliverDm": True}).status_code == 200
+    dm, note = _share_messages(boris, item, users.ids["boris"], users.ids["anna"])
+    assert dm and item["title"] in dm["content"] and f"/office?kind=document&id={item['id']}" in dm["content"]
+    assert note and item["title"] in note["content"]
+    assert note["metadata"]["linkedOfficeKind"] == "document" and note["metadata"]["silentNative"] is True
+    # Повторная выдача того же права не плодит уведомления.
+    assert anna.put(url, json={"userId": users.ids["boris"], "role": "edit", "deliverDm": True}).status_code == 200
+    again, note_again = _share_messages(boris, item, users.ids["boris"], users.ids["anna"])
+    assert again["id"] == dm["id"] and note_again["id"] == note["id"]
+    # Старый клиент сам пишет личное сообщение (без deliverDm) — сервер его не дублирует, но карточку кладёт.
+    legacy = _create(anna, "note", title="Старая выдача", content="текст")
+    assert anna.put(f"/api/workspace/items/{legacy['id']}/shares", json={"userId": users.ids["boris"], "role": "view"}).status_code == 200
+    legacy_dm, legacy_note = _share_messages(boris, legacy, users.ids["boris"], users.ids["anna"])
+    assert legacy_dm is None and legacy_note is not None
 
 
 def test_version_history_and_restore(anna, boris, users):

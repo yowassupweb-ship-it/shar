@@ -465,7 +465,15 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   post_updated: 'Обновление публикации',
   post_status_changed: 'Статус публикации',
   post_new_comment: 'Комментарий к публикации',
+  office_access: 'Доступ в Офисе',
   info: 'Уведомление',
+};
+
+const OFFICE_ACTION: Record<string, string> = {
+  note: 'Открыть заметку',
+  document: 'Открыть документ',
+  table: 'Открыть таблицу',
+  presentation: 'Открыть презентацию',
 };
 
 type AnyMeta = Record<string, unknown>;
@@ -481,6 +489,8 @@ export function notificationInfo(m: Message) {
   const folderId = str(md.linkedFolderId || md.folderId);
   const leadId = str(md.linkedLeadId);
   const supportTicketId = str(md.linkedSupportTicketId);
+  const officeId = str(md.linkedOfficeId || md.officeId);
+  const officeKind = str(md.linkedOfficeKind || md.officeKind);
   const actionUrl = str(md.actionUrl).trim();
   const type = str(m.notificationType).trim().toLowerCase();
   const manager = str(md.source) === 'manager';
@@ -495,14 +505,15 @@ export function notificationInfo(m: Message) {
   // Событие открывается здесь же, в редакторе календаря, — без ухода со страницы.
   else if (eventId) action = { label: 'Открыть событие', icon: <SectionGlyph id="calendar" size={14} />, run: () => { void openEventById(eventId); } };
   else if (chatId) action = { label: 'Открыть чат', icon: <ArrowRight size={14} />, run: go(links.chat(chatId)) };
+  else if (officeId) action = { label: OFFICE_ACTION[officeKind] || 'Открыть в Офисе', icon: <FileText size={14} />, run: go(links.office(officeKind || undefined, officeId)) };
   else if (fileId) action = { label: 'Открыть файл', icon: <FileIcon size={14} />, run: go(links.file(fileId)) };
   else if (folderId) action = { label: 'Открыть папку', icon: <FolderOpen size={14} />, run: go(links.folder(folderId)) };
 
-  const icon = taskId ? <SectionGlyph id="tasks" size={14} /> : eventId ? <SectionGlyph id="calendar" size={14} /> : <BellIcon size={14} />;
+  const icon = officeId ? <FileText size={14} /> : taskId ? <SectionGlyph id="tasks" size={14} /> : eventId ? <SectionGlyph id="calendar" size={14} /> : <BellIcon size={14} />;
   // Вид — для значка и его цвета в карточке (NoticeCard).
   const kind: NoticeKind = manager ? 'manager'
     : type.includes('comment') || type === 'mention' ? 'comment'
-      : taskId ? 'task' : eventId ? 'event' : postId ? 'post' : chatId ? 'chat' : fileId || folderId ? 'file' : 'info';
+      : officeId ? 'office' : taskId ? 'task' : eventId ? 'event' : postId ? 'post' : chatId ? 'chat' : fileId || folderId ? 'file' : 'info';
   const typeLabel = label || (type === 'event_reminder' ? 'Напоминание' : KIND_LABEL[kind]);
   return {
     label, icon, action, kind, typeLabel,
@@ -510,10 +521,10 @@ export function notificationInfo(m: Message) {
   };
 }
 
-export type NoticeKind = 'event' | 'task' | 'comment' | 'post' | 'chat' | 'file' | 'manager' | 'info';
+export type NoticeKind = 'event' | 'task' | 'comment' | 'post' | 'chat' | 'file' | 'office' | 'manager' | 'info';
 const KIND_LABEL: Record<NoticeKind, string> = {
   event: 'Событие', task: 'Задача', comment: 'Комментарий', post: 'Публикация', chat: 'Чат', file: 'Файл',
-  manager: 'Колокольчик', info: 'Уведомление',
+  office: 'Документ', manager: 'Колокольчик', info: 'Уведомление',
 };
 const KIND_ICON: Record<NoticeKind, ComponentType<{ size?: number }>> = {
   event: (p) => <SectionGlyph id="calendar" {...p} />,
@@ -522,6 +533,7 @@ const KIND_ICON: Record<NoticeKind, ComponentType<{ size?: number }>> = {
   post: FileText,
   chat: MessageSquare,
   file: FolderOpen,
+  office: FileText,
   manager: BellIcon,
   info: BellIcon,
 };
