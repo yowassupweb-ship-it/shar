@@ -503,6 +503,7 @@ export const MessageRow = memo(function MessageRow({
       data-grouped-prev={groupedPrev ? 'true' : undefined}
       data-grouped-next={groupedNext ? 'true' : undefined}
       data-notice={notification ? 'true' : undefined}
+      data-meeting-notice={meeting && notificationsView ? 'true' : undefined}
       data-status={m._status}
       data-media={p.mediaOnly ? 'true' : undefined}
       data-leaving={(m as { _leaving?: boolean })._leaving ? 'true' : undefined}
@@ -530,7 +531,7 @@ export const MessageRow = memo(function MessageRow({
           {tail && <Tail />}
         </div>
         {!mine && !inBubbleReactions && <Reactions m={m} ctx={ctx} />}
-        {!mine && !ctx.mobile && !notification && (
+        {!mine && !ctx.mobile && !notification && !(meeting && notificationsView) && (
           <span className="cxm-hover-cluster">
             <button type="button" className="cxm-reply-btn" tabIndex={-1} onClick={(e) => { e.stopPropagation(); ctx.onReply(m); }} aria-label="Ответить">
               <CornerUpLeft size={13} strokeWidth={2.2} />
