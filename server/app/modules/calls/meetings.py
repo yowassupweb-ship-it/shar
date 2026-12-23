@@ -219,6 +219,21 @@ def _meeting_link(token: str, origin: Optional[str]) -> str:
     return f"{base}{path}" if base else path
 
 
+def _meeting_invite_chat_ok(chat_id: str) -> bool:
+    """Приглашение на звонок не шлём в служебные чаты («Уведомления», «Избранное», системные)."""
+    try:
+        from app.core.db import db
+
+        chat = db.get_chat(chat_id) or {}
+    except Exception:  # noqa: BLE001 — при сбое проверки не ломаем создание встречи
+        return True
+    return not (
+        chat.get("is_notifications_chat")
+        or chat.get("is_system_chat")
+        or chat.get("is_favorites_chat")
+    )
+
+
 def _meeting_invite_message(meeting: Dict[str, Any], origin: Optional[str]) -> tuple[str, Dict[str, Any]]:
     """Текст и метаданные сообщения-приглашения: карточка в чате + запасная ссылка в тексте."""
     token = str(meeting.get("token") or "")
@@ -370,6 +385,10 @@ def create_meeting(body: MeetingCreate, background_tasks: BackgroundTasks, me: I
         from app.modules.chats.access import require_member
 
         require_member(chat_id, me)
+        # В «Уведомления» и прочие служебные чаты приглашение не отправляем:
+        # встреча всё равно создаётся, просто без карточки в этом чате.
+        if not _meeting_invite_chat_ok(chat_id):
+            chat_id = None
     token = secrets.token_urlsafe(18)
     now = _now_ms()
     meeting = {
@@ -415,6 +434,8 @@ def invite_meeting(token: str, body: MeetingInvite, background_tasks: Background
     from app.modules.chats.access import require_member
 
     require_member(chat_id, me)
+    if not _meeting_invite_chat_ok(chat_id):
+        raise HTTPException(status_code=400, detail="В этот чат нельзя отправить приглашение на звонок")
     invite = _post_meeting_invite(meeting, chat_id, me, background_tasks, body.origin)
     logger.info("[meetings] invite %s to chat %s by %s", token[:8], chat_id[:8], me.user_id)
     return {"ok": True, **invite}

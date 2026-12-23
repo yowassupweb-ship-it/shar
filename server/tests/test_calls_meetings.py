@@ -193,6 +193,27 @@ def test_meeting_from_chat_sends_invite_and_guest_can_join(users, anna, boris, c
     assert guest.json()["participant"]["guest"] is True
 
 
+def test_meeting_invite_not_sent_to_notifications_chat(users, anna):
+    notif = anna.get(f"/api/chats/notifications/{users.ids['anna']}")
+    assert notif.status_code == 200, notif.text
+    notif_id = notif.json()["id"]
+    assert notif_id.startswith("notifications-")
+
+    # Создание встречи с «Уведомлениями» не падает и не кладёт туда приглашение.
+    created = anna.post("/api/calls/meetings", json={"title": "Планёрка", "chatId": notif_id})
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert not body.get("invite")
+    messages = anna.get(f"/api/chats/{notif_id}/messages").json()["messages"]
+    assert not any((m.get("metadata") or {}).get("meeting") for m in messages)
+
+    # Явное приглашение в служебный чат отклоняется с понятной ошибкой.
+    token = body["token"]
+    anna.post(f"/api/public/calls/{token}/join", json={"name": ""})
+    bad = anna.post(f"/api/calls/meetings/{token}/invite", json={"chatId": notif_id, "origin": "https://shar.example"})
+    assert bad.status_code == 400 and "приглашение" in bad.json()["detail"]
+
+
 def test_meeting_invite_requires_meeting_participant_and_chat_membership(users, anna, boris, clara, client):
     token = anna.post("/api/calls/meetings", json={"title": "Звонок"}).json()["token"]
     assert client.post(f"/api/calls/meetings/{token}/invite", json={"chatId": "any"}).status_code == 401

@@ -29,7 +29,10 @@ export default function NewMeetingSheet({
   const users = useChatStore((s) => s.users);
   const activeChatId = useChatStore((s) => s.activeChatId);
   const presetChatId = chatId ?? activeChatId ?? '';
-  const presetChat = presetChatId ? chats[presetChatId] : undefined;
+  // «Уведомления» и чаты заявок — служебные: не подставляем их ни как чат для
+  // приглашения, ни как название звонка (иначе приглашение падало в уведомления).
+  const presetRaw = presetChatId ? chats[presetChatId] : undefined;
+  const presetChat = presetRaw && !isNotifications(presetRaw) && !isRequestChat(presetRaw) ? presetRaw : undefined;
   const [inviteChatId, setInviteChatId] = useState(presetChat ? presetChatId : '');
   const [title, setTitle] = useState(() => (presetChat ? chatTitle(presetChat, me, users) : 'Встреча'));
   const [busy, setBusy] = useState(false);

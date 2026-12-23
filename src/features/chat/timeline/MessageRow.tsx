@@ -274,11 +274,14 @@ export const MessageRow = memo(function MessageRow({
     );
   }
 
-  const notification = ctx.notificationsChat || Boolean(m.isSystemMessage);
-  const mine = String(m.authorId) === ctx.myId && !notification;
+  const meeting = meetingInviteOf(md);
+  const notificationsView = ctx.notificationsChat || Boolean(m.isSystemMessage);
+  // Приглашение на звонок в «Уведомлениях» — полноценная карточка с кнопкой
+  // «Присоединиться», а не NoticeCard поверх неё (раньше рисовалось дважды).
+  const notification = notificationsView && !meeting;
+  const mine = String(m.authorId) === ctx.myId && !notificationsView;
   const author = ctx.users[String(m.authorId)];
   const p = classify(m);
-  const meeting = meetingInviteOf(md);
   // Карточка из внешней системы (заявка с сайта, сообщение из соцсети): автор — источник `integration:*`, а не сотрудник.
   const cardKind = (md.card as { kind?: string } | undefined)?.kind;
   const card = cardKind === 'lead' || cardKind === 'social' ? md.card as Record<string, unknown> : null;
