@@ -43,6 +43,22 @@
   width: 28px;
   min-height: 28px;
 }
+/* Пока низ пузыря за полем ввода, аватар остаётся над скрепкой.
+   Границы строки не дают ему уехать к чужому сообщению. */
+.cxv-body .cxm-avatar-col:not(:empty) {
+  position: sticky;
+  bottom: calc(var(--composer-h) + var(--space-1));
+}
+.cxm-sender { position: relative; }
+.cxm-sender-rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.cxm-sender-rail .cxm-avatar-btn { pointer-events: auto; }
+.cxm-list[data-selecting] .cxm-sender-rail { left: calc(22px + var(--space-2)); }
 .cxm-avatar-btn {
   display: grid;
   padding: 0;

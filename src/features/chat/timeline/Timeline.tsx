@@ -28,7 +28,7 @@ import {
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import ForwardSheet from '../ForwardSheet';
 import { readerName } from './content';
-import { MessageRow, type RowCtx } from './MessageRow';
+import { MessageRow, sameSender, SenderAvatar, type RowCtx } from './MessageRow';
 import { Spinner } from '@/shared/ui/Spinner';
 import { ReactionPicker } from './ReactionPicker';
 import { QuickReactions } from './QuickReactions';
@@ -849,6 +849,7 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
     // поверх неё.
     const days: ReactNode[] = [];
     let out: ReactNode[] = [];
+    let senderRows: ReactNode[] = [];
     let dayStart = '';
     const closeDay = () => {
       if (out.length) days.push(<section key={`g${dayStart}`} className="cxm-daygroup">{out}</section>);
@@ -879,18 +880,36 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
         }
       }
       const fresh = (freshUntil.current.get(m._key) || 0) > Date.now();
-      out.push(
+      // Один аватар у всей серии, даже если первое фото выше экрана.
+      // Границы берём внутри окна: его последнее сообщение тоже должно иметь аватар.
+      const continues = !notificationsChat && String(m.authorId) !== myId
+        && (isGroup || String(m.authorId).startsWith('integration:')) && sameSender(m, msgs[i + 1]);
+      const row = (
         <MessageRow
           key={m._key}
           m={m}
+          sharedAvatar={continues || senderRows.length > 0}
           searchCurrent={String(m.id) === currentMatch}
           prev={prev}
           next={next}
           reply={m.replyToId ? thread.byId[m.replyToId] : undefined}
           enter={fresh}
           ctx={ctx}
-        />,
+        />
       );
+      if (continues) senderRows.push(row);
+      else if (senderRows.length) {
+        out.push(
+          <div className="cxm-sender" key={msgs[i - senderRows.length]._key}>
+            {senderRows}
+            {row}
+            <div className="cxm-sender-rail">
+              <span className="cxm-avatar-col"><SenderAvatar m={m} ctx={ctx} /></span>
+            </div>
+          </div>,
+        );
+        senderRows = [];
+      } else out.push(row);
       if (lastReadOwn && m === lastReadOwn) {
         out.push(<ReadStatus key={`r${m._key}`} m={m} reads={reads} users={users} onOpen={() => setReadersOf(String(m.id))} />);
       }
@@ -902,7 +921,7 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
     });
     closeDay();
     return days;
-  }, [thread, shownIds, range, history, myId, notificationsChat, reads, users, ctx, currentMatch]);
+  }, [thread, shownIds, range, history, myId, notificationsChat, isGroup, reads, users, ctx, currentMatch]);
 
   let content: ReactNode;
   if (!thread.ids.length && (thread.phase === 'loading' || thread.phase === 'idle')) {

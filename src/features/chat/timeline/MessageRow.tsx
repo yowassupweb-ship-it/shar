@@ -1,6 +1,6 @@
 import { Component, memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, Check, CornerUpLeft, Forward, Globe } from 'lucide-react';
+import { Check, CornerUpLeft, Forward, Globe } from 'lucide-react';
 import type { Message, MessageReactions, User } from '@/shared/types/chat';
 import LinkPreview from '@/features/chat/bubbles/LinkPreview';
 import StickerBubble from '@/features/chat/bubbles/StickerBubble';
@@ -11,7 +11,7 @@ import { SocialCard, type SocialCardData } from '@/features/social';
 import { getAppleEmojiUrl } from '@/shared/emoji/appleEmoji';
 import { renderTextWithEmoji } from '@/shared/emoji/emojiText';
 import { Avatar } from '@/shared/ui/Avatar';
-import { formatTime, tintFor } from '@/shared/ui/format';
+import { dayKey, formatTime, tintFor } from '@/shared/ui/format';
 import { previewText, type Msg } from '../store';
 import { animateReactions, measureReactions, motion, takeSendOrigin, type ReactionLayout } from '../motion/chatMotion';
 import {
@@ -201,11 +201,41 @@ class MessageLine extends Component<LineProps, object, ReactionLayout | null> {
   }
 }
 
+export function sameSender(m: Msg, other?: Msg) {
+  return Boolean(other && String(other.authorId) === String(m.authorId)
+    && !m.isSystemMessage && !other.isSystemMessage
+    && m.notificationType?.toLowerCase() !== 'call' && other.notificationType?.toLowerCase() !== 'call'
+    && Math.abs(Date.parse(other.createdAt) - Date.parse(m.createdAt)) < 5 * 60_000
+    && dayKey(other.createdAt) === dayKey(m.createdAt));
+}
+
+export function SenderAvatar({ m, ctx }: { m: Msg; ctx: RowCtx }) {
+  if (String(m.authorId).startsWith('integration:')) {
+    return (
+      <span className="nx-avatar cxm-system-avatar" data-kind="integration" style={{ '--size': '28px' } as CSSProperties} title={m.authorName || undefined}>
+        <Globe size={14} aria-hidden="true" />
+      </span>
+    );
+  }
+  const author = ctx.users[String(m.authorId)];
+  return (
+    <button
+      type="button"
+      className="cxm-avatar-btn"
+      disabled={!ctx.onAvatar || !ctx.isGroup}
+      onClick={(e) => { e.stopPropagation(); if (author) ctx.onAvatar?.(String(author.id)); }}
+      aria-label={author ? `Профиль: ${readerName(author)}` : undefined}
+    >
+      <Avatar name={readerName(author, m.authorName)} seed={String(author?.id || m.authorId)} src={author?.avatar} person size={28} />
+    </button>
+  );
+}
+
 export const MessageRow = memo(function MessageRow({
-  m, prev, next, reply, enter, ctx, searchCurrent,
+  m, prev, next, reply, enter, ctx, searchCurrent, sharedAvatar,
 }: {
   m: Msg; prev?: Msg; next?: Msg; reply?: Message; enter: boolean; ctx: RowCtx;
-  searchCurrent?: boolean;
+  searchCurrent?: boolean; sharedAvatar?: boolean;
 }) {
   const md = (m.metadata || {}) as Record<string, unknown>;
   const isCall = String(m.notificationType || '').toLowerCase() === 'call';
@@ -253,11 +283,8 @@ export const MessageRow = memo(function MessageRow({
   const cardKind = (md.card as { kind?: string } | undefined)?.kind;
   const card = cardKind === 'lead' || cardKind === 'social' ? md.card as Record<string, unknown> : null;
   const integration = String(m.authorId).startsWith('integration:');
-  const gap = 5 * 60 * 1000;
-  const sameAuthor = (o?: Msg) => Boolean(o) && String(o!.authorId) === String(m.authorId)
-    && !o!.isSystemMessage && Math.abs(new Date(o!.createdAt).getTime() - new Date(m.createdAt).getTime()) < gap;
-  const groupedPrev = sameAuthor(prev);
-  const groupedNext = sameAuthor(next);
+  const groupedPrev = sameSender(m, prev);
+  const groupedNext = sameSender(m, next);
   const last = !groupedNext;
   const time = formatTime(m.createdAt);
 
@@ -267,7 +294,6 @@ export const MessageRow = memo(function MessageRow({
     ? Object.values(ctx.users).find((u) => u.name === n.fromUserName || u.username === n.fromUserName)
     : author;
   const fromSystem = notification && (!actor || String(actor.id) === ctx.myId);
-  const avatarUser = notification ? actor : author;
   const senderName = readerName(author, m.authorName || '');
   // В личном чате аватарка у каждого сообщения ничего не говорит — собеседник один; колонка только в группах
   // (и у карточек интеграций — им нужна их иконка).
@@ -488,27 +514,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {avatarCol && (
-          <span className="cxm-avatar-col">
-            {last && (integration ? (
-              <span className="nx-avatar cxm-system-avatar" data-kind="integration" style={{ '--size': '28px' } as CSSProperties} title={m.authorName || undefined}>
-                <Globe size={14} aria-hidden="true" />
-              </span>
-            ) : fromSystem ? (
-              <span className="nx-avatar cxm-system-avatar" data-kind="notifications" style={{ '--size': '28px' } as CSSProperties} title="Система">
-                <Bell size={14} aria-hidden="true" />
-              </span>
-            ) : (ctx.isGroup || notification) ? (
-              <button
-                type="button"
-                className="cxm-avatar-btn"
-                disabled={!ctx.onAvatar || !ctx.isGroup}
-                onClick={(e) => { e.stopPropagation(); if (avatarUser) ctx.onAvatar?.(String(avatarUser.id)); }}
-                aria-label={avatarUser ? `Профиль: ${readerName(avatarUser)}` : undefined}
-              >
-                <Avatar name={readerName(avatarUser, m.authorName)} seed={String(avatarUser?.id || m.authorId)} src={avatarUser?.avatar} person size={28} />
-              </button>
-            ) : null)}
-          </span>
+          <span className="cxm-avatar-col">{!sharedAvatar && <SenderAvatar m={m} ctx={ctx} />}</span>
         )}
         {mine && !inBubbleReactions && <Reactions m={m} ctx={ctx} />}
         <div
