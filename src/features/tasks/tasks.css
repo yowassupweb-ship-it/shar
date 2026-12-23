@@ -1027,3 +1027,12 @@ html[data-platform="electron"] .ntd-shell > :is(.nws-cm, .ntd-cm-scrim) { animat
 .ntr-people-item { width: 100%; }
 .ntr-people-item .nx-avatar { flex: none; }
 .ntr-people-check { display: grid; place-items: center; flex: none; width: 15px; height: 15px; color: var(--accent-color); }
+
+.ntr-panel--flash { animation: ntr-panel-flash 1s ease; }
+@keyframes ntr-panel-flash {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  25%, 65% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 38%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ntr-panel--flash { animation: none; }
+}

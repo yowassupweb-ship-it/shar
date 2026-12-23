@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
   AlertCircle, ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ChevronRight, Cloud, FileText, Flag, FolderClosed, FolderPlus, History, Link2, MoreHorizontal, Paperclip,
-  Repeat, SlidersHorizontal, Trash2, UserPlus,
+  Repeat, SlidersHorizontal, Trash2, UserPlus, Workflow,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
@@ -14,7 +14,7 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { askConfirm, Menu, MenuItem, overlayRoot, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import {
-  assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
+  assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, routeOf, routeStep, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
   type Priority, type Status, type Task,
 } from './api';
 import { daysId, daysOf, repeatIdOf, repeatLabel, repeatTimeOf, syncTaskRepeat, TASK_REPEATS, WEEKDAYS } from './repeat';
@@ -456,6 +456,24 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     { key: 'link', title: 'Прикрепить ссылку', icon: <Link2 size={16} />, onClick: () => setAttachSheet('link') },
   ];
 
+  const route = routeOf(task);
+  const routeIndex = route ? route.steps.findIndex((step) => step.id === route.stepId) : -1;
+  const routeNow = route && !route.completed ? routeStep(route) : null;
+  const focusRoute = () => {
+    setDetailsAnchor(null);
+    const el = document.querySelector<HTMLElement>('.ntd .ntr-panel');
+    if (!el) {
+      showToast(task.listId ? 'Панель маршрута появится после загрузки данных задачи' : 'Сначала выберите папку задачи — маршруты живут в папках', 'info');
+      return;
+    }
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el.classList.remove('ntr-panel--flash');
+    window.requestAnimationFrame(() => {
+      el.classList.add('ntr-panel--flash');
+      window.setTimeout(() => el.classList.remove('ntr-panel--flash'), 1000);
+    });
+  };
+
   const repeat = repeatIdOf(task);
   const repeatTime = repeatTimeOf(task);
   // Повтор: пометка в задаче (правило и своё время) + серия сроков в календаре на месяц вперёд.
@@ -483,7 +501,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const due = dueLabel(task.dueDate);
   const list = lists.find((l) => l.id === task.listId);
   // Точка на «Детали»: там что-то не по умолчанию (повтор или вложения) — иначе сворачиваем молча.
-  const extraActive = repeat !== 'none' || attachments.length > 0;
+  const extraActive = repeat !== 'none' || attachments.length > 0 || Boolean(route && !route.completed);
   const priority = PRIORITIES.find((p) => p.id === (task.priority || 'medium'))!;
   const customer = task.assignedById ? users[String(task.assignedById)] : undefined;
   const open = (kind: 'status' | 'priority' | 'list' | 'more' | 'date' | 'repeat' | 'attach') => (e: React.MouseEvent<HTMLButtonElement>) => setMenu({ kind, anchor: { element: e.currentTarget, align: kind === 'more' ? 'end' : 'start' } });
@@ -506,6 +524,12 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       <button type="button" className="ntd-chip" onClick={open('list')} aria-haspopup="menu" style={list?.color ? ({ '--tone': list.color } as CSSProperties) : undefined}>
         <FolderClosed size={14} aria-hidden="true" />{list?.name || 'Без папки'}
       </button>
+      {!draft && (
+        <button type="button" className="ntd-chip" data-on={route && !route.completed ? 'true' : undefined} onClick={focusRoute} title="Маршрут задачи">
+          <Workflow size={14} aria-hidden="true" />
+          {route ? (route.completed ? 'Маршрут завершён' : `Этап ${routeIndex + 1} из ${route.steps.length}`) : 'Маршрут'}
+        </button>
+      )}
       {agentOn && !draft && (
         <button type="button" className="ntd-chip" onClick={openAgent} title="Поручить задачу агенту: проснётся по сроку, выполнит и отчитается здесь">
           <Bot size={14} aria-hidden="true" />Агент
@@ -531,7 +555,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     ro.observe(row);
     ro.observe(probe);
     return () => ro.disconnect();
-  }, [customer, assignees, due?.text, done, priority.label, repeat, repeatTime, list?.id, agentOn, draft]);
+  }, [customer, assignees, due?.text, done, priority.label, repeat, repeatTime, list?.id, agentOn, draft, route?.stepId, route?.completed, route?.name]);
   useEffect(() => { if (inlineExtras) setDetailsAnchor(null); }, [inlineExtras]);
 
   return (
@@ -765,6 +789,18 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
             <span className="ntd-details-row-value">{list?.name || 'Без папки'}</span>
             <ChevronRight size={13} aria-hidden="true" />
           </button>
+          {!draft && (
+            <button type="button" className="ntd-details-row" onClick={focusRoute}>
+              <Workflow size={14} aria-hidden="true" />
+              <span className="ntd-details-row-label">Маршрут</span>
+              <span className="ntd-details-row-value">
+                {route
+                  ? (route.completed ? 'Завершён' : routeNow ? `Этап ${routeIndex + 1} из ${route.steps.length} · ${routeNow.title}` : route.name)
+                  : 'Нет — настроить или запустить'}
+              </span>
+              <ChevronRight size={13} aria-hidden="true" />
+            </button>
+          )}
           {agentOn && !draft && (
             <button type="button" className="ntd-details-row" onClick={() => { setDetailsAnchor(null); openAgent(); }}>
               <Bot size={14} aria-hidden="true" />

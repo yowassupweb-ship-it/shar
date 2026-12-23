@@ -8,9 +8,10 @@ import { askConfirm, Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay
 import { Spinner } from '@/shared/ui/Spinner';
 import { showToast } from '@/shared/ui/Toast';
 import {
-  applyTaskRoute, folderRoutes, myId, removeTaskRoute, routeOf, routeStep, runTaskRouteAction, saveTaskRouteValues,
+  applyTaskRoute, canManageFolder, folderRoutes, myId, removeTaskRoute, routeOf, routeStep, runTaskRouteAction, saveTaskRouteValues,
   useTasks, type RouteActionDef, type RouteFieldDef, type RouteTemplate, type Task,
 } from './api';
+import RouteTemplatesSheet from './RouteTemplatesSheet';
 
 function errorText(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'detail' in err) return String((err as { detail?: string }).detail || fallback);
@@ -57,8 +58,10 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [routesTick, setRoutesTick] = useState(0);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const hasRoute = Boolean(route);
+  const canManageRoutes = Boolean(list && canManageFolder(list));
   const serverValuesKey = JSON.stringify(route?.values || {});
 
   useEffect(() => {
@@ -205,41 +208,66 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
   if (draft) return null;
 
   if (!route) {
-    if (viewOnly || templates === null || templatesReady === false || !templates.length) return null;
+    if (viewOnly || !listId || templates === null) return null;
+    if (!templates.length) {
+      if (!canManageRoutes || !list) return null;
+      return (
+        <>
+          <section className="ntr-panel ntr-start" aria-label="Маршрут задачи">
+            <div className="ntr-start-row">
+              <span className="ntr-icon" aria-hidden="true"><Workflow size={17} /></span>
+              <div className="ntr-start-text">
+                <b>Маршрут задачи</b>
+                <span>В папке «{list.name}» пока нет маршрутов — соберите этапы, и дело пойдёт по ним.</span>
+              </div>
+              <button type="button" className="nx-primary ntr-start-btn" onClick={() => setSetupOpen(true)}>
+                <Workflow size={14} aria-hidden="true" />
+                Настроить маршрут
+              </button>
+            </div>
+          </section>
+          {setupOpen && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
+        </>
+      );
+    }
+    if (templatesReady === false) return null;
     return (
-      <section className="ntr-panel ntr-start" aria-label="Маршрут задачи">
-        <div className="ntr-start-row">
-          <span className="ntr-icon" aria-hidden="true"><Workflow size={17} /></span>
-          <div className="ntr-start-text">
-            <b>Маршрут задачи</b>
-            <span>Проведите дело по этапам — с ответственными, полями и передачей дальше.</span>
+      <>
+        <section className="ntr-panel ntr-start" aria-label="Маршрут задачи">
+          <div className="ntr-start-row">
+            <span className="ntr-icon" aria-hidden="true"><Workflow size={17} /></span>
+            <div className="ntr-start-text">
+              <b>Маршрут задачи</b>
+              <span>Проведите дело по этапам — с ответственными, полями и передачей дальше.</span>
+            </div>
+            <button
+              type="button"
+              className="nx-primary ntr-start-btn"
+              disabled={busy === 'start'}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(startMenu)}
+              onClick={(e) => setStartMenu(startMenu ? null : { element: e.currentTarget, align: 'end' })}
+            >
+              {busy === 'start' ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
+              Запустить маршрут
+            </button>
           </div>
-          <button
-            type="button"
-            className="nx-primary ntr-start-btn"
-            disabled={busy === 'start'}
-            aria-haspopup="menu"
-            aria-expanded={Boolean(startMenu)}
-            onClick={(e) => setStartMenu(startMenu ? null : { element: e.currentTarget, align: 'end' })}
-          >
-            {busy === 'start' ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
-            Запустить маршрут
-          </button>
-        </div>
-        {startMenu && (
-          <Menu anchor={startMenu} label="Выберите маршрут" onClose={() => setStartMenu(null)}>
-            {templates.map((t) => (
-              <MenuItem key={t.id} icon={<Workflow size={15} aria-hidden="true" />} onSelect={() => void start(t)}>
-                <span className="ntr-menu-tpl">
-                  <b>{t.name}</b>
-                  <small>{t.steps.length} {t.steps.length === 1 ? 'этап' : t.steps.length < 5 ? 'этапа' : 'этапов'}</small>
-                </span>
-              </MenuItem>
-            ))}
-          </Menu>
-        )}
-        {error && <p className="ntr-error" role="alert"><AlertCircle size={14} aria-hidden="true" />{error}</p>}
-      </section>
+          {startMenu && (
+            <Menu anchor={startMenu} label="Выберите маршрут" onClose={() => setStartMenu(null)}>
+              {templates.map((t) => (
+                <MenuItem key={t.id} icon={<Workflow size={15} aria-hidden="true" />} onSelect={() => void start(t)}>
+                  <span className="ntr-menu-tpl">
+                    <b>{t.name}</b>
+                    <small>{t.steps.length} {t.steps.length === 1 ? 'этап' : t.steps.length < 5 ? 'этапа' : 'этапов'}</small>
+                  </span>
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
+          {error && <p className="ntr-error" role="alert"><AlertCircle size={14} aria-hidden="true" />{error}</p>}
+        </section>
+        {setupOpen && list && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
+      </>
     );
   }
 
