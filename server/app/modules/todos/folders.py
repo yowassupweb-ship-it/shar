@@ -24,6 +24,7 @@ from app.core import schema
 from app.core.db import db
 from app.core.realtime import sse_manager
 from app.core.security import Identity, current_identity
+from app.modules.chats.chat_notifications import send_notification_message
 
 router = APIRouter()
 log = logging.getLogger("shar.todos.folders")
@@ -41,6 +42,15 @@ CREATE TABLE IF NOT EXISTS todo_list_shares (
     PRIMARY KEY (list_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_todo_list_shares_user ON todo_list_shares(user_id);
+""")
+
+schema.register("todo_list_seen", """
+CREATE TABLE IF NOT EXISTS todo_list_seen (
+    list_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (list_id, user_id)
+);
 """)
 
 schema.register("task_versions", """
@@ -101,6 +111,33 @@ def members(list_id: Optional[str]) -> set[str]:
     return {str(r["user_id"]) for r in rows}
 
 
+def flag_new(lists: list[dict], user_id: str) -> None:
+    """«Новое» у чужих папок — как у материалов «Офиса»: папку открыли мне после
+    выкатки, а я её ещё не открывал (todos/folders.py, таблица todo_list_seen).
+    Без таблицы метки нет — код работает и до шага схемы."""
+    if not lists or not _ready("todo_list_seen") or not _ready("todo_list_shares"):
+        return
+    from app.modules.todos import seen as seen_mod
+
+    try:
+        since = seen_mod.new_since()
+        rows = db.conn.fetch_all("""
+            SELECT s.list_id,
+                   (s.shared_at > GREATEST(%s::timestamptz, COALESCE(v.seen_at, '-infinity'::timestamptz))) AS is_new
+            FROM (SELECT list_id, max(created_at) AS shared_at
+                  FROM todo_list_shares WHERE user_id = %s GROUP BY list_id) s
+            LEFT JOIN todo_list_seen v ON v.list_id = s.list_id AND v.user_id = %s
+        """, (since, user_id, user_id)) or []
+    except Exception as exc:  # noqa: BLE001 — метка не должна ронять список папок
+        log.debug("folder seen flags failed: %s", exc)
+        return
+    flags = {str(r["list_id"]): bool(r["is_new"]) for r in rows}
+    for item in lists:
+        lid = str(item.get("id") or "")
+        owner = str(item.get("creatorId") or item.get("creator_id") or "")
+        item["isNew"] = bool(flags.get(lid)) and owner != user_id
+
+
 def require_write(task: dict, me: Identity, involved: bool) -> None:
     """Участник задачи может её править и в папке с доступом «только просмотр»."""
     if involved:
@@ -153,6 +190,26 @@ def get_shares(list_id: str, me: Identity = Depends(current_identity)):
     return {"owner": str(row.get("creator_id") or ""), "shares": [{"userId": str(r["user_id"]), "level": r["level"]} for r in rows or []]}
 
 
+def _notify_share(list_row: dict, list_id: str, uid: str, level: str, me: Identity) -> None:
+    """Новому получателю папки задач — карточка в «Уведомления» (как доступ в «Офисе»)."""
+    title = str(list_row.get("name") or "Папка задач").strip() or "Папка задач"
+    actor_name = getattr(me, "display_name", None) or "Коллега"
+    suffix = " с правом редактирования" if level == "edit" else " только для просмотра"
+    try:
+        send_notification_message(uid, {
+            "content": f"Доступ к папке задач\n{actor_name} открыл(а) вам доступ к папке «{title}»{suffix}",
+            "notificationType": "task_folder_access",
+            "fromUserId": me.user_id,
+            "fromUserName": actor_name,
+            "metadata": {
+                "linkedTaskListId": str(list_id),
+                "linkedTaskListName": title,
+            },
+        })
+    except Exception as exc:  # noqa: BLE001 — уведомление не должно отменять выданный доступ
+        log.warning("could not add folder share notification for %s: %s", uid, exc)
+
+
 @router.put("/api/todos/lists/{list_id}/shares")
 def put_shares(list_id: str, body: SharesBody, me: Identity = Depends(current_identity)):
     row = _own_list(list_id, me)
@@ -163,11 +220,35 @@ def put_shares(list_id: str, body: SharesBody, me: Identity = Depends(current_id
     known = {str(u["id"]) for u in (db.conn.fetch_all("SELECT id FROM users WHERE id = ANY(%s)", (list(wanted),)) or [])} if wanted else set()
     wanted = {uid: level for uid, level in wanted.items() if uid in known}
     before = members(list_id)
+    added = set(wanted) - before
     db.conn.execute_query("DELETE FROM todo_list_shares WHERE list_id = %s", (list_id,))
     for uid, level in wanted.items():
         db.conn.execute_query("INSERT INTO todo_list_shares (list_id, user_id, level) VALUES (%s, %s, %s)", (list_id, uid, level))
+    for uid in added:
+        _notify_share(row, list_id, uid, wanted[uid], me)
     _ping(before | set(wanted))
     return {"owner": owner, "shares": [{"userId": uid, "level": level} for uid, level in wanted.items()]}
+
+
+@router.post("/api/todos/lists/{list_id}/seen")
+def mark_list_seen(list_id: str, me: Identity = Depends(current_identity)):
+    """Человек открыл папку задач — метка «Новое» снимается (как у материалов «Офиса»)."""
+    if not _ready("todo_list_seen"):
+        return {"ok": True, "ready": False}
+    own = db.conn.fetch_one("SELECT 1 AS ok FROM todo_lists WHERE id = %s AND creator_id = %s", (str(list_id), me.user_id))
+    shared = db.conn.fetch_one("SELECT 1 AS ok FROM todo_list_shares WHERE list_id = %s AND user_id = %s", (str(list_id), me.user_id)) if _ready("todo_list_shares") else None
+    if not own and not shared:
+        raise HTTPException(status_code=404, detail="Папка не найдена")
+    db.conn.execute_query(
+        "INSERT INTO todo_list_seen (list_id, user_id, seen_at) VALUES (%s, %s, now()) "
+        "ON CONFLICT (list_id, user_id) DO UPDATE SET seen_at = now()",
+        (str(list_id), me.user_id),
+    )
+    try:
+        sse_manager.push(me.user_id, {"type": "tasks_resync"})
+    except Exception:
+        pass
+    return {"ok": True}
 
 
 @router.get("/api/todos/lists/{list_id}/summary")
@@ -182,6 +263,10 @@ def forget_folder(list_id: str) -> None:
     """Папку удалили: доступ к ней больше не нужен. Задачи остаются у участников, просто без папки."""
     if _ready("todo_list_shares"):
         db.conn.execute_query("DELETE FROM todo_list_shares WHERE list_id = %s", (list_id,))
+    try:
+        db.conn.execute_query("DELETE FROM app_kv WHERE key = %s", (f"todos:routes:{list_id}",))
+    except Exception:
+        pass
 
 
 # ── история версий ───────────────────────────────────────────────────────────

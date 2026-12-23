@@ -3,7 +3,7 @@ import { isCompactLayout, useCompactLayout } from '@/shared/layout/policy';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle, CalendarDays, CalendarX, Check, ChevronRight, CircleCheck, CircleDot, Copy, ExternalLink, Flag, FolderPlus, FolderTree, Inbox, Link2, ListTree,
-  MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, SquareCheck, Trash2, Unlink, Users, X,
+  MoreHorizontal, Pencil, Plus, RotateCcw, RotateCw, SquareCheck, Trash2, Unlink, Users, Workflow, X,
 } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
@@ -19,10 +19,11 @@ import FolderGlyph from '@/shared/ui/FolderGlyph';
 import { askConfirm, Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import Splitter from '@/shared/ui/Splitter';
 import {
-  assigneesOf, canAddToFolder, canManageFolder, chainOf, chainOwnerOf, deleteTask, doersOf, isDone, isDraft, loadTasks, makeChain, myId, newDraft, relevantLists, removeFromChain, reorderFolders, setChain, shownAssignees, STATUSES, statusOf,
-  type Status, taskMarkdown, updateTask, useTasks, useTaskStream, markTaskSeen, type Task, type TaskList,
+  assigneesOf, canAddToFolder, canManageFolder, chainOf, chainOwnerOf, deleteTask, doersOf, isDone, isDraft, loadTasks, makeChain, myId, newDraft, relevantLists, removeFromChain, reorderFolders, routeOf, routeStep, setChain, shownAssignees, STATUSES, statusOf,
+  type Status, taskMarkdown, updateTask, useTasks, useTaskStream, markFolderSeen, markTaskSeen, type Task, type TaskList,
 } from './api';
 import { FolderMenu, FolderSheet, FolderShareSheet } from './Folders';
+import RouteTemplatesSheet from './RouteTemplatesSheet';
 import { checklistProgress, plainSnippet } from './markdown';
 import TaskDocument, { dueLabel } from './TaskDocument';
 import { parseDue } from './due';
@@ -63,6 +64,8 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
   const statusInfo = STATUSES.find((x) => x.id === statusOf(t));
   const users = useChatStore((s) => s.users);
   const done = isDone(t);
+  const route = routeOf(t);
+  const routeNow = route && !route.completed ? routeStep(route) : null;
   const draft = isDraft(t.id);
   const due = dueLabel(t.dueDate);
   const md = taskMarkdown(t);
@@ -117,6 +120,12 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
           {draft && <span className="ntl-draft">Черновик</span>}
           {!draft && showStatus && statusInfo && !done && <span className="ntl-status" style={{ '--tone': statusInfo.tone } as CSSProperties}><i aria-hidden="true" />{statusInfo.label}</span>}
           {t.priority === 'high' && <span className="ntl-flag">Важно</span>}
+          {route && (
+            <span className="ntl-route" data-done={route.completed || undefined} title={route.name}>
+              <Workflow size={11} aria-hidden="true" />
+              {route.completed ? 'Маршрут завершён' : routeNow?.title || route.name}
+            </span>
+          )}
           {due && <span data-tone={due.late && !done ? 'danger' : undefined}>{due.text}</span>}
           {progress.total > 0 && <span className="ntl-progress" style={{ '--p': `${Math.round((progress.done / progress.total) * 100)}%` } as CSSProperties}>{progress.done}/{progress.total}</span>}
         </span>
@@ -175,6 +184,7 @@ export default function TasksScreen() {
   const phase = useTasks((s) => s.phase);
   const users = useChatStore((s) => s.users);
   const [activeId, setActiveId] = useState<string | null>(readTaskParam);
+  const folderParam = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('folder');
   const [query, setQuery] = useState('');
   const deferred = useDeferredValue(query.trim().toLowerCase());
   const [showDone, setShowDone] = useState(false);
@@ -205,6 +215,7 @@ export default function TasksScreen() {
   const [viewMenu, setViewMenu] = useState<MenuAnchor | null>(null);
   const [folderSheet, setFolderSheet] = useState<{ list?: TaskList } | null>(null);
   const [shareList, setShareList] = useState<TaskList | null>(null);
+  const [routesList, setRoutesList] = useState<TaskList | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ list: TaskList; anchor: MenuAnchor } | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const [folderOver, setFolderOver] = useState<string | null>(null);
@@ -230,7 +241,12 @@ export default function TasksScreen() {
 
   useEffect(() => { void loadTasks(); }, []);
   // Открытая (в том числе по ссылке) задача — уже не «новая».
-  useEffect(() => { if (activeId && (tasks[activeId]?.isNew || tasks[activeId]?.unreadComments)) markTaskSeen(activeId); }, [activeId, tasks]);
+  useEffect(() => {
+    if (!activeId) return;
+    const t = tasks[activeId];
+    if (t?.isNew || t?.unreadComments) markTaskSeen(activeId);
+    if (t?.listId) markFolderSeen(String(t.listId));
+  }, [activeId, tasks]);
   useEffect(() => {
     const onPop = () => setActiveId(readTaskParam());
     window.addEventListener('popstate', onPop);
@@ -238,6 +254,8 @@ export default function TasksScreen() {
   }, []);
 
   const open = useCallback((id: string) => {
+    const task = useTasks.getState().tasks[id];
+    if (task?.listId) markFolderSeen(String(task.listId));
     markTaskSeen(id);
     const cur = readTaskParam();
     if (cur === id) return;
@@ -275,6 +293,20 @@ export default function TasksScreen() {
 
   const folders = useMemo(() => relevantLists(allLists, tasks), [allLists, tasks]);
   const folderIds = useMemo(() => new Set(folders.map((l) => l.id)), [folders]);
+  // Переход из уведомления «Открыть папку»: показать нужную группу и снять «Новое».
+  const openedFolderParam = useRef('');
+  useEffect(() => {
+    if (!folderParam || openedFolderParam.current === folderParam || !folders.some((l) => l.id === folderParam)) return;
+    openedFolderParam.current = folderParam;
+    setGrouping('folder');
+    setCollapsed((cur) => { const next = new Set(cur); next.delete(`folder:${folderParam}`); writePref('nx:tasks-collapsed', JSON.stringify([...next])); return next; });
+    markFolderSeen(folderParam);
+    window.setTimeout(() => {
+      const el = Array.from(document.querySelectorAll<HTMLElement>('[data-folder-id]'))
+        .find((node) => node.dataset.folderId === folderParam);
+      el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 60);
+  }, [folderParam, folders]);
   // Папки, открытые мне, показывают все свои задачи; остальное — только то, к чему я имею отношение.
   const sharedIds = useMemo(() => new Set(allLists.filter((l) => l.sharedLevel).map((l) => l.id)), [allLists]);
   const base = useMemo(() => Object.values(tasks).filter((t) => {
@@ -530,7 +562,7 @@ export default function TasksScreen() {
     const shut = collapsed.has(key) && !deferred;
     const isFolder = Boolean(g.folder);
     return (
-      <section key={g.key} className="ntl-group" data-tree={grouping === 'folder' || undefined} data-drop={dropKey === g.key || undefined}
+      <section key={g.key} className="ntl-group" data-tree={grouping === 'folder' || undefined} data-folder-id={g.folder?.id || undefined} data-drop={dropKey === g.key || undefined}
         data-folder-over={folderOver === g.key || undefined}
         style={g.tone ? ({ '--tone': g.tone } as CSSProperties) : undefined} aria-label={g.label} {...dropProps(g)}>
         <div className="ntl-group-head" role="button" tabIndex={0} aria-expanded={!shut}
@@ -541,13 +573,13 @@ export default function TasksScreen() {
             e.dataTransfer.effectAllowed = 'move';
           }}
           onDragEnd={() => setFolderOver(null)}
-          onClick={() => toggleGroup(key)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup(key); } }}
+          onClick={() => { toggleGroup(key); if (g.folder?.isNew) markFolderSeen(g.folder.id); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup(key); if (g.folder?.isNew) markFolderSeen(g.folder.id); } }}
           onContextMenu={g.folder ? (e) => { e.preventDefault(); setFolderMenu({ list: g.folder!, anchor: { x: e.clientX, y: e.clientY } }); } : undefined}>
           <ChevronRight size={14} className="ntl-caret" aria-hidden="true" />
           {g.icon ?? (grouping === 'folder' ? (isFolder
             ? <FolderGlyph open={!shut} empty={!g.items.length && !g.done?.length && !g.chains?.length} size={18} className="ntl-folder-icon" />
             : <Inbox size={18} className="ntl-folder-icon" aria-hidden="true" />) : <i aria-hidden="true" />)}
-          <span className="ntl-group-name">{g.label}</span>
+          <span className="ntl-group-name">{g.folder?.isNew && <span className="ntl-badge-new">Новое</span>}{g.label}</span>
           {g.folder?.sharedLevel && <Users size={12} className="ntl-shared" aria-label="Общая папка" />}
           <span className="ntl-count">{g.items.length + (g.chains || []).reduce((n, c) => n + c.stages.length - c.done, 0)}</span>
           {(isFolder || g.key === 'folder:') && (!g.folder || canAddToFolder(g.folder)) && (
@@ -729,10 +761,11 @@ export default function TasksScreen() {
       )}
       {folderMenu && (
         <FolderMenu list={folderMenu.list} anchor={folderMenu.anchor} onClose={() => setFolderMenu(null)}
-          onRename={(l) => setFolderSheet({ list: l })} onShare={(l) => setShareList(l)} onDeleted={() => undefined} />
+          onRename={(l) => setFolderSheet({ list: l })} onShare={(l) => setShareList(l)} onRoutes={(l) => setRoutesList(l)} onDeleted={() => undefined} />
       )}
       {folderSheet && <FolderSheet list={folderSheet.list} onClose={() => setFolderSheet(null)} onSaved={() => { if (grouping !== 'folder') setGrouping('folder'); }} />}
       {shareList && <FolderShareSheet list={shareList} onClose={() => setShareList(null)} />}
+      {routesList && <RouteTemplatesSheet list={routesList} onClose={() => setRoutesList(null)} />}
 
       {menu && <TaskMenu task={menu.task} anchor={menu.anchor} onClose={() => setMenu(null)} onOpen={open} onDeleted={(id) => { if (readTaskParam() === id) back(); }}
         onSelect={selectFromMenu} />}
@@ -751,7 +784,7 @@ export default function TasksScreen() {
           <div className="nx-state ntd-empty-state">
             <SectionGlyph id="tasks" size={72} />
             <h2>{activeId && phase !== 'ready' ? 'Загружаю задачу' : 'Выберите задачу'}</h2>
-            <p>Задача — это документ: заголовок, описание и чек-лист. Большая задача из этапов — папка с задачами внутри.</p>
+            <p>Задача — это документ: заголовок, описание и чек-лист. Для дела с этапами и передачей ответственному запустите маршрут из папки задачи.</p>
           </div>
         </section>
       )}

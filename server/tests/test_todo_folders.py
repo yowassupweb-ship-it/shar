@@ -45,6 +45,43 @@ def test_shared_folder_shows_tasks_and_follows_level(users, anna, boris, clara):
     assert task not in _ids(boris)
 
 
+def test_shared_folder_gets_new_badge_and_notification(users, anna, boris):
+    """Папку открыли — у получателя она «Новое» и в «Уведомлениях», пока он её не откроет."""
+    from app.core.db import db
+    from app.modules.todos import seen
+
+    seen.new_since()
+    folder = _folder(anna, "Возвраты")
+    r = anna.put(f"/api/todos/lists/{folder}/shares", json={"shares": [{"userId": users.ids["boris"], "level": "edit"}]})
+    assert r.status_code == 200, r.text
+
+    boris_lists = {str(l["id"]): l for l in boris.get("/api/todos").json()["lists"]}
+    anna_lists = {str(l["id"]): l for l in anna.get("/api/todos").json()["lists"]}
+    assert boris_lists[str(folder)].get("isNew") is True
+    assert anna_lists[str(folder)].get("isNew") is False
+
+    def folder_notices():
+        rows = db.conn.fetch_all(
+            "SELECT * FROM messages WHERE chat_id = %s AND notification_type = 'task_folder_access' ORDER BY created_at DESC",
+            (f"notifications-{users.ids['boris']}",),
+        ) or []
+        return [m for m in rows if str((m.get("metadata") or {}).get("linkedTaskListId")) == str(folder)]
+
+    share_notices = folder_notices()
+    assert len(share_notices) == 1
+    assert "Доступ к папке задач" in share_notices[0]["content"] and "Возвраты" in share_notices[0]["content"]
+    meta = share_notices[0].get("metadata") or {}
+    assert str(meta.get("linkedTaskListId")) == str(folder)
+
+    # Повторное сохранение тех же доступов не шлёт уведомление заново.
+    anna.put(f"/api/todos/lists/{folder}/shares", json={"shares": [{"userId": users.ids["boris"], "level": "edit"}]})
+    assert len(folder_notices()) == 1
+
+    # Открыл папку — метка снимается (и больше не возвращается после перечитывания).
+    assert boris.post(f"/api/todos/lists/{folder}/seen").status_code == 200
+    assert {str(l["id"]): l for l in boris.get("/api/todos").json()["lists"]}[str(folder)].get("isNew") is False
+
+
 def test_only_owner_manages_shares(users, anna, boris):
     folder = _folder(anna, "Только моя")
     assert boris.get(f"/api/todos/lists/{folder}/shares").status_code == 403

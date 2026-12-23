@@ -22,6 +22,7 @@ import { openDocument, releasePreview } from '../store';
 import { navigate } from '@/shared/navigation/navigate';
 import { internalPath, links } from '@/shared/navigation/routes';
 import { showToast } from '@/shared/ui/Toast';
+import { openMeetingFromApp } from '@/features/calls/meetingStore';
 
 /**
  * Содержимое сообщения: разбор вложений и отрисовка каждого вида. Правила
@@ -466,6 +467,10 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   post_status_changed: 'Статус публикации',
   post_new_comment: 'Комментарий к публикации',
   office_access: 'Доступ в Офисе',
+  task_folder_access: 'Доступ к папке задач',
+  task_route_step: 'Этап маршрута',
+  task_route_done: 'Маршрут завершён',
+  task_route_trigger: 'Маршрут задачи',
   info: 'Уведомление',
 };
 
@@ -482,6 +487,7 @@ const str = (v: unknown) => (v == null ? '' : String(v));
 export function notificationInfo(m: Message) {
   const md = (m.metadata || {}) as AnyMeta;
   const taskId = str(m.linkedTaskId || md.linkedTaskId || md.linked_task_id || md.taskId || md.todoId);
+  const taskListId = str(md.linkedTaskListId || md.linked_task_list_id);
   const eventId = str(m.linkedEventId || md.linkedEventId || md.linked_event_id || md.eventId);
   const postId = str(m.linkedPostId || md.linkedPostId || md.linked_post_id);
   const chatId = str(m.linkedChatId || md.linkedChatId || md.linked_chat_id);
@@ -502,6 +508,7 @@ export function notificationInfo(m: Message) {
   else if (leadId) action = { label: 'Открыть заявку', icon: <ArrowRight size={14} />, run: go(links.lead(leadId)) };
   else if (supportTicketId) action = { label: 'Открыть обращение', icon: <ArrowRight size={14} />, run: go(links.supportTicket(supportTicketId)) };
   else if (taskId) action = { label: 'Открыть задачу', icon: <SectionGlyph id="tasks" size={14} />, run: go(links.task(taskId)) };
+  else if (taskListId) action = { label: 'Открыть папку', icon: <SectionGlyph id="tasks" size={14} />, run: go(links.taskFolder(taskListId)) };
   // Событие открывается здесь же, в редакторе календаря, — без ухода со страницы.
   else if (eventId) action = { label: 'Открыть событие', icon: <SectionGlyph id="calendar" size={14} />, run: () => { void openEventById(eventId); } };
   else if (chatId) action = { label: 'Открыть чат', icon: <ArrowRight size={14} />, run: go(links.chat(chatId)) };
@@ -509,11 +516,11 @@ export function notificationInfo(m: Message) {
   else if (fileId) action = { label: 'Открыть файл', icon: <FileIcon size={14} />, run: go(links.file(fileId)) };
   else if (folderId) action = { label: 'Открыть папку', icon: <FolderOpen size={14} />, run: go(links.folder(folderId)) };
 
-  const icon = officeId ? <FileText size={14} /> : taskId ? <SectionGlyph id="tasks" size={14} /> : eventId ? <SectionGlyph id="calendar" size={14} /> : <BellIcon size={14} />;
+  const icon = officeId ? <FileText size={14} /> : taskId || taskListId ? <SectionGlyph id="tasks" size={14} /> : eventId ? <SectionGlyph id="calendar" size={14} /> : <BellIcon size={14} />;
   // Вид — для значка и его цвета в карточке (NoticeCard).
   const kind: NoticeKind = manager ? 'manager'
     : type.includes('comment') || type === 'mention' ? 'comment'
-      : officeId ? 'office' : taskId ? 'task' : eventId ? 'event' : postId ? 'post' : chatId ? 'chat' : fileId || folderId ? 'file' : 'info';
+      : officeId ? 'office' : taskId || taskListId ? 'task' : eventId ? 'event' : postId ? 'post' : chatId ? 'chat' : fileId || folderId ? 'file' : 'info';
   const typeLabel = label || (type === 'event_reminder' ? 'Напоминание' : KIND_LABEL[kind]);
   return {
     label, icon, action, kind, typeLabel,
@@ -640,7 +647,7 @@ export function MeetingInviteCard({ meeting, time, createdAt, edited }: {
   const link = meeting.link.startsWith('http')
     ? meeting.link
     : `${typeof window !== 'undefined' ? window.location.origin : ''}/call/${encodeURIComponent(meeting.token)}`;
-  const join = () => navigate(`/call/${encodeURIComponent(meeting.token)}`);
+  const join = () => { void openMeetingFromApp(meeting.token); };
   const copy = async (event: React.MouseEvent) => {
     event.stopPropagation();
     try {

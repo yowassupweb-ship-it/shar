@@ -150,6 +150,7 @@ def get_todos(userId: Optional[str] = None, taskId: Optional[str] = None, me: Id
         t['unreadComments'] = unread.get(tid, 0)
         t['openComments'] = opened.get(tid, 0)
     lists = [snake_to_camel(list_item) for list_item in lists]
+    folders.flag_new(lists, uid)
     categories = [snake_to_camel(cat) for cat in categories]
     
     return {
@@ -387,6 +388,8 @@ def create_todo(request: Request, todo_data: dict = Body(...), me: Identity = De
         }
         metadata = todo_data.get('metadata') or {}
         if isinstance(metadata, dict):
+            metadata = dict(metadata)
+            metadata.pop('route', None)  # маршрут запускается только серверным действием (todos/route.py)
             for key in stage_keys:
                 if key in todo_data:
                     metadata[key] = todo_data.get(key)
@@ -520,7 +523,14 @@ def update_todo(request: Request, todo_data: dict = Body(...), me: Identity = De
                     value = updates.pop(key)
                     incoming_metadata[key] = value
                     logger.debug(f"[PUT /api/todos] 📌 Moved {key} to incoming_metadata: {value if key != 'stageMeta' else 'stageMeta object'}")
+            # Маршрут задачи меняется только серверными действиями (todos/route.py):
+            # клиентская копия metadata (автосохранение текста и т.п.) не должна откатывать этап.
+            incoming_metadata.pop('route', None)
             merged_metadata = {**existing_metadata, **incoming_metadata}
+            if 'route' in existing_metadata:
+                merged_metadata['route'] = existing_metadata['route']
+            else:
+                merged_metadata.pop('route', None)
             updates['metadata'] = merged_metadata
             
             logger.debug("[PUT /api/todos] 📦 Final merged metadata to save:")

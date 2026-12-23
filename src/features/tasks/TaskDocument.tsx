@@ -29,6 +29,7 @@ import { findQuote, selectionAnchor, taskCommentSource, TaskTextMenu, useQuoteHi
 // Визуальный редактор (TipTap) — отдельным куском: список задач открывается без него.
 const VisualEditor = lazy(() => import('@/shared/markdown/VisualEditor').then((m) => ({ default: m.VisualEditor })));
 import { AgentReports, AgentSheet } from './AgentTask';
+import TaskRoutePanel from './TaskRoutePanel';
 import { taskAgent, type TaskAgent } from './api';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import { Spinner } from '@/shared/ui/Spinner';
@@ -620,6 +621,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
 
 
       <AttachmentList items={attachments} onRemove={detach} />
+      {!draft && <TaskRoutePanel task={task} draft={draft} viewOnly={viewOnly} />}
       {agentOn && !draft && <AgentReports task={task} version={agentVersion} onOpen={openAgent} />}
       <input ref={filePick} type="file" multiple hidden onChange={(e) => { void uploadFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
 

@@ -35,6 +35,7 @@ const q = (key: string, value: string) => `?${key}=${encodeURIComponent(value)}`
 export const links = {
   chat: (chatId: string) => `${paths.chats}${q('chat', chatId)}`,
   task: (taskId: string) => `${paths.tasks}${q('task', taskId)}`,
+  taskFolder: (folderId: string) => `${paths.tasks}${q('folder', folderId)}`,
   lead: (leadId: string) => `${paths.leads}${q('lead', leadId)}`,
   supportTicket: (ticketId: string) => `${paths.support}${q('ticket', ticketId)}`,
   file: (fileId: string) => `${paths.files}${q('file', fileId)}`,

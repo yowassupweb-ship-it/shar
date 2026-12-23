@@ -53,6 +53,8 @@ export interface TaskList {
   listOrder?: number;
   /** Папка открыта мне другим человеком: view — только смотреть, edit — править и добавлять задачи. */
   sharedLevel?: 'view' | 'edit';
+  /** Папку открыли мне, а я её ещё не открывал (сервер: todos/folders.flag_new). */
+  isNew?: boolean;
 }
 
 const FOLDER_ORDER_KEY = (uid: string) => `nx:tasks:folder-order:${uid}`;
@@ -77,6 +79,9 @@ export function relevantLists(lists: TaskList[], tasks: Record<string, Task>, cu
   return lists
     .filter((l) => l.id === currentId || l.sharedLevel || String(l.creatorId || '') === me || (l.allowedUsers || []).map(String).includes(me) || used.has(l.id))
     .sort((x, y) => {
+      // Новые общие папки — наверх с меткой «Новое», как материалы «Офиса»; после открытия возвращаются на место.
+      const fresh = Number(Boolean(y.isNew)) - Number(Boolean(x.isNew));
+      if (fresh) return fresh;
       const px = pos.get(x.id), py = pos.get(y.id);
       if (px !== undefined || py !== undefined) return (px ?? Number.MAX_SAFE_INTEGER) - (py ?? Number.MAX_SAFE_INTEGER);
       return (Number(x.listOrder) || 0) - (Number(y.listOrder) || 0) || x.name.localeCompare(y.name, 'ru');
@@ -180,6 +185,147 @@ export async function makeChain(ids: string[], name?: string): Promise<string> {
   await Promise.all(ids.map((id, i) => setChain(id, { id: chainId, order: (i + 1) * 1024, ...(name ? { name } : {}) })));
   return chainId;
 }
+
+// ── Маршруты задач ───────────────────────────────────────────────────────────
+// Шаблон маршрута живёт у папки, а запущенный маршрут — в metadata.route задачи:
+// одно дело проходит этапы, меняя ответственного, не распадаясь на отдельные задачи.
+
+export interface RouteFieldDef {
+  id: string;
+  label: string;
+  type: 'text' | 'date' | 'checkbox';
+  required?: boolean;
+  /** Для чекбокса: кому отправить уведомление при отметке. */
+  triggerNotify?: string[];
+  triggerMessage?: string;
+}
+
+export interface RouteActionDef {
+  id: string;
+  label: string;
+  /** null — завершить маршрут. */
+  nextStepId: string | null;
+  tone?: 'default' | 'primary' | 'danger';
+}
+
+export interface RouteStepDef {
+  id: string;
+  title: string;
+  assigneeId?: string | null;
+  instructions?: string;
+  fields: RouteFieldDef[];
+  actions: RouteActionDef[];
+}
+
+export interface RouteTemplate {
+  id: string;
+  listId: string;
+  name: string;
+  description?: string;
+  steps: RouteStepDef[];
+  createdBy?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface RouteHistoryEntry {
+  id: string;
+  at: number;
+  by: string;
+  byName?: string;
+  actionId: string;
+  actionLabel: string;
+  fromStepId?: string;
+  fromStepTitle?: string;
+  toStepId?: string | null;
+  toStepTitle?: string | null;
+  comment?: string;
+}
+
+export interface TaskRoute {
+  templateId?: string;
+  name: string;
+  description?: string;
+  listId?: string;
+  steps: RouteStepDef[];
+  stepId: string;
+  stepStartedAt?: number;
+  startedAt?: number;
+  startedBy?: string;
+  completed?: boolean;
+  completedAt?: number | null;
+  values?: Record<string, string | boolean>;
+  history?: RouteHistoryEntry[];
+}
+
+export function routeOf(t: Task): TaskRoute | null {
+  const route = t.metadata?.route as TaskRoute | null | undefined;
+  return route && typeof route === 'object' && Array.isArray(route.steps) && route.stepId ? route : null;
+}
+
+export function routeStep(route: TaskRoute | null | undefined, stepId?: string | null): RouteStepDef | null {
+  if (!route) return null;
+  return route.steps.find((s) => s.id === (stepId ?? route.stepId)) || null;
+}
+
+async function routeResponse(res: Response): Promise<Task> {
+  if (!res.ok) {
+    let detail = '';
+    try { detail = String((await res.json())?.detail || ''); } catch { /* не JSON */ }
+    throw Object.assign(new Error(detail || String(res.status)), { status: res.status, detail });
+  }
+  const saved = (await res.json()) as Task;
+  const id = String(saved.id);
+  const prev = useTasks.getState().tasks[id];
+  // Запоздавший ответ на сохранение полей не должен откатывать уже пришедший более новый этап.
+  if (prev?.updatedAt && saved.updatedAt && String(saved.updatedAt) < String(prev.updatedAt)) return prev;
+  const merged = { ...prev, ...saved, id };
+  put(merged);
+  return merged;
+}
+
+const noStore = { cache: 'no-store' as RequestCache };
+
+export const folderRoutes = (listId: string) =>
+  fetch(`/api/todos/lists/${encodeURIComponent(listId)}/routes`, noStore)
+    .then((r) => json<{ templates: RouteTemplate[]; ready?: boolean }>(r));
+
+function notifyRoutesChanged(listId: string) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('nx:routes-changed', { detail: String(listId) }));
+}
+
+export const createFolderRoute = (listId: string, body: { name: string; description?: string; steps: RouteStepDef[] }) =>
+  fetch(`/api/todos/lists/${encodeURIComponent(listId)}/routes`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...noStore,
+  }).then((r) => json<RouteTemplate>(r)).then((saved) => { notifyRoutesChanged(listId); return saved; });
+
+export const updateFolderRoute = (listId: string, routeId: string, body: { name: string; description?: string; steps: RouteStepDef[] }) =>
+  fetch(`/api/todos/lists/${encodeURIComponent(listId)}/routes/${encodeURIComponent(routeId)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...noStore,
+  }).then((r) => json<RouteTemplate>(r)).then((saved) => { notifyRoutesChanged(listId); return saved; });
+
+export const deleteFolderRoute = (listId: string, routeId: string) =>
+  fetch(`/api/todos/lists/${encodeURIComponent(listId)}/routes/${encodeURIComponent(routeId)}`, { method: 'DELETE', ...noStore })
+    .then((r) => json<{ ok: boolean }>(r)).then((res) => { notifyRoutesChanged(listId); return res; });
+
+export const applyTaskRoute = (taskId: string, templateId: string) =>
+  fetch(`/api/todos/${encodeURIComponent(taskId)}/route`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ templateId }),
+  }).then(routeResponse);
+
+export const saveTaskRouteValues = (taskId: string, values: Record<string, string | boolean>) =>
+  fetch(`/api/todos/${encodeURIComponent(taskId)}/route/values`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
+  }).then(routeResponse);
+
+export const runTaskRouteAction = (taskId: string, actionId: string, values?: Record<string, string | boolean>, comment = '') =>
+  fetch(`/api/todos/${encodeURIComponent(taskId)}/route/action`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ actionId, ...(values ? { values } : {}), ...(comment.trim() ? { comment: comment.trim() } : {}) }),
+  }).then(routeResponse);
+
+export const removeTaskRoute = (taskId: string) =>
+  fetch(`/api/todos/${encodeURIComponent(taskId)}/route`, { method: 'DELETE' }).then(routeResponse);
 
 // ── Стор ────────────────────────────────────────────────────────────────────
 
@@ -546,6 +692,14 @@ async function json<T>(res: Response): Promise<T> {
     throw new Error(detail || String(res.status));
   }
   return (await res.json()) as T;
+}
+
+/** Человек открыл папку задач — снять «Новое» (у себя сразу, на сервере — отметкой). */
+export function markFolderSeen(id: string): void {
+  const list = useTasks.getState().lists.find((x) => x.id === id);
+  if (!list || !list.isNew) return;
+  setLists((lists) => lists.map((x) => (x.id === id ? { ...x, isNew: false } : x)));
+  void fetch(`/api/todos/lists/${encodeURIComponent(id)}/seen`, { method: 'POST' }).catch(() => undefined);
 }
 
 export const folderShares = (id: string) => fetch(`/api/todos/lists/${encodeURIComponent(id)}/shares`).then((r) => json<{ owner: string; shares: FolderShare[] }>(r));

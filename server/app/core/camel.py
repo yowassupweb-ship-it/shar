@@ -24,6 +24,10 @@ def snake_to_camel(data):
                 new_dict[camel_key] = 'system'
             elif key in preserve_nested_map_keys and isinstance(value, dict):
                 new_dict[camel_key] = value
+            elif camel_key == 'route' and isinstance(value, dict):
+                # Маршрут задачи (todos/route.py) уже хранится в camelCase; в values ключи — id полей
+                # (могут быть с подчёркиваниями), их нельзя переименовывать.
+                new_dict[camel_key] = value
             else:
                 new_dict[camel_key] = snake_to_camel(value)
         

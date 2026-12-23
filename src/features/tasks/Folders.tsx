@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Check, FolderPlus, MoreHorizontal, Palette, Pencil, Share2, Trash2, Users } from 'lucide-react';
+import { Check, FolderPlus, MoreHorizontal, Palette, Pencil, Share2, Trash2, Users, Workflow } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { displayName, useChatStore } from '@/features/chat';
 import { Avatar } from '@/shared/ui/Avatar';
@@ -75,7 +75,7 @@ function FolderChip({ list, count, selected, onSelect, onAction }: {
         title={shared ? `Открыта вам: ${list.sharedLevel === 'edit' ? 'можно править' : 'только просмотр'}` : undefined}
         {...press}
       >
-        <i className="ntf-dot" aria-hidden="true" />{list.name}{shared && <Users size={11} aria-label="Общая папка" />}<span>{count}</span>
+        <i className="ntf-dot" aria-hidden="true" />{list.isNew && <span className="ntl-badge-new">Новое</span>}{list.name}{shared && <Users size={11} aria-label="Общая папка" />}<span>{count}</span>
       </button>
       {mine && (
         <button type="button" className="ntf-more" aria-label={`Действия с папкой «${list.name}»`} onClick={(e) => onAction(list, { element: e.currentTarget, align: 'start' })}>
@@ -87,8 +87,8 @@ function FolderChip({ list, count, selected, onSelect, onAction }: {
 }
 
 /** Меню папки: переименовать, цвет, доступ, удалить (только создателю и админу). */
-export function FolderMenu({ list, anchor, onClose, onRename, onShare, onDeleted }: {
-  list: TaskList; anchor: MenuAnchor; onClose: () => void; onRename: (l: TaskList) => void; onShare: (l: TaskList) => void; onDeleted: (id: string) => void;
+export function FolderMenu({ list, anchor, onClose, onRename, onShare, onRoutes, onDeleted }: {
+  list: TaskList; anchor: MenuAnchor; onClose: () => void; onRename: (l: TaskList) => void; onShare: (l: TaskList) => void; onRoutes?: (l: TaskList) => void; onDeleted: (id: string) => void;
 }) {
   const remove = async () => {
     onClose();
@@ -104,6 +104,9 @@ export function FolderMenu({ list, anchor, onClose, onRename, onShare, onDeleted
     <Menu anchor={anchor} label={list.name} onClose={onClose}>
       <MenuItem icon={<Pencil size={16} />} onSelect={() => { onClose(); onRename(list); }}>Переименовать…</MenuItem>
       <MenuItem icon={<Share2 size={16} />} onSelect={() => { onClose(); onShare(list); }}>Доступ…</MenuItem>
+      {onRoutes && canManageFolder(list) && (
+        <MenuItem icon={<Workflow size={16} />} onSelect={() => { onClose(); onRoutes(list); }}>Маршруты задач…</MenuItem>
+      )}
       <div className="nx-menu-sep" />
       <div className="nx-menu-label"><Palette size={12} aria-hidden="true" /> Цвет</div>
       <div className="ntf-colors" role="radiogroup" aria-label="Цвет папки">
