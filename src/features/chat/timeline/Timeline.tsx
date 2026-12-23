@@ -3,7 +3,7 @@ import { plainFromMarkdown } from '@/features/chat/store';
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyComponent } from '@/shared/ui/lazy';
 import {
-  AlertCircle, ArrowDown, RotateCw,
+  AlertCircle, ArrowDown, ExternalLink, RotateCw,
 } from 'lucide-react';
 import {
   CopyIcon, DeleteIcon, EditIcon, ForwardIcon, PinIcon, PinOffIcon, ReminderIcon, ReplyIcon, SelectIcon,
@@ -93,6 +93,25 @@ function readPosition(chatId: string): { id: string; offset: number } | null {
 }
 
 const INTERACTIVE = 'button, a, audio, video, input, textarea, select, [role="slider"], [data-interactive]';
+
+/** Адрес ссылки для контекстного меню: внешние — как есть, относительные — абсолютным адресом. */
+function linkUrlOf(anchor: HTMLAnchorElement): string {
+  const raw = (anchor.getAttribute('href') || '').trim();
+  if (!raw || raw.startsWith('#')) return '';
+  if (/^(https?:|mailto:|tel:)/i.test(raw)) return raw;
+  if (/^www\./i.test(raw)) return `https://${raw}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return '';
+  try { return new URL(raw, window.location.origin).href; } catch { return ''; }
+}
+
+async function copyLink(url: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Ссылка скопирована', 'success');
+  } catch {
+    showToast('Не удалось скопировать ссылку', 'error');
+  }
+}
 
 type ReadInfo = { ts: number; label: string | null };
 
@@ -215,7 +234,9 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
     closing?: boolean;
   };
   const [menu, updateMenu] = useState<MessageMenu | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ url: string; at: { x: number; y: number } } | null>(null);
   const setMenu = useCallback((next: MessageMenu | null) => {
+    if (next) setLinkMenu(null);
     if (next || !motion.canMove()) updateMenu(next);
     else updateMenu((cur) => cur && !cur.closing ? { ...cur, closing: true } : cur);
   }, []);
@@ -759,6 +780,19 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
 
   const onContextMenu = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
+    // ПКМ по ссылке (в тексте сообщения или на карточке превью) — меню ссылки, а не сообщения:
+    // можно скопировать адрес или открыть его, не заходя в браузерное меню.
+    const link = target.closest<HTMLAnchorElement>('a[href]');
+    if (link && scrollRef.current?.contains(link)) {
+      const url = linkUrlOf(link);
+      if (url) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu(null);
+        setLinkMenu({ url, at: { x: e.clientX, y: e.clientY } });
+        return;
+      }
+    }
     if (!target.closest('.cxm-bubble') || target.closest('a')) return;
     const msg = msgFrom(target);
     if (!msg || msg._status || selection) return;
@@ -1032,6 +1066,40 @@ export default function Timeline({ chatId, chat, query = '', currentMatch, jumpT
           {panel}
         </Menu>
       ))}
+      {linkMenu && (
+        <Menu anchor={linkMenu.at} label="Меню ссылки" onClose={() => setLinkMenu(null)}>
+          <div
+            title={linkMenu.url}
+            style={{
+              maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              padding: '6px 12px 8px', marginBottom: 4, borderBottom: '1px solid var(--border-color)',
+              color: 'var(--text-muted)', fontSize: 'var(--text-2xs)', lineHeight: 1.3,
+            }}
+          >
+            {linkMenu.url}
+          </div>
+          {/^https?:\/\//i.test(linkMenu.url) && (
+            <MenuItem
+              icon={<ExternalLink size={16} />}
+              onSelect={() => {
+                window.open(linkMenu.url, '_blank', 'noopener,noreferrer');
+                setLinkMenu(null);
+              }}
+            >
+              Открыть ссылку
+            </MenuItem>
+          )}
+          <MenuItem
+            icon={<CopyIcon size={16} />}
+            onSelect={() => {
+              void copyLink(linkMenu.url);
+              setLinkMenu(null);
+            }}
+          >
+            Копировать ссылку
+          </MenuItem>
+        </Menu>
+      )}
       {viewer && (
         <ImageViewer
           items={viewer.items}
