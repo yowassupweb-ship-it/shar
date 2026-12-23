@@ -104,7 +104,7 @@ export function FolderMenu({ list, anchor, onClose, onRename, onShare, onRoutes,
     <Menu anchor={anchor} label={list.name} onClose={onClose}>
       <MenuItem icon={<Pencil size={16} />} onSelect={() => { onClose(); onRename(list); }}>Переименовать…</MenuItem>
       <MenuItem icon={<Share2 size={16} />} onSelect={() => { onClose(); onShare(list); }}>Доступ…</MenuItem>
-      {onRoutes && canManageFolder(list) && (
+      {onRoutes && (canManageFolder(list) || list.sharedLevel === 'edit') && (
         <MenuItem icon={<Workflow size={16} />} onSelect={() => { onClose(); onRoutes(list); }}>Триггеры задач…</MenuItem>
       )}
       <div className="nx-menu-sep" />

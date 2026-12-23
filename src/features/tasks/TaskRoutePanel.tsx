@@ -61,7 +61,7 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
   const [setupOpen, setSetupOpen] = useState(false);
 
   const hasRoute = Boolean(route);
-  const canManageRoutes = Boolean(list && canManageFolder(list));
+  const canManageRoutes = Boolean(list && (canManageFolder(list) || list.sharedLevel === 'edit'));
   const serverValuesKey = JSON.stringify(route?.values || {});
 
   useEffect(() => {
@@ -228,7 +228,7 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
     if (templatesReady === false) return startShell('Не удалось загрузить триггеры папки — проверьте связь с сервером.');
     if (!templates.length) {
       if (!canManageRoutes) {
-        return startShell(`В папке «${list.name}» пока нет триггеров. Создатель папки может настроить их в меню папки «Триггеры задач».`);
+        return startShell(`В папке «${list.name}» пока нет триггеров. Создатель папки или участник с правом правки может настроить их в меню папки «Триггеры задач».`);
       }
       return (
         <>

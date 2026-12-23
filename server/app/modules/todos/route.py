@@ -215,8 +215,8 @@ def _folder_manage(list_id: str, me: Identity) -> dict:
     row = db.conn.fetch_one("SELECT * FROM todo_lists WHERE id = %s", (str(list_id),))
     if not row:
         raise HTTPException(status_code=404, detail="Папка не найдена")
-    if not me.is_admin and str(row.get("creator_id") or "") != me.user_id:
-        raise HTTPException(status_code=403, detail="Триггерами папки управляет её создатель")
+    if not me.is_admin and str(row.get("creator_id") or "") != me.user_id and folders.task_level({"list_id": str(list_id)}, me.user_id) != "edit":
+        raise HTTPException(status_code=403, detail="Триггерами папки управляет её создатель или участник с правом правки")
     return dict(row)
 
 
