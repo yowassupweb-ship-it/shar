@@ -37,9 +37,149 @@ function whenText(ms: number): string {
   return `${date}, ${d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+function pluralSteps(count: number): string {
+  return `${count} ${count === 1 ? 'этап' : count < 5 ? 'этапа' : 'этапов'}`;
+}
+
+/**
+ * Компактное меню «Триггер» в задаче: запуск шаблона папки и переход к настройке.
+ * Сама панель триггера в теле задачи показывается только у запущенного дела —
+ * пустая плашка не занимает место над текстом.
+ */
+export function TaskTriggerMenu({ task, viewOnly, anchor, onClose }: {
+  task: Task;
+  viewOnly: boolean;
+  anchor: MenuAnchor | null;
+  onClose: () => void;
+}) {
+  const listId = task.listId ? String(task.listId) : '';
+  const list = useTasks((s) => s.lists.find((l) => l.id === listId));
+  const [templates, setTemplates] = useState<RouteTemplate[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [routesTick, setRoutesTick] = useState(0);
+  const canManage = Boolean(list && (canManageFolder(list) || list.sharedLevel === 'edit'));
+
+  useEffect(() => {
+    if (!listId) return undefined;
+    const onChanged = (event: Event) => {
+      if (String((event as CustomEvent).detail || '') === listId) setRoutesTick((n) => n + 1);
+    };
+    window.addEventListener('nx:routes-changed', onChanged);
+    return () => window.removeEventListener('nx:routes-changed', onChanged);
+  }, [listId]);
+
+  useEffect(() => {
+    if (!listId || viewOnly) { setTemplates(null); setError(''); return undefined; }
+    if (!anchor) return undefined;
+    let alive = true;
+    setTemplates(null);
+    setError('');
+    folderRoutes(listId)
+      .then((res) => {
+        if (!alive) return;
+        setTemplates(res.templates || []);
+        if (res.ready === false) setError('Хранилище настроек недоступно — проверьте связь с сервером.');
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setTemplates([]);
+        setError(errorText(err, 'Не удалось загрузить триггеры'));
+      });
+    return () => { alive = false; };
+  }, [anchor, listId, viewOnly, routesTick]);
+
+  const start = async (template: RouteTemplate) => {
+    if (busy) return;
+    setBusy(template.id);
+    setError('');
+    try {
+      await applyTaskRoute(task.id, template.id);
+      showToast(`Триггер «${template.name}» запущен`, 'success');
+      onClose();
+    } catch (err) {
+      const msg = errorText(err, 'Не удалось запустить триггер');
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const openSetup = () => {
+    onClose();
+    setSetupOpen(true);
+  };
+
+  const sheet = setupOpen && list ? <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} /> : null;
+  if (!anchor) return sheet;
+
+  let body: React.ReactNode;
+  if (!listId) {
+    body = <p className="ntr-menu-note">Сначала выберите папку задачи — триггеры живут в папках.</p>;
+  } else if (!list) {
+    body = <div className="ntr-menu-wait" role="status"><Spinner size={14} /> Загружаю папку…</div>;
+  } else if (viewOnly) {
+    body = <p className="ntr-menu-note">Папка открыта только для просмотра — запустить триггер может участник с правом правки.</p>;
+  } else if (templates === null) {
+    body = <div className="ntr-menu-wait" role="status"><Spinner size={14} /> Загружаю триггеры…</div>;
+  } else if (error && !templates.length) {
+    body = <p className="ntr-menu-note ntr-menu-note--error" role="alert"><AlertCircle size={13} aria-hidden="true" />{error}</p>;
+  } else {
+    body = (
+      <>
+        {templates.length > 0 ? (
+          <>
+            <div className="nx-menu-label">Запустить триггер</div>
+            {templates.map((t) => (
+              <MenuItem
+                key={t.id}
+                icon={busy === t.id ? <Spinner size={14} /> : <Play size={15} aria-hidden="true" />}
+                disabled={Boolean(busy)}
+                onSelect={() => void start(t)}
+              >
+                <span className="ntr-menu-tpl">
+                  <b>{t.name}</b>
+                  <small>{pluralSteps(t.steps.length)}</small>
+                </span>
+              </MenuItem>
+            ))}
+          </>
+        ) : (
+          <p className="ntr-menu-note">
+            В папке «{list.name}» пока нет триггеров.
+            {canManage
+              ? ' Соберите этапы — и дело пойдёт по ним.'
+              : ' Создатель папки или участник с правом правки может настроить их в меню папки «Триггеры задач».'}
+          </p>
+        )}
+        {error && templates.length > 0 && <p className="ntr-menu-note ntr-menu-note--error" role="alert">{error}</p>}
+        {canManage && (
+          <>
+            {templates.length > 0 && <div className="nx-menu-sep" />}
+            <MenuItem icon={<Workflow size={15} aria-hidden="true" />} onSelect={openSetup}>
+              {templates.length ? 'Настроить триггеры папки…' : 'Настроить триггер'}
+            </MenuItem>
+          </>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Menu anchor={anchor} label="Триггер задачи" onClose={onClose} width={300}>
+        {body}
+      </Menu>
+      {sheet}
+    </>
+  );
+}
+
 /**
  * Триггер задачи: одно дело проходит этапы и меняет ответственного, не распадаясь
- * на отдельные задачи. Шаблоны живут у папки, запущенный триггер — в metadata.route.
+ * на отдельные задачи. Панель видна только когда триггер запущен (снимок — в metadata.route).
  */
 export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; draft: boolean; viewOnly: boolean }) {
   const route = routeOf(task);
@@ -47,9 +187,6 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
   const me = myId();
   const listId = task.listId ? String(task.listId) : '';
   const list = useTasks((s) => s.lists.find((l) => l.id === listId));
-  const [templates, setTemplates] = useState<RouteTemplate[] | null>(null);
-  const [templatesReady, setTemplatesReady] = useState(true);
-  const [startMenu, setStartMenu] = useState<MenuAnchor | null>(null);
   const [routeMenu, setRouteMenu] = useState<MenuAnchor | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -57,38 +194,8 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
   const [comment, setComment] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const [routesTick, setRoutesTick] = useState(0);
-  const [setupOpen, setSetupOpen] = useState(false);
 
-  const hasRoute = Boolean(route);
-  const canManageRoutes = Boolean(list && (canManageFolder(list) || list.sharedLevel === 'edit'));
   const serverValuesKey = JSON.stringify(route?.values || {});
-
-  useEffect(() => {
-    if (draft || !listId) return undefined;
-    const onChanged = (event: Event) => {
-      if (String((event as CustomEvent).detail || '') === listId) setRoutesTick((n) => n + 1);
-    };
-    window.addEventListener('nx:routes-changed', onChanged);
-    return () => window.removeEventListener('nx:routes-changed', onChanged);
-  }, [draft, listId]);
-
-  useEffect(() => {
-    if (draft || !listId || hasRoute) {
-      if (!hasRoute) { setTemplates(null); setTemplatesReady(true); }
-      return undefined;
-    }
-    let alive = true;
-    setTemplates(null);
-    folderRoutes(listId)
-      .then((res) => {
-        if (!alive) return;
-        setTemplates(res.templates || []);
-        setTemplatesReady(res.ready !== false);
-      })
-      .catch(() => { if (alive) { setTemplates([]); setTemplatesReady(false); } });
-    return () => { alive = false; };
-  }, [draft, listId, hasRoute, routesTick]);
 
   useEffect(() => {
     setValues({ ...(route?.values || {}) });
@@ -142,23 +249,6 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
     }
   };
 
-  const start = async (template: RouteTemplate) => {
-    setStartMenu(null);
-    if (busy) return;
-    setBusy('start');
-    setError('');
-    try {
-      await applyTaskRoute(task.id, template.id);
-      showToast(`Триггер «${template.name}» запущен`, 'success');
-    } catch (err) {
-      const msg = errorText(err, 'Не удалось запустить триггер');
-      setError(msg);
-      showToast(msg, 'error');
-    } finally {
-      setBusy('');
-    }
-  };
-
   const runAction = async (action: RouteActionDef) => {
     if (!canAct || busy) return;
     setAttempted(true);
@@ -205,77 +295,9 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
     }
   };
 
-  if (draft) return null;
-
-  const startShell = (text: string, action?: React.ReactNode, loadingState = false) => (
-    <section className="ntr-panel ntr-start" aria-label="Триггер задачи">
-      <div className="ntr-start-row">
-        <span className="ntr-icon" aria-hidden="true">{loadingState ? <Spinner size={16} /> : <Workflow size={17} />}</span>
-        <div className="ntr-start-text">
-          <b>Триггер задачи</b>
-          <span>{text}</span>
-        </div>
-        {action}
-      </div>
-    </section>
-  );
-
-  if (!route) {
-    if (!listId) return startShell('Сначала выберите папку задачи — триггеры живут в папках.');
-    if (!list) return startShell('Загружаю папку задачи…', undefined, true);
-    if (viewOnly) return startShell('Папка открыта только для просмотра — запустить триггер может участник с правом правки.');
-    if (templates === null) return startShell('Загружаю триггеры папки…', undefined, true);
-    if (templatesReady === false) return startShell('Не удалось загрузить триггеры папки — проверьте связь с сервером.');
-    if (!templates.length) {
-      if (!canManageRoutes) {
-        return startShell(`В папке «${list.name}» пока нет триггеров. Создатель папки или участник с правом правки может настроить их в меню папки «Триггеры задач».`);
-      }
-      return (
-        <>
-          {startShell(
-            `В папке «${list.name}» пока нет триггеров — соберите этапы, и дело пойдёт по ним.`,
-            <button type="button" className="nx-primary ntr-start-btn" onClick={() => setSetupOpen(true)}>
-              <Workflow size={14} aria-hidden="true" />
-              Настроить триггер
-            </button>,
-          )}
-          {setupOpen && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
-        </>
-      );
-    }
-    return (
-      <>
-        {startShell(
-          'Проведите дело по этапам — с ответственными, полями и передачей дальше.',
-          <button
-            type="button"
-            className="nx-primary ntr-start-btn"
-            disabled={busy === 'start'}
-            aria-haspopup="menu"
-            aria-expanded={Boolean(startMenu)}
-            onClick={(e) => setStartMenu(startMenu ? null : { element: e.currentTarget, align: 'end' })}
-          >
-            {busy === 'start' ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
-            Запустить триггер
-          </button>,
-        )}
-        {startMenu && (
-          <Menu anchor={startMenu} label="Выберите триггер" onClose={() => setStartMenu(null)}>
-            {templates.map((t) => (
-              <MenuItem key={t.id} icon={<Workflow size={15} aria-hidden="true" />} onSelect={() => void start(t)}>
-                <span className="ntr-menu-tpl">
-                  <b>{t.name}</b>
-                  <small>{t.steps.length} {t.steps.length === 1 ? 'этап' : t.steps.length < 5 ? 'этапа' : 'этапов'}</small>
-                </span>
-              </MenuItem>
-            ))}
-          </Menu>
-        )}
-        {error && <div className="ntr-panel ntr-panel-plain"><p className="ntr-error" role="alert"><AlertCircle size={14} aria-hidden="true" />{error}</p></div>}
-        {setupOpen && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
-      </>
-    );
-  }
+  // Нет запущенного триггера — в теле задачи ничего не занимаем: запуск и настройка
+  // живут в компактном меню «Триггер» (TaskTriggerMenu).
+  if (draft || !route) return null;
 
   const assigneeName = stepAssignee ? userName(stepAssignee) : '';
   const currentTitle = completed ? 'Триггер завершён' : `Этап ${currentIndex + 1} из ${route.steps.length}`;

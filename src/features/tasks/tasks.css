@@ -899,6 +899,9 @@ html[data-platform="electron"] .ntd-shell > :is(.nws-cm, .ntd-cm-scrim) { animat
 .ntr-menu-tpl { display: grid; gap: 1px; text-align: left; }
 .ntr-menu-tpl b { font-weight: var(--weight-medium); }
 .ntr-menu-tpl small { color: var(--text-muted); font-size: 10px; }
+.ntr-menu-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 6px 10px 8px; max-width: 300px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; }
+.ntr-menu-note--error { color: var(--state-danger); }
+.ntr-menu-wait { display: flex; align-items: center; gap: 7px; padding: 8px 10px; color: var(--text-muted); font-size: var(--text-xs); }
 
 .ntr-steps { list-style: none; margin: 0; padding: 0 12px 10px; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .ntr-steps::-webkit-scrollbar { display: none; }

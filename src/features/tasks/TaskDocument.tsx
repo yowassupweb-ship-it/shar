@@ -15,7 +15,7 @@ import { Avatar } from '@/shared/ui/Avatar';
 import { CommentIcon } from '@/shared/ui/CommentIcon';
 import { askConfirm, Menu, MenuItem, overlayRoot, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import {
-  assigneesOf, canAddToFolder, chainOf, chainOwnerOf, customerOf, deleteTask, routeOf, routeStep, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
+  assigneesOf, canAddToFolder, canManageFolder, chainOf, chainOwnerOf, customerOf, deleteTask, routeOf, routeStep, setChain, setOpenTask, setTaskOpenComments, shownAssignees, useTaskStream, isDraft, publishDraft, relevantLists, isDone, myId, PRIORITIES, saveText, STATUSES, statusOf, taskMarkdown, updateTask, useTasks,
   type Priority, type Status, type Task,
 } from './api';
 import { daysId, daysOf, repeatIdOf, repeatLabel, repeatTimeOf, syncTaskRepeat, TASK_REPEATS, WEEKDAYS } from './repeat';
@@ -32,7 +32,8 @@ import type { TaskEditorHandle } from './TaskEditor';
 const TaskEditor = lazy(() => import('./TaskEditor'));
 import TaskFilePreview from './TaskFilePreview';
 import { AgentReports, AgentSheet } from './AgentTask';
-import TaskRoutePanel from './TaskRoutePanel';
+import TaskRoutePanel, { TaskTriggerMenu } from './TaskRoutePanel';
+import RouteTemplatesSheet from './RouteTemplatesSheet';
 import { taskAgent, type TaskAgent } from './api';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import { Spinner } from '@/shared/ui/Spinner';
@@ -121,6 +122,9 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const [people, setPeople] = useState<'assignees' | 'customer' | 'owner' | null>(null);
   const [versions, setVersions] = useState(false);
   const [newFolder, setNewFolder] = useState(false);
+  // Компактное меню «Триггер» в свойствах/деталях и редактор шаблонов из меню «Ещё».
+  const [triggerMenu, setTriggerMenu] = useState<MenuAnchor | null>(null);
+  const [routesSetup, setRoutesSetup] = useState(false);
   // Редко меняемые свойства — во всплывающей панели справа от «Детали»: она не сдвигает текст задачи.
   const [detailsAnchor, setDetailsAnchor] = useState<HTMLElement | null>(null);
   // Телефон: кнопка форматирования из визуального редактора встаёт в шапку, а не плавает поверх текста.
@@ -462,6 +466,8 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const route = routeOf(task);
   const routeIndex = route ? route.steps.findIndex((step) => step.id === route.stepId) : -1;
   const routeNow = route && !route.completed ? routeStep(route) : null;
+  const listForRoutes = lists.find((l) => l.id === task.listId);
+  const canManageRoutes = Boolean(listForRoutes && (canManageFolder(listForRoutes) || listForRoutes.sharedLevel === 'edit'));
   const focusRoute = () => {
     setDetailsAnchor(null);
     const el = document.querySelector<HTMLElement>('.ntd .ntr-panel');
@@ -475,6 +481,20 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       el.classList.add('ntr-panel--flash');
       window.setTimeout(() => el.classList.remove('ntr-panel--flash'), 1000);
     });
+  };
+  // Триггер запущен — показываем его панель; нет — компактное меню запуска/настройки.
+  const openTrigger = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (route) { focusRoute(); return; }
+    setDetailsAnchor(null);
+    setTriggerMenu({ element: e.currentTarget, align: 'start' });
+  };
+  const openTriggerFromDetails = () => {
+    if (route) { focusRoute(); return; }
+    const pop = detailsRef.current?.getBoundingClientRect();
+    setDetailsAnchor(null);
+    setTriggerMenu(pop
+      ? { x: Math.round(pop.right), y: Math.round(pop.top) }
+      : { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) });
   };
 
   const repeat = repeatIdOf(task);
@@ -528,7 +548,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         <FolderClosed size={14} aria-hidden="true" />{list?.name || 'Без папки'}
       </button>
       {!draft && (
-        <button type="button" className="ntd-chip" data-on={route && !route.completed ? 'true' : undefined} onClick={focusRoute} title="Триггер задачи">
+        <button type="button" className="ntd-chip" data-on={route && !route.completed ? 'true' : undefined} onClick={openTrigger} aria-haspopup="menu" title="Триггер задачи">
           <Workflow size={14} aria-hidden="true" />
           {route ? (route.completed ? 'Триггер завершён' : `Этап ${routeIndex + 1} из ${route.steps.length}`) : 'Триггер'}
         </button>
@@ -650,6 +670,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
 
       <AttachmentList items={attachments} onPreview={setPreview} onRemove={viewOnly ? undefined : detach} />
       {!draft && <TaskRoutePanel task={task} draft={draft} viewOnly={viewOnly} />}
+      {!draft && <TaskTriggerMenu task={task} viewOnly={viewOnly} anchor={triggerMenu} onClose={() => setTriggerMenu(null)} />}
       {agentOn && !draft && <AgentReports task={task} version={agentVersion} onOpen={openAgent} />}
       <input ref={filePick} type="file" multiple hidden onChange={(e) => { taskEditor.current?.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
@@ -771,10 +792,14 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       {menu?.kind === 'more' && (
         <Menu anchor={menu.anchor} label="Задача" onClose={() => setMenu(null)}>
           {!draft && <MenuItem icon={<History size={16} />} onSelect={() => { setMenu(null); void save(); setVersions(true); }}>История версий…</MenuItem>}
+          {!draft && listForRoutes && canManageRoutes && (
+            <MenuItem icon={<Workflow size={16} />} onSelect={() => { setMenu(null); setRoutesSetup(true); }}>Триггеры папки «{listForRoutes.name}»…</MenuItem>
+          )}
           {!draft && <div className="nx-menu-sep" />}
           <MenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={() => { setMenu(null); void remove(); }}>{draft ? 'Удалить черновик' : 'Удалить задачу'}</MenuItem>
         </Menu>
       )}
+      {routesSetup && listForRoutes && <RouteTemplatesSheet list={listForRoutes} onClose={() => setRoutesSetup(false)} />}
       {detailsAnchor && createPortal(
         <div ref={detailsRef} className="ntd-details-pop" role="dialog" aria-label="Детали задачи"
           style={{ left: detailsPos?.left ?? 0, top: detailsPos?.top ?? 0, visibility: detailsPos ? 'visible' : 'hidden' }}>
@@ -797,13 +822,13 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
             <ChevronRight size={13} aria-hidden="true" />
           </button>
           {!draft && (
-            <button type="button" className="ntd-details-row" onClick={focusRoute}>
+            <button type="button" className="ntd-details-row" aria-haspopup="menu" onClick={openTriggerFromDetails}>
               <Workflow size={14} aria-hidden="true" />
               <span className="ntd-details-row-label">Триггер</span>
               <span className="ntd-details-row-value">
                 {route
                   ? (route.completed ? 'Завершён' : routeNow ? `Этап ${routeIndex + 1} из ${route.steps.length} · ${routeNow.title}` : route.name)
-                  : 'Нет — настроить или запустить'}
+                  : 'Нет — запустить или настроить'}
               </span>
               <ChevronRight size={13} aria-hidden="true" />
             </button>
