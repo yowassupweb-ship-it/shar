@@ -1592,6 +1592,202 @@ ipcMain.handle('call:open', (_event, data) => {
   return true;
 });
 
+// ── Meeting Window (конференция в отдельном окне) ────────────────────────────
+// Встреча — самостоятельное окно Shar OS, а не слой поверх чатов: внутри
+// живёт собственная сессия meetingStore (WebRTC, звук, чат встречи), а главное
+// окно остаётся свободным. Страница — тот же интерфейс по адресу /call/<токен>?window=1.
+let meetingWindowRef = null;
+let meetingWindowToken = '';
+// Звонок убран в Шар: окно встречи скрыто, а в главном окне висит свёрнутая полоска.
+let meetingHidden = false;
+let meetingState = null;
+
+function meetingMiniPayload() {
+  if (meetingState && typeof meetingState === 'object') return meetingState;
+  return { token: meetingWindowToken, title: 'Звонок' };
+}
+
+function meetingSendToMain(channel, payload) {
+  const main = mainWindowRef;
+  if (!main || main.isDestroyed()) return;
+  try { main.webContents.send(channel, payload); } catch { /* окно закрывается */ }
+}
+
+/** Показать окно встречи (в т.ч. из свёрнутой полоски в Шаре) и убрать полоску. */
+function showMeetingWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  meetingHidden = false;
+  meetingSendToMain('meeting:restored');
+}
+
+function createMeetingWindow(token) {
+  const tokenStr = String(token || '');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(tokenStr)) return { ok: false, error: 'bad_token' };
+  if (meetingWindowRef && !meetingWindowRef.isDestroyed()) {
+    if (meetingWindowToken !== tokenStr) {
+      if (!meetingHidden) {
+        if (meetingWindowRef.isMinimized()) meetingWindowRef.restore();
+        meetingWindowRef.show();
+        meetingWindowRef.focus();
+      }
+      return { ok: false, busy: true };
+    }
+    showMeetingWindow(meetingWindowRef);
+    return { ok: true, focused: true };
+  }
+
+  const base = String(uiBaseUrl || resolveRemoteUrl() || '').replace(/\/+$/, '');
+  if (!base) return { ok: false, error: 'no_base' };
+
+  let bounds = { width: 1120, height: 760 };
+  try {
+    const { screen } = require('electron');
+    const anchor = mainWindowRef && !mainWindowRef.isDestroyed() ? mainWindowRef.getBounds() : null;
+    const area = (anchor ? screen.getDisplayMatching(anchor) : screen.getPrimaryDisplay()).workArea;
+    const width = Math.min(1120, Math.max(720, area.width - 96));
+    const height = Math.min(760, Math.max(520, area.height - 96));
+    bounds = {
+      width,
+      height,
+      x: Math.round(area.x + (area.width - width) / 2),
+      y: Math.round(area.y + (area.height - height) / 2),
+    };
+  } catch { /* центр по умолчанию */ }
+
+  meetingWindowToken = tokenStr;
+  meetingHidden = false;
+  meetingState = null;
+  const win = new BrowserWindow({
+    ...bounds,
+    minWidth: 640,
+    minHeight: 480,
+    show: false,
+    // Окно без системной рамки и заголовка: вся шапка — внутри комнаты встречи
+    // (её же тянем мышью, кнопки «Свернуть в Шар» и «Выйти» — там же).
+    frame: false,
+    backgroundColor: '#101012',
+    icon: path.join(__dirname, 'icon.png'),
+    title: 'Звонок',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      // Звук и связь встречи не должны засыпать, когда окно свёрнуто в Шар или не в фокусе.
+      backgroundThrottling: false,
+      spellcheck: true,
+    },
+  });
+  meetingWindowRef = win;
+  win.setMenuBarVisibility(false);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    // Внутри окна допустима только эта встреча; остальное — в основном окне,
+    // чтобы окно звонка не превращалось во второе приложение.
+    try {
+      const target = new URL(url);
+      if (target.origin === new URL(base).origin && target.pathname === `/call/${encodeURIComponent(tokenStr)}`) return;
+    } catch { /* некорректный адрес — запрещаем */ }
+    event.preventDefault();
+    const main = mainWindowRef;
+    if (main && !main.isDestroyed()) {
+      if (main.isMinimized()) main.restore();
+      main.show();
+      main.focus();
+    }
+  });
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+    meetingHidden = false;
+    meetingSendToMain('meeting:restored');
+  });
+  win.webContents.on('render-process-gone', () => {
+    if (!win.isDestroyed()) win.close();
+  });
+  win.on('closed', () => {
+    if (meetingWindowRef === win) {
+      meetingWindowRef = null;
+      meetingWindowToken = '';
+      meetingHidden = false;
+      meetingState = null;
+      meetingSendToMain('meeting:closed');
+    }
+  });
+  void win.loadURL(`${base}/call/${encodeURIComponent(tokenStr)}?window=1`);
+  return { ok: true };
+}
+
+ipcMain.handle('meeting:open', (_event, data) => {
+  const token = typeof data === 'string' ? data : data && data.token;
+  return createMeetingWindow(token);
+});
+
+ipcMain.on('meeting:close', (event) => {
+  const win = meetingWindowRef;
+  if (win && !win.isDestroyed() && event.sender === win.webContents) win.close();
+});
+
+// Кнопка «−» в окне встречи: убрать звонок в Шар (скрыть окно и показать полоску
+// в главном окне), а не в панель задач.
+ipcMain.on('meeting:minimize', (event) => {
+  const win = meetingWindowRef;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+  win.hide();
+  meetingHidden = true;
+  const state = meetingMiniPayload();
+  meetingSendToMain('meeting:minimized', state);
+  meetingSendToMain('meeting:state', state);
+});
+
+// Двойной клик по шапке окна встречи (окно без системной рамки) — развернуть/восстановить.
+ipcMain.on('meeting:toggle-maximize', (event) => {
+  const win = meetingWindowRef;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+});
+
+// Окно встречи присылает своё состояние (название, участники, микрофон, таймер).
+ipcMain.on('meeting:state', (event, state) => {
+  const win = meetingWindowRef;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+  meetingState = state && typeof state === 'object' ? state : null;
+  if (meetingHidden) meetingSendToMain('meeting:state', meetingMiniPayload());
+});
+
+// Развернуть звонок из полоски в Шаре.
+ipcMain.on('meeting:restore', () => {
+  const win = meetingWindowRef;
+  if (win && !win.isDestroyed()) showMeetingWindow(win);
+  else meetingSendToMain('meeting:restored');
+});
+
+// Действия из свёрнутой полоски: микрофон, чат (с разворотом окна), выход.
+ipcMain.on('meeting:mini-action', (_event, action) => {
+  const win = meetingWindowRef;
+  if (!win || win.isDestroyed()) { meetingSendToMain('meeting:closed'); return; }
+  const act = String(action || '');
+  if (act === 'chat' || act === 'restore') showMeetingWindow(win);
+  if (act === 'toggleMic' || act === 'chat' || act === 'leave') {
+    try { win.webContents.send('meeting:command', act); } catch { /* окно уже закрывается */ }
+  }
+});
+
+// После перезагрузки главного окна вернуть полоску, если звонок всё ещё свёрнут в Шар.
+ipcMain.handle('meeting:mini-get', () => {
+  const open = meetingWindowRef && !meetingWindowRef.isDestroyed();
+  return open && meetingHidden ? { minimized: true, state: meetingMiniPayload() } : { minimized: false };
+});
+
 // ── Значок непрочитанных на кнопке панели задач и в трее ──────────────────────
 // Картинка рисуется прямо в памяти (красный кружок с числом, шрифт 3×5 клеток).
 // Раньше её снимали capturePage() с невидимого BrowserWindow: скрытое окно не

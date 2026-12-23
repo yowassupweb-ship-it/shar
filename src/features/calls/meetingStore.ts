@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { showToast } from '@/shared/ui/Toast';
 import { MeetingConnection, type MeetingStatusTone } from './meetingRoom';
-import { meetingApi, type MeetingChatMessage, type MeetingJoin, type MeetingParticipant } from './meetingApi';
+import { meetingApi, type MeetingChatMessage, type MeetingCursor, type MeetingJoin, type MeetingParticipant } from './meetingApi';
+import { meetingDesktop } from './desktop';
 import {
   applySinkToAll, canSelectSink, getAudioOutputsInfo, isIOSDevice, primeIOSAudioCompanion, refreshAudioOutputs,
   resetAudioRoute, resumeAudioPlayback, routeTargetForSpeaker, type AudioOutputsInfo,
@@ -19,6 +20,8 @@ interface MeetingStoreState {
   participants: MeetingParticipant[];
   audio: Record<string, MediaStream>;
   video: Record<string, MediaStream>;
+  /** Курсоры зрителей на демонстрации экрана (по id участника). */
+  cursors: Record<string, MeetingCursor>;
   messages: MeetingChatMessage[];
   chatOpen: boolean;
   chatUnread: number;
@@ -55,6 +58,7 @@ const INITIAL = {
   participants: [] as MeetingParticipant[],
   audio: {} as Record<string, MediaStream>,
   video: {} as Record<string, MediaStream>,
+  cursors: {} as Record<string, MeetingCursor>,
   messages: [] as MeetingChatMessage[],
   chatOpen: false,
   chatUnread: 0,
@@ -248,6 +252,15 @@ export const useMeetingStore = create<MeetingStoreState & MeetingStoreActions>((
             };
           });
         },
+        onCursor: (cursor) => {
+          if (get().session?.meeting.token !== token) return;
+          set((s) => ({
+            cursors: {
+              ...s.cursors,
+              [cursor.participantId]: { ...cursor, at: Date.now() },
+            },
+          }));
+        },
       },
     });
     connection = conn;
@@ -370,6 +383,11 @@ export function getMeetingConnection(): MeetingConnection | null {
   return connection;
 }
 
+/** Передать курсор зрителя на демонстрации экрана всем участникам встречи. */
+export function sendMeetingCursor(screenId: string, x: number, y: number): void {
+  connection?.sendCursor(screenId, x, y);
+}
+
 /** Уровни говорящих для подсветки/ауры вокруг аватарок в комнате. */
 export function meetingSpeakerLevels(): Record<string, number> {
   if (!connection) return {};
@@ -387,8 +405,10 @@ export function meetingElapsedSeconds(startedAt: number | null): number {
 
 /**
  * Открыть встречу из приложения (из чата, карточки-приглашения или после создания):
- * вход без микрофона, звонок идёт поверх текущего раздела — его можно свернуть в полоску
- * и продолжить переписку. Для гостей по ссылке /call/<токен> остаётся отдельная страница.
+ * в Shar OS — отдельным окном (вход без микрофона делает уже само окно),
+ * в браузере — вход без микрофона поверх текущего раздела, его можно свернуть
+ * в полоску и продолжить переписку. Для гостей по ссылке /call/<токен> остаётся
+ * отдельная страница.
  */
 export async function openMeetingFromApp(token: string): Promise<void> {
   const st = useMeetingStore.getState();
@@ -406,6 +426,14 @@ export async function openMeetingFromApp(token: string): Promise<void> {
     const info = await meetingApi.info(token);
     if (!info.me) throw new Error('Войдите в Шар, чтобы присоединиться к звонку');
     if (info.maxParticipants && info.participantCount >= info.maxParticipants) throw new Error('В комнате нет мест');
+    const desktop = meetingDesktop();
+    if (desktop) {
+      const res = await desktop.open(token);
+      if (!res?.ok && !res?.focused) {
+        throw new Error(res?.busy ? 'Вы уже в другом звонке' : 'Не удалось открыть окно звонка');
+      }
+      return;
+    }
     const joined = await meetingApi.join(token, '');
     await useMeetingStore.getState().startMeeting(joined, false);
   } catch (err) {

@@ -38,6 +38,19 @@ export interface UpdaterStatus {
   message?: string;
 }
 
+/** Состояние окна встречи для свёрнутой полоски в главном окне Шара. */
+export interface MeetingMiniState {
+  token: string;
+  title: string;
+  statusText?: string;
+  statusTone?: 'ok' | 'warn' | 'error';
+  participants?: number;
+  micOn?: boolean;
+  micBusy?: boolean;
+  chatUnread?: number;
+  startedAt?: number | null;
+}
+
 export interface SharDesktop {
   platform: string;
   appVersion?: string;
@@ -107,6 +120,22 @@ export interface SharDesktop {
   call?: {
     onIslandUpdate?: (callback: (data: { state: string | null; callerName?: string } | null) => void) => () => void;
     islandAction: (action: 'answer' | 'reject' | 'hangup' | 'restore') => void;
+  };
+  /** Конференция (встреча) в отдельном окне Shar OS и её полоска в главном окне. */
+  meeting?: {
+    open: (token: string) => Promise<{ ok: boolean; focused?: boolean; busy?: boolean; error?: string }>;
+    minimize: () => void;
+    close: () => void;
+    publishState?: (state: MeetingMiniState | null) => void;
+    toggleMaximize?: () => void;
+    restore?: () => void;
+    miniAction?: (action: 'toggleMic' | 'chat' | 'leave' | 'restore') => void;
+    miniState?: () => Promise<{ minimized: boolean; state?: MeetingMiniState | null }>;
+    onCommand?: (callback: (action: 'toggleMic' | 'chat' | 'leave') => void) => (() => void) | void;
+    onMinimized?: (callback: (state: MeetingMiniState | null) => void) => (() => void) | void;
+    onRestored?: (callback: () => void) => (() => void) | void;
+    onClosed?: (callback: () => void) => (() => void) | void;
+    onState?: (callback: (state: MeetingMiniState | null) => void) => (() => void) | void;
   };
   updater?: {
     onStatus: (callback: (data: UpdaterStatus) => void) => () => void;

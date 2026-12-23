@@ -10,6 +10,7 @@ import { MeetingClock, MeetingStage } from './MeetingStage';
 import { meetingLink } from './meetingApi';
 import MeetingInviteDialog from './MeetingInviteDialog';
 import { meetingElapsedSeconds, meetingSpeakerLevels, useMeetingStore } from './meetingStore';
+import { useMiniDrag } from './useMiniDrag';
 import './meeting.css';
 
 function formatClock(seconds: number): string {
@@ -21,7 +22,14 @@ function formatClock(seconds: number): string {
  * Комната встречи (конференции). Состояние соединения и медиа живёт в meetingStore,
  * поэтому при сворачивании звонка и переходе в чат разговор не обрывается.
  */
-export function MeetingRoomView({ onMinimize, overlay = false }: { onMinimize?: () => void; overlay?: boolean }) {
+export function MeetingRoomView({ onMinimize, overlay = false, minimizeTitle, windowChrome = false, onHeaderDoubleClick }: {
+  onMinimize?: () => void;
+  overlay?: boolean;
+  minimizeTitle?: string;
+  /** Окно Shar OS без системной рамки: шапка комнаты — область перетаскивания окна. */
+  windowChrome?: boolean;
+  onHeaderDoubleClick?: () => void;
+}) {
   const session = useMeetingStore((s) => s.session);
   const participants = useMeetingStore((s) => s.participants);
   const video = useMeetingStore((s) => s.video);
@@ -93,8 +101,15 @@ export function MeetingRoomView({ onMinimize, overlay = false }: { onMinimize?: 
   const meIdSafe = session.participant.id;
 
   return (
-    <div className={`mcall mcall-room${overlay ? ' mcall-room--overlay' : ''}`} data-chat={chatOpen || undefined}>
-      <header className="mcall-head">
+    <div className={`mcall mcall-room${overlay ? ' mcall-room--overlay' : ''}${windowChrome ? ' mcall-room--window' : ''}`} data-chat={chatOpen || undefined}>
+      <header
+        className="mcall-head"
+        onDoubleClick={(e) => {
+          if (!onHeaderDoubleClick) return;
+          if ((e.target as Element | null)?.closest('button, a, input')) return;
+          onHeaderDoubleClick();
+        }}
+      >
         <img className="mcall-logo" src="/logo-shar-120.png" alt="Шар" width={34} height={34} />
         <div className="mcall-title">
           <b title={session.meeting.title}>{session.meeting.title}</b>
@@ -106,9 +121,10 @@ export function MeetingRoomView({ onMinimize, overlay = false }: { onMinimize?: 
         </div>
         <div className="mcall-head-actions">
           {onMinimize && (
-            <button type="button" className="mcall-ghost mcall-head-icon" onClick={onMinimize}
-              aria-label="Свернуть звонок и вернуться в чат" title="Свернуть (вернуться в чат)">
-              <Minus size={16} />
+            <button type="button" className="mcall-ghost mcall-head-link mcall-head-minimize" onClick={onMinimize}
+              aria-label={minimizeTitle || 'Свернуть в Шар'} title={minimizeTitle || 'Свернуть в Шар'}>
+              <Minus size={16} className="mcall-head-minimize-glyph" aria-hidden="true" />
+              <span>Свернуть в Шар</span>
             </button>
           )}
           <button type="button" className="mcall-ghost mcall-head-link" onClick={() => void copy()}
@@ -121,10 +137,6 @@ export function MeetingRoomView({ onMinimize, overlay = false }: { onMinimize?: 
               <UserPlus size={16} /><span>Пригласить</span>
             </button>
           )}
-          <button type="button" className="mcall-ghost mcall-head-icon mcall-head-close" onClick={leaveMeeting}
-            aria-label="Завершить звонок" title="Завершить звонок">
-            <X size={18} />
-          </button>
         </div>
       </header>
 
@@ -235,6 +247,7 @@ export function MeetingMiniBar() {
   const setChatOpen = useMeetingStore((s) => s.setChatOpen);
   const leaveMeeting = useMeetingStore((s) => s.leaveMeeting);
   const [now, setNow] = useState(() => Date.now());
+  const miniDrag = useMiniDrag<HTMLDivElement>();
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -246,7 +259,16 @@ export function MeetingMiniBar() {
   const subtitle = `${status.tone === 'error' ? 'Нет связи' : status.text} · ${participants.length} ${plural(participants.length, ['участник', 'участника', 'участников'])} · ${formatClock(elapsed)}${micOn ? '' : ' · без микрофона'}`;
 
   return (
-    <div className="mcall-mini" role="region" aria-label="Свёрнутый звонок">
+    <div
+      ref={miniDrag.ref}
+      className="mcall-mini"
+      data-dragged={miniDrag.pos ? 'true' : undefined}
+      data-dragging={miniDrag.dragging || undefined}
+      style={miniDrag.pos ? { left: miniDrag.pos.x, top: miniDrag.pos.y } : undefined}
+      {...miniDrag.handlers}
+      role="region"
+      aria-label="Свёрнутый звонок"
+    >
       <button type="button" className="mcall-mini-main" onClick={() => toggleMinimized(false)} aria-label="Развернуть звонок" title="Развернуть звонок">
         <Avatar name={session.participant.name} seed={session.participant.id} person size={30} />
         <span className="mcall-mini-text">

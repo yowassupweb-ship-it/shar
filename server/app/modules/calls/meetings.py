@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -570,8 +571,34 @@ def meeting_signal(token: str, body: MeetingSignal, request: Request):
     if not participant:
         raise HTTPException(status_code=403, detail="Нет доступа к встрече")
     signal_type = str(body.type or "")
-    if signal_type not in ("offer", "answer", "ice", "screen"):
+    if signal_type not in ("offer", "answer", "ice", "screen", "cursor"):
         raise HTTPException(status_code=400, detail="Неизвестный тип сигнала")
+
+    if signal_type == "cursor":
+        # Совместный курсор на демонстрации экрана: зритель шлёт нормализованную
+        # позицию (0..1) в кадре чужого экрана, сервер раздаёт её всем остальным.
+        raw = body.payload or {}
+        try:
+            x = float(raw.get("x"))
+            y = float(raw.get("y"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Некорректная позиция курсора")
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise HTTPException(status_code=400, detail="Некорректная позиция курсора")
+        x = max(0.0, min(1.0, x))
+        y = max(0.0, min(1.0, y))
+        screen_id = str(raw.get("screenId") or "")
+        participants = meeting.get("participants") or {}
+        if screen_id and screen_id not in participants:
+            raise HTTPException(status_code=404, detail="Экран не найден")
+        _broadcast(token, participants, {
+            "type": "meeting_cursor",
+            "participantId": str(participant["id"]),
+            "screenId": screen_id,
+            "x": round(x, 5),
+            "y": round(y, 5),
+        }, exclude=str(participant["id"]))
+        return {"ok": True}
 
     if signal_type == "screen":
         on = bool((body.payload or {}).get("on"))

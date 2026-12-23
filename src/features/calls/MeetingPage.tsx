@@ -1,9 +1,10 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { Check, Link2, Mic, MicOff, X } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
 import { plural } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
+import { meetingDesktop } from './desktop';
 import { meetingApi, meetingLink, MeetingError, type MeetingInfo } from './meetingApi';
 import MeetingAudioHost from './MeetingAudioHost';
 import { MeetingRoomView } from './MeetingRoomView';
@@ -20,6 +21,10 @@ import './meeting.css';
  */
 export default function MeetingPage() {
   const { token = '' } = useParams();
+  const [search] = useSearchParams();
+  // Окно конференции Shar OS грузит эту же страницу с ?window=1: вход выполняется
+  // сразу, а выход/завершение встречи закрывают окно, а не показывают лендинг.
+  const windowMode = search.get('window') === '1';
   const navigate = useNavigate();
   const [info, setInfo] = useState<MeetingInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,13 +36,63 @@ export default function MeetingPage() {
   const [attempt, setAttempt] = useState(0);
   const joinRequest = useRef<symbol | null>(null);
   const wasInMeeting = useRef(false);
+  const autoTried = useRef(false);
   const session = useMeetingStore((s) => (s.session && s.session.meeting.token === token ? s.session : null));
+  const status = useMeetingStore((s) => s.status);
+  const participants = useMeetingStore((s) => s.participants);
+  const micOn = useMeetingStore((s) => s.micOn);
+  const micBusy = useMeetingStore((s) => s.micBusy);
+  const chatUnread = useMeetingStore((s) => s.chatUnread);
+  const startedAt = useMeetingStore((s) => s.startedAt);
   useWakeLock(Boolean(session));
   const full = !!info?.maxParticipants && info.participantCount >= info.maxParticipants;
 
+  // Окно встречи отдаёт своё состояние мини-полоске в главном окне Шара:
+  // звонок сворачивается не в панель задач, а в сам Шар.
+  useEffect(() => {
+    if (!windowMode) return;
+    const bridge = meetingDesktop();
+    if (!bridge?.publishState) return;
+    if (!session) { bridge.publishState(null); return; }
+    bridge.publishState({
+      token: session.meeting.token,
+      title: session.meeting.title,
+      statusText: status.text,
+      statusTone: status.tone,
+      participants: participants.length,
+      micOn,
+      micBusy,
+      chatUnread,
+      startedAt,
+    });
+  }, [windowMode, session, status.text, status.tone, participants.length, micOn, micBusy, chatUnread, startedAt]);
+
+  // Команды из свёрнутой полоски в Шаре: микрофон, чат, выход.
+  useEffect(() => {
+    if (!windowMode) return undefined;
+    const bridge = meetingDesktop();
+    if (!bridge?.onCommand) return undefined;
+    return bridge.onCommand((action) => {
+      const st = useMeetingStore.getState();
+      if (action === 'toggleMic') void st.toggleMic();
+      else if (action === 'chat') st.setChatOpen(true);
+      else if (action === 'leave') st.leaveMeeting();
+    });
+  }, [windowMode]);
+
+  const closeWindow = useCallback(() => {
+    const desk = meetingDesktop();
+    if (desk) desk.close();
+    else window.close();
+  }, []);
+
   // Выход из звонка — не только из комнаты, но и со страницы встречи: в приложении у неё нет адресной строки
   // и браузерной кнопки «назад», поэтому без явной кнопки со страницы было не выбраться.
-  const exit = useCallback(() => navigate('/'), [navigate]);
+  // В отдельном окне встречи «закрыть» — это закрыть окно.
+  const exit = useCallback(() => {
+    if (windowMode) { closeWindow(); return; }
+    navigate('/');
+  }, [navigate, windowMode, closeWindow]);
   useEffect(() => {
     if (session) return undefined;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) exit(); };
@@ -65,7 +120,8 @@ export default function MeetingPage() {
     return () => { alive = false; joinRequest.current = null; document.title = 'Шар'; };
   }, [token, attempt]);
 
-  // Вышли из комнаты (кнопка «Выйти» или встреча завершилась) — обновляем карточку входа.
+  // Вышли из комнаты (кнопка «Выйти» или встреча завершилась) — обновляем карточку входа,
+  // а отдельное окно встречи закрываем.
   useEffect(() => {
     if (session) {
       wasInMeeting.current = true;
@@ -73,8 +129,9 @@ export default function MeetingPage() {
     }
     if (!wasInMeeting.current) return;
     wasInMeeting.current = false;
+    if (windowMode) { closeWindow(); return; }
     meetingApi.info(token).then(setInfo).catch(() => undefined);
-  }, [session, token]);
+  }, [session, token, windowMode, closeWindow]);
 
   const copy = useCallback(async () => {
     try {
@@ -86,7 +143,7 @@ export default function MeetingPage() {
     }
   }, [token]);
 
-  const join = async () => {
+  const join = useCallback(async () => {
     if (!info || joining || full || joinRequest.current) return;
     if (!info.me && !name.trim()) {
       setError('Введите имя, чтобы войти');
@@ -112,7 +169,16 @@ export default function MeetingPage() {
         setJoining(false);
       }
     }
-  };
+  }, [info, joining, full, token, name, withMic]);
+
+  // Окно встречи: сотрудник уже вошёл в Шар — подключаемся сразу, без карточки входа.
+  useEffect(() => {
+    if (!windowMode || autoTried.current) return;
+    if (loading || !info || session || joining || full) return;
+    if (!info.me) return;
+    autoTried.current = true;
+    void join();
+  }, [windowMode, loading, info, session, joining, full, join]);
 
   if (loading) {
     return (
@@ -134,7 +200,9 @@ export default function MeetingPage() {
           <p className="mcall-hint">{error || 'Ссылка устарела или встреча закончилась.'}</p>
           <div className="mcall-landing-actions">
             <button className="mcall-primary" type="button" onClick={() => setAttempt((n) => n + 1)}>Попробовать снова</button>
-            <a className="mcall-ghost" href="/">Открыть Шар</a>
+            {windowMode
+              ? <button className="mcall-ghost" type="button" onClick={exit}>Закрыть окно</button>
+              : <a className="mcall-ghost" href="/">Открыть Шар</a>}
           </div>
         </div>
       </div>
@@ -146,7 +214,14 @@ export default function MeetingPage() {
       <>
         <MeetingAudioHost />
         <MeetingRoomView
-          onMinimize={info.me ? () => {
+          minimizeTitle={windowMode ? 'Свернуть в Шар' : undefined}
+          windowChrome={windowMode}
+          onHeaderDoubleClick={windowMode ? () => meetingDesktop()?.toggleMaximize?.() : undefined}
+          onMinimize={windowMode ? () => {
+            const desk = meetingDesktop();
+            if (desk) desk.minimize();
+            else window.close();
+          } : info.me ? () => {
             useMeetingStore.getState().toggleMinimized(true);
             navigate('/chats');
           } : undefined}
@@ -155,10 +230,22 @@ export default function MeetingPage() {
     );
   }
 
+  // Окно встречи: пока идёт автовход, не мигаем карточкой входа.
+  if (windowMode && info.me && !full && !error) {
+    return (
+      <div className="mcall mcall-landing">
+        <div className="mcall-card mcall-wait" role="status" aria-busy="true">
+          <img src="/logo-shar-120.png" alt="" width={32} height={32} />
+          <p className="mcall-hint">Подключаемся к встрече…</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mcall mcall-landing">
       <div className="mcall-card">
-        <button type="button" className="mcall-close" onClick={exit} aria-label="Закрыть звонок и вернуться в Шар" title="Закрыть (Esc)"><X size={18} /></button>
+        <button type="button" className="mcall-close" onClick={exit} aria-label={windowMode ? 'Закрыть окно звонка' : 'Закрыть звонок и вернуться в Шар'} title="Закрыть (Esc)"><X size={18} /></button>
         <div className="mcall-brand"><img src="/logo-shar-120.png" alt="" width={26} height={26} /><b>Шар · конференция</b></div>
         <h1>{info.title}</h1>
         <p className="mcall-hint">
@@ -202,7 +289,7 @@ export default function MeetingPage() {
           </button>
         </div>
         <p className="mcall-note">По ссылке можно войти без аккаунта в Шаре.</p>
-        <button type="button" className="mcall-back" onClick={exit}>Вернуться в Шар</button>
+        <button type="button" className="mcall-back" onClick={exit}>{windowMode ? 'Закрыть окно' : 'Вернуться в Шар'}</button>
       </div>
     </div>
   );

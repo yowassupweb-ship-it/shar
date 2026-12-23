@@ -22,6 +22,7 @@ export interface MeetingCallbacks {
   onEnded: (reason: string) => void;
   onMessage?: (message: MeetingChatMessage) => void;
   onHistory?: (messages: MeetingChatMessage[]) => void;
+  onCursor?: (cursor: { participantId: string; screenId: string; x: number; y: number }) => void;
 }
 
 interface Peer {
@@ -71,6 +72,9 @@ export class MeetingConnection {
   private fallbackTimer = 0;
   private wsOpen = false;
   private peerIssues = new Set<string>();
+  private cursorPending: { screenId: string; x: number; y: number } | null = null;
+  private cursorTimer = 0;
+  private cursorSentAt = 0;
 
   constructor(options: MeetingConnectionOptions) {
     this.token = options.token;
@@ -201,6 +205,20 @@ export class MeetingConnection {
         this.emitParticipants();
         this.callbacks.onScreen(id, on);
       }
+      return;
+    }
+    if (type === 'meeting_cursor') {
+      const participantId = String(event.participantId || '');
+      const screenId = String(event.screenId || '');
+      const x = Number(event.x);
+      const y = Number(event.y);
+      if (!participantId || participantId === this.self.id || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      this.callbacks.onCursor?.({
+        participantId,
+        screenId,
+        x: Math.max(0, Math.min(1, x)),
+        y: Math.max(0, Math.min(1, y)),
+      });
       return;
     }
     if (type === 'meeting_signal') {
@@ -489,12 +507,37 @@ export class MeetingConnection {
     return value.candidate ? value : null;
   }
 
-  private async sendSignal(to: string, type: 'offer' | 'answer' | 'ice' | 'screen', payload: Record<string, unknown> | RTCIceCandidateInit | RTCSessionDescriptionInit | null): Promise<void> {
+  private async sendSignal(to: string, type: 'offer' | 'answer' | 'ice' | 'screen' | 'cursor', payload: Record<string, unknown> | RTCIceCandidateInit | RTCSessionDescriptionInit | null): Promise<void> {
     await meetingApi.signal(this.token, this.self.id, this.self.secret, {
       to,
       type,
       payload: payload as Record<string, unknown> | RTCIceCandidateInit,
     }).catch(() => undefined);
+  }
+
+  /**
+   * Курсор зрителя на чужом экране: не чаще ~20 раз в секунду, последняя точка
+   * досылается trailing-таймером. Свой экран не шлём — на нём виден настоящий курсор.
+   */
+  sendCursor(screenId: string, x: number, y: number): void {
+    if (this.closed || !this.wsOpen || !screenId || screenId === this.self.id) return;
+    this.cursorPending = {
+      screenId,
+      x: Math.max(0, Math.min(1, x)),
+      y: Math.max(0, Math.min(1, y)),
+    };
+    if (this.cursorTimer) return;
+    const flush = () => {
+      this.cursorTimer = 0;
+      const next = this.cursorPending;
+      this.cursorPending = null;
+      if (!next || this.closed) return;
+      this.cursorSentAt = Date.now();
+      void this.sendSignal('*', 'cursor', next);
+    };
+    const wait = Math.max(0, 50 - (Date.now() - this.cursorSentAt));
+    if (wait <= 0) flush();
+    else this.cursorTimer = window.setTimeout(flush, wait);
   }
 
   private closePeer(peerId: string): void {
@@ -610,6 +653,9 @@ export class MeetingConnection {
     this.peerIssues.clear();
     window.clearTimeout(this.reconnectTimer);
     window.clearTimeout(this.fallbackTimer);
+    window.clearTimeout(this.cursorTimer);
+    this.cursorTimer = 0;
+    this.cursorPending = null;
     if (leave && !this.left) {
       this.left = true;
       void meetingApi.leave(this.token, this.self.id, this.self.secret, true);

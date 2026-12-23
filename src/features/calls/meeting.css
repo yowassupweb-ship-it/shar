@@ -165,6 +165,11 @@
   display: flex; align-items: center; gap: 12px; flex: none;
   padding: max(14px, env(safe-area-inset-top)) 20px 12px;
 }
+/* Окно встречи в Shar OS без системной рамки: тянем за шапку, кнопки — не drag. */
+.mcall-room--window .mcall-head { -webkit-app-region: drag; user-select: none; }
+.mcall-room--window .mcall-head button,
+.mcall-room--window .mcall-head a,
+.mcall-room--window .mcall-head input { -webkit-app-region: no-drag; }
 .mcall-logo { flex: none; border-radius: 10px; }
 .mcall-title { display: grid; flex: 1; min-width: 0; gap: 4px; }
 .mcall-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; letter-spacing: -.02em; }
@@ -180,6 +185,8 @@
 .mcall-head-actions { display: flex; align-items: center; gap: 8px; }
 .mcall-head .mcall-ghost { min-height: 36px; padding: 0 12px; background: var(--mcall-surface); font-size: 13px; font-weight: 500; }
 .mcall-head .mcall-head-link { width: 124px; }
+.mcall-head .mcall-head-minimize { width: auto; white-space: nowrap; }
+.mcall-head-minimize-glyph { display: none; }
 .mcall-head .mcall-head-icon { width: 36px; padding: 0; }
 .mcall-head .mcall-head-close:hover { color: var(--mcall-danger); }
 .mcall-ghost[data-linked] { color: var(--mcall-ok); border-color: currentColor; }
@@ -238,6 +245,22 @@
 .mcall-presentation { flex: 1; background: #111215; color: #fff; }
 .mcall-presentation > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mcall-presentation > [role="status"] { position: relative; font-size: 14px; pointer-events: none; }
+/* Совместные курсоры зрителей на демонстрации: слой не ловит клики. */
+.mcall-presentation[data-pointing="true"] { cursor: crosshair; }
+.mcall-cursor {
+  position: absolute; z-index: 4; display: inline-flex; align-items: flex-start;
+  transform: translate(-2px, -2px); pointer-events: none;
+  color: var(--cursor-tone, #4dabf7);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / .5));
+  transition: left 70ms linear, top 70ms linear;
+  will-change: left, top;
+}
+.mcall-cursor > svg { flex: none; display: block; }
+.mcall-cursor > span {
+  margin: 12px 0 0 -4px; max-width: 160px; padding: 2px 7px; border-radius: 7px;
+  background: var(--cursor-tone, #4dabf7); color: #101012;
+  font-size: 11px; font-weight: 650; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .mcall-tile-label, .mcall-presentation button {
   position: absolute; display: flex; align-items: center; gap: 8px; background: rgb(18 19 23 / .8);
   color: #fff; border: 1px solid rgb(255 255 255 / .14); border-radius: 10px;
@@ -288,6 +311,7 @@
   .mcall-head { gap: 8px; padding: max(10px, env(safe-area-inset-top)) 12px 10px; }
   .mcall-head .mcall-ghost span, .mcall-logo { display: none; }
   .mcall-head .mcall-head-actions .mcall-ghost { width: 36px; padding: 0; }
+  .mcall-head-minimize-glyph { display: block; }
   .mcall-meta { gap: 7px; font-size: 11px; }
   .mcall-stage { flex-direction: column; padding: 0 8px; gap: 8px; }
   .mcall-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; grid-auto-rows: minmax(150px, 1fr); }
@@ -440,7 +464,14 @@
   border: 1px solid var(--mini-border); border-radius: 20px;
   box-shadow: 0 14px 38px rgb(0 0 0 / .2);
   font-family: var(--font-main, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  /* Полоску можно перетаскивать по окну Шара; позиция — в useMiniDrag. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
+.mcall-mini[data-dragged="true"] { right: auto; bottom: auto; }
+.mcall-mini[data-dragging="true"] { cursor: grabbing; box-shadow: 0 18px 46px rgb(0 0 0 / .28); }
+.mcall-mini[data-dragging="true"] .mcall-mini-main { cursor: grabbing; }
 .mcall-mini-main {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
   padding: 6px 8px; border: 0; border-radius: 14px; background: transparent; color: inherit;

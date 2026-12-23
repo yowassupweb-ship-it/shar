@@ -113,6 +113,42 @@ def test_meeting_chat_relays_to_participants_and_keeps_history(users, anna, clie
     assert empty.status_code == 400
 
 
+def test_meeting_cursor_relays_to_participants_and_clamps_position(users, anna, client):
+    token = anna.post("/api/calls/meetings", json={"title": "Показ экрана"}).json()["token"]
+    host = anna.post(f"/api/public/calls/{token}/join", json={"name": ""}).json()
+    guest = client.post(f"/api/public/calls/{token}/join", json={"name": "Гость"}).json()
+    host_part, guest_part = host["participant"], guest["participant"]
+    guest_headers = {"x-meeting-participant": guest_part["id"], "x-meeting-key": guest_part["secret"]}
+
+    with anna.websocket_connect(host["ws"]) as host_ws, client.websocket_connect(guest["ws"]) as guest_ws:
+        assert _until(host_ws, "meeting_hello")["type"] == "meeting_hello"
+        assert _until(guest_ws, "meeting_hello")["type"] == "meeting_hello"
+
+        # Зритель водит курсором по экрану ведущего: координаты в кадре 0..1, за краем — зажимаются.
+        sent = client.post(
+            f"/api/public/calls/{token}/signal",
+            headers=guest_headers,
+            json={"to": "*", "type": "cursor", "payload": {"x": 0.25, "y": 1.4, "screenId": host_part["id"]}},
+        )
+        assert sent.status_code == 200, sent.text
+        event = _until(host_ws, "meeting_cursor")
+        assert event["participantId"] == guest_part["id"] and event["screenId"] == host_part["id"]
+        assert event["x"] == 0.25 and event["y"] == 1.0
+
+        bad = client.post(
+            f"/api/public/calls/{token}/signal",
+            headers=guest_headers,
+            json={"to": "*", "type": "cursor", "payload": {"x": "abc", "y": 0.5, "screenId": host_part["id"]}},
+        )
+        assert bad.status_code == 400
+        missing = client.post(
+            f"/api/public/calls/{token}/signal",
+            headers=guest_headers,
+            json={"to": "*", "type": "cursor", "payload": {"x": 0.1, "y": 0.5, "screenId": "p_nobody"}},
+        )
+        assert missing.status_code == 404
+
+
 def test_meeting_rejects_empty_guest_name_and_bad_secret(users, anna, client):
     token = anna.post("/api/calls/meetings", json={}).json()["token"]
     empty = client.post(f"/api/public/calls/{token}/join", json={"name": "  "})

@@ -49,8 +49,17 @@ export interface MeetingJoin {
 
 export interface MeetingSignalBody {
   to: string;
-  type: 'offer' | 'answer' | 'ice' | 'screen';
+  type: 'offer' | 'answer' | 'ice' | 'screen' | 'cursor';
   payload?: Record<string, unknown> | RTCIceCandidateInit | null;
+}
+
+/** Курсор зрителя на демонстрации экрана: x/y — доли кадра 0..1. */
+export interface MeetingCursor {
+  participantId: string;
+  screenId: string;
+  x: number;
+  y: number;
+  at: number;
 }
 
 export class MeetingError extends Error {

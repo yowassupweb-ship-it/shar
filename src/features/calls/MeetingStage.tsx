@@ -1,7 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Maximize2, MicOff, Minimize2, MonitorUp } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
-import type { MeetingParticipant } from './meetingApi';
+import type { MeetingCursor, MeetingParticipant } from './meetingApi';
+import { sendMeetingCursor, useMeetingStore } from './meetingStore';
+
+/** Сколько живёт курсор зрителя без движения (мс), прежде чем исчезнуть с экрана. */
+const CURSOR_TTL_MS = 4000;
+const CURSOR_COLORS = ['#ff6b6b', '#ffa94d', '#ffd43b', '#51cf66', '#22b8cf', '#4dabf7', '#9775fa', '#f783ac'];
+
+function cursorColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return CURSOR_COLORS[Math.abs(hash) % CURSOR_COLORS.length];
+}
 
 export function MeetingClock({ connected }: { connected: boolean }) {
   const started = useRef<number | null>(null);
@@ -49,11 +60,23 @@ function useSpeakerLevels(sample: () => Record<string, number>, enabled: boolean
   return levels;
 }
 
-function SharedScreen({ stream, label, expanded, onToggle }: {
-  stream?: MediaStream | null; label: string; expanded: boolean; onToggle: () => void;
+function SharedScreen({ stream, label, expanded, onToggle, cursors, screenOwnerId, canPoint, personName }: {
+  stream?: MediaStream | null;
+  label: string;
+  expanded: boolean;
+  onToggle: () => void;
+  /** Курсоры зрителей на этом экране (координаты — доли кадра 0..1). */
+  cursors: MeetingCursor[];
+  screenOwnerId: string;
+  /** Свой экран показывает настоящий курсор — курсором зрителя водит тот, кто смотрит. */
+  canPoint: boolean;
+  personName: (id: string) => string;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState<MediaStream | null>(null);
+  const [content, setContent] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+
   useEffect(() => {
     const element = ref.current;
     if (!element || !stream) return;
@@ -61,11 +84,91 @@ function SharedScreen({ stream, label, expanded, onToggle }: {
     void element.play().catch(() => undefined);
     return () => { element.srcObject = null; };
   }, [stream]);
+
+  // object-fit: contain — кадр вписан в контейнер с полями. Курсоры и отправка
+  // координат считаются по реальному прямоугольнику кадра, поэтому у всех
+  // участников (с любым размером окна) курсор ложится в ту же точку экрана.
+  const measure = useCallback(() => {
+    const wrap = wrapRef.current;
+    const video = ref.current;
+    if (!wrap || !video || !video.videoWidth || !video.videoHeight) { setContent(null); return; }
+    const wr = wrap.getBoundingClientRect();
+    const vr = video.getBoundingClientRect();
+    const scale = Math.min(vr.width / video.videoWidth, vr.height / video.videoHeight);
+    const width = video.videoWidth * scale;
+    const height = video.videoHeight * scale;
+    const left = vr.left - wr.left + (vr.width - width) / 2;
+    const top = vr.top - wr.top + (vr.height - height) / 2;
+    setContent((prev) => (
+      prev
+      && Math.abs(prev.left - left) < 0.5
+      && Math.abs(prev.top - top) < 0.5
+      && Math.abs(prev.width - width) < 0.5
+      && Math.abs(prev.height - height) < 0.5
+        ? prev
+        : { left, top, width, height }
+    ));
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrap);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure, stream, ready]);
+
+  const point = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!canPoint || !stream || !content || !content.width || !content.height) return;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const wr = wrap.getBoundingClientRect();
+    const x = (event.clientX - wr.left - content.left) / content.width;
+    const y = (event.clientY - wr.top - content.top) / content.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    sendMeetingCursor(screenOwnerId, x, y);
+  };
+
   const action = expanded ? 'Показать участников' : 'Развернуть демонстрацию';
   return (
-    <div className="mcall-presentation">
-      <video ref={ref} autoPlay playsInline muted onPlaying={() => setReady(stream ?? null)} onDoubleClick={onToggle} />
+    <div
+      ref={wrapRef}
+      className="mcall-presentation"
+      data-pointing={canPoint && stream ? 'true' : undefined}
+      onPointerMove={point}
+    >
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted
+        onLoadedMetadata={measure}
+        onPlaying={() => { setReady(stream ?? null); measure(); }}
+        onDoubleClick={onToggle}
+      />
       {(!stream || ready !== stream) && <span role="status">Подключаем экран…</span>}
+      {content && cursors.map((cursor) => (
+        <span
+          key={cursor.participantId}
+          className="mcall-cursor"
+          aria-hidden="true"
+          style={{
+            left: content.left + cursor.x * content.width,
+            top: content.top + cursor.y * content.height,
+            '--cursor-tone': cursorColor(cursor.participantId),
+          } as CSSProperties}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20">
+            <path d="M3 2.2 16.2 8.4l-5.4 1.5L8.2 15.2 3 2.2Z" fill="currentColor" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+          <span>{personName(cursor.participantId)}</span>
+        </span>
+      ))}
       <span className="mcall-tile-label"><MonitorUp size={15} aria-hidden="true" /><span>{label}</span></span>
       <button type="button" aria-label={action} aria-pressed={expanded} title={expanded ? 'Показать участников (Esc)' : action} onClick={onToggle}>
         {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
@@ -86,6 +189,8 @@ export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, vi
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const cursorMap = useMeetingStore((s) => s.cursors);
+  const [now, setNow] = useState(() => Date.now());
   const levels = useSpeakerLevels(speakerLevels, people.length > 1);
   const shares = people.filter((p) => p.id === selfId ? screenOn : p.screenOn);
   const presenter = shares.find((p) => p.id === selected) ?? shares[0];
@@ -93,6 +198,10 @@ export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, vi
   useEffect(() => {
     if (!presenterId) { setExpanded(false); setSelected(null); }
   }, [presenterId]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => {
     if (!expanded || dialogOpen) return;
     const escape = (e: KeyboardEvent) => {
@@ -102,13 +211,26 @@ export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, vi
     return () => window.removeEventListener('keydown', escape);
   }, [expanded, dialogOpen]);
 
+  const presentIds = new Set(people.map((p) => p.id));
+  const activeCursors = presenter
+    ? Object.values(cursorMap).filter((cursor) => cursor.screenId === presenter.id
+      && cursor.participantId !== selfId
+      && now - cursor.at < CURSOR_TTL_MS
+      && presentIds.has(cursor.participantId))
+    : [];
+  const personName = (id: string) => people.find((person) => person.id === id)?.name || 'Участник';
+
   return (
     <main className="mcall-stage" data-sharing={!!presenter || undefined} data-expanded={!!presenter && expanded || undefined}>
       {presenter && (
         <SharedScreen key={presenter.id}
           stream={presenter.id === selfId ? screenStream : video[presenter.id]}
           label={presenter.id === selfId ? 'Вы показываете экран' : `Экран · ${presenter.name}`}
-          expanded={expanded} onToggle={() => setExpanded((v) => !v)} />
+          expanded={expanded} onToggle={() => setExpanded((v) => !v)}
+          cursors={activeCursors}
+          screenOwnerId={presenter.id}
+          canPoint={presenter.id !== selfId}
+          personName={personName} />
       )}
       <div className="mcall-tiles" aria-label="Участники" role="list" data-count={Math.min(people.length, 7)}>
         {people.map((p) => {

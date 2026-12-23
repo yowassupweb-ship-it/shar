@@ -202,6 +202,46 @@ contextBridge.exposeInMainWorld('sharDesktop', {
     updateCallerInfo: (data) => ipcRenderer.send('call:update-caller-info', data),
   },
 
+  // ── Окно конференции (встречи) Shar OS ───────────────────
+  // Открывается главным окном для встречи /call/<токен>. Кнопка «−» убирает
+  // окно в свёрнутую полоску главного окна Шара (а не в панель задач), поэтому
+  // окно встречи отдаёт своё состояние, а главное окно шлёт команды обратно.
+  meeting: {
+    open: (token) => ipcRenderer.invoke('meeting:open', { token: String(token || '') }),
+    minimize: () => ipcRenderer.send('meeting:minimize'),
+    close: () => ipcRenderer.send('meeting:close'),
+    publishState: (state) => ipcRenderer.send('meeting:state', state || null),
+    toggleMaximize: () => ipcRenderer.send('meeting:toggle-maximize'),
+    restore: () => ipcRenderer.send('meeting:restore'),
+    miniAction: (action) => ipcRenderer.send('meeting:mini-action', String(action || '')),
+    miniState: () => ipcRenderer.invoke('meeting:mini-get'),
+    onCommand: (callback) => {
+      const handler = (_, action) => callback(action);
+      ipcRenderer.on('meeting:command', handler);
+      return () => ipcRenderer.removeListener('meeting:command', handler);
+    },
+    onMinimized: (callback) => {
+      const handler = (_, state) => callback(state || null);
+      ipcRenderer.on('meeting:minimized', handler);
+      return () => ipcRenderer.removeListener('meeting:minimized', handler);
+    },
+    onRestored: (callback) => {
+      const handler = () => callback();
+      ipcRenderer.on('meeting:restored', handler);
+      return () => ipcRenderer.removeListener('meeting:restored', handler);
+    },
+    onClosed: (callback) => {
+      const handler = () => callback();
+      ipcRenderer.on('meeting:closed', handler);
+      return () => ipcRenderer.removeListener('meeting:closed', handler);
+    },
+    onState: (callback) => {
+      const handler = (_, state) => callback(state || null);
+      ipcRenderer.on('meeting:state', handler);
+      return () => ipcRenderer.removeListener('meeting:state', handler);
+    },
+  },
+
   // ── Auto-updater API ─────────────────────────────────────
   updater: {
     // callback({ state: 'downloading'|'downloaded', version?, percent? })
