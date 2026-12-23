@@ -109,7 +109,7 @@ def _clean_user_ids(raw: Any, limit: int = 50) -> List[str]:
 def clean_steps(raw: Any) -> List[Dict[str, Any]]:
     """Проверить и нормализовать шаги шаблона; некорректный шаблон — 400 с понятной причиной."""
     if not isinstance(raw, list) or not raw:
-        raise HTTPException(status_code=400, detail="В маршруте нужен хотя бы один этап")
+        raise HTTPException(status_code=400, detail="В триггере нужен хотя бы один этап")
     if len(raw) > MAX_STEPS:
         raise HTTPException(status_code=400, detail=f"Слишком много этапов: максимум {MAX_STEPS}")
     steps: List[Dict[str, Any]] = []
@@ -216,7 +216,7 @@ def _folder_manage(list_id: str, me: Identity) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail="Папка не найдена")
     if not me.is_admin and str(row.get("creator_id") or "") != me.user_id:
-        raise HTTPException(status_code=403, detail="Маршрутами папки управляет её создатель")
+        raise HTTPException(status_code=403, detail="Триггерами папки управляет её создатель")
     return dict(row)
 
 
@@ -354,7 +354,7 @@ def _save_route(task: dict, route: dict, extra: Optional[dict] = None) -> dict:
         updates.update(extra)
     updated = db.update_task(str(task["id"]), updates)
     if not updated:
-        raise HTTPException(status_code=500, detail="Не удалось сохранить маршрут")
+        raise HTTPException(status_code=500, detail="Не удалось сохранить триггер")
     try:
         todos._push_task_sse(updated, event="task_updated")
     except Exception:
@@ -472,10 +472,10 @@ def list_routes(list_id: str, me: Identity = Depends(current_identity)):
 def create_route_template(list_id: str, body: RouteTemplateBody, me: Identity = Depends(current_identity)):
     _folder_manage(list_id, me)
     if not ready():
-        raise HTTPException(status_code=503, detail="Маршруты ещё не включены на сервере: нужна схема (выкладка с -Schema)")
+        raise HTTPException(status_code=503, detail="Триггеры ещё не включены на сервере: нужна схема (выкладка с -Schema)")
     name = _clean_text(body.name, 120)
     if not name:
-        raise HTTPException(status_code=400, detail="Название маршрута обязательно")
+        raise HTTPException(status_code=400, detail="Название триггера обязательно")
     description = _clean_text(body.description, 1000)
     steps = clean_steps(body.steps)
     created: Dict[str, Any] = {}
@@ -483,7 +483,7 @@ def create_route_template(list_id: str, body: RouteTemplateBody, me: Identity = 
     def add(current: Any) -> List[dict]:
         items = [dict(x) for x in current if isinstance(x, dict)] if isinstance(current, list) else []
         if len(items) >= MAX_TEMPLATES_PER_FOLDER:
-            raise HTTPException(status_code=400, detail=f"В папке уже максимум маршрутов ({MAX_TEMPLATES_PER_FOLDER})")
+            raise HTTPException(status_code=400, detail=f"В папке уже максимум триггеров ({MAX_TEMPLATES_PER_FOLDER})")
         now = _template_stamp()
         tpl = {
             "id": f"route-{uuid.uuid4().hex[:12]}",
@@ -507,10 +507,10 @@ def create_route_template(list_id: str, body: RouteTemplateBody, me: Identity = 
 def update_route_template(list_id: str, route_id: str, body: RouteTemplateBody, me: Identity = Depends(current_identity)):
     _folder_manage(list_id, me)
     if not ready():
-        raise HTTPException(status_code=503, detail="Маршруты ещё не включены на сервере: нужна схема (выкладка с -Schema)")
+        raise HTTPException(status_code=503, detail="Триггеры ещё не включены на сервере: нужна схема (выкладка с -Schema)")
     name = _clean_text(body.name, 120)
     if not name:
-        raise HTTPException(status_code=400, detail="Название маршрута обязательно")
+        raise HTTPException(status_code=400, detail="Название триггера обязательно")
     description = _clean_text(body.description, 1000)
     steps = clean_steps(body.steps)
     updated: Dict[str, Any] = {}
@@ -525,7 +525,7 @@ def update_route_template(list_id: str, route_id: str, body: RouteTemplateBody, 
                 found = True
                 break
         if not found:
-            raise HTTPException(status_code=404, detail="Маршрут не найден")
+            raise HTTPException(status_code=404, detail="Триггер не найден")
         return items
 
     kv.update(_routes_key(str(list_id)), [], edit)
@@ -536,14 +536,14 @@ def update_route_template(list_id: str, route_id: str, body: RouteTemplateBody, 
 def delete_route_template(list_id: str, route_id: str, me: Identity = Depends(current_identity)):
     _folder_manage(list_id, me)
     if not ready():
-        raise HTTPException(status_code=503, detail="Маршруты ещё не включены на сервере: нужна схема (выкладка с -Schema)")
+        raise HTTPException(status_code=503, detail="Триггеры ещё не включены на сервере: нужна схема (выкладка с -Schema)")
     found = {"ok": False}
 
     def drop(current: Any) -> List[dict]:
         items = [dict(x) for x in current if isinstance(x, dict)] if isinstance(current, list) else []
         left = [x for x in items if str(x.get("id")) != str(route_id)]
         if len(left) == len(items):
-            raise HTTPException(status_code=404, detail="Маршрут не найден")
+            raise HTTPException(status_code=404, detail="Триггер не найден")
         found["ok"] = True
         return left
 
@@ -573,21 +573,21 @@ def apply_route(task_id: str, body: RouteApplyBody, me: Identity = Depends(curre
         task = _task_or_403(task_id, me)
         _require_write(task, me)
         if not ready():
-            raise HTTPException(status_code=503, detail="Маршруты ещё не включены на сервере: нужна схема (выкладка с -Schema)")
+            raise HTTPException(status_code=503, detail="Триггеры ещё не включены на сервере: нужна схема (выкладка с -Schema)")
         if _route_of(task):
-            raise HTTPException(status_code=400, detail="У задачи уже есть маршрут")
+            raise HTTPException(status_code=400, detail="У задачи уже есть триггер")
         if task.get("is_completed") or task.get("completed"):
             raise HTTPException(status_code=400, detail="Задача уже выполнена — сначала верните её в работу")
         list_id = str(task.get("list_id") or "")
         if not list_id:
-            raise HTTPException(status_code=400, detail="Сначала выберите папку задачи — маршруты живут в папках")
+            raise HTTPException(status_code=400, detail="Сначала выберите папку задачи — триггеры живут в папках")
         row = next((t for t in _load_templates(list_id) if str(t.get("id")) == str(body.templateId or "")), None)
         if not row:
-            raise HTTPException(status_code=404, detail="Маршрут не найден в папке этой задачи")
+            raise HTTPException(status_code=404, detail="Триггер не найден в папке этой задачи")
         tpl = _template_view(row)
         steps = tpl["steps"]
         if not steps:
-            raise HTTPException(status_code=400, detail="В маршруте нет этапов")
+            raise HTTPException(status_code=400, detail="В триггере нет этапов")
         first = steps[0]
         now = _now_ms()
         route: Dict[str, Any] = {
@@ -609,7 +609,7 @@ def apply_route(task_id: str, body: RouteApplyBody, me: Identity = Depends(curre
                 "by": me.user_id,
                 "byName": me.display_name,
                 "actionId": "__start__",
-                "actionLabel": "Маршрут запущен",
+                "actionLabel": "Триггер запущен",
                 "toStepId": str(first["id"]),
                 "toStepTitle": str(first["title"]),
             }],
@@ -625,7 +625,7 @@ def apply_route(task_id: str, body: RouteApplyBody, me: Identity = Depends(curre
         if assignee and assignee != me.user_id:
             _notify(
                 task, [assignee], "task_route_step",
-                f"Вам назначен этап «{first['title']}»\nЗадача «{task.get('title') or 'Без названия'}» · маршрут «{route['name']}»",
+                f"Вам назначен этап «{first['title']}»\nЗадача «{task.get('title') or 'Без названия'}» · триггер «{route['name']}»",
                 me.user_id,
             )
         return _task_view(updated)
@@ -638,12 +638,12 @@ def save_route_values(task_id: str, body: RouteValuesBody, me: Identity = Depend
         _require_write(task, me)
         route = _route_of(task)
         if not route:
-            raise HTTPException(status_code=400, detail="У задачи нет маршрута")
+            raise HTTPException(status_code=400, detail="У задачи нет триггера")
         if route.get("completed"):
-            raise HTTPException(status_code=400, detail="Маршрут уже завершён")
+            raise HTTPException(status_code=400, detail="Триггер уже завершён")
         step = _step(route, route.get("stepId"))
         if not step:
-            raise HTTPException(status_code=400, detail="Текущий этап маршрута не найден")
+            raise HTTPException(status_code=400, detail="Текущий этап триггера не найден")
         _ensure_can_act(task, step, me)
         _, triggered = _apply_values(route, body.values)
         updated = _save_route(task, route)
@@ -659,12 +659,12 @@ def route_action(task_id: str, body: RouteActionBody, me: Identity = Depends(cur
         _require_write(task, me)
         route = _route_of(task)
         if not route:
-            raise HTTPException(status_code=400, detail="У задачи нет маршрута")
+            raise HTTPException(status_code=400, detail="У задачи нет триггера")
         if route.get("completed"):
-            raise HTTPException(status_code=400, detail="Маршрут уже завершён")
+            raise HTTPException(status_code=400, detail="Триггер уже завершён")
         step = _step(route, route.get("stepId"))
         if not step:
-            raise HTTPException(status_code=400, detail="Текущий этап маршрута не найден")
+            raise HTTPException(status_code=400, detail="Текущий этап триггера не найден")
         action = next((a for a in (step.get("actions") or []) if str(a.get("id")) == str(body.actionId)), None)
         if not action:
             raise HTTPException(status_code=400, detail="Действие не найдено на текущем этапе")
@@ -680,7 +680,7 @@ def route_action(task_id: str, body: RouteActionBody, me: Identity = Depends(cur
         next_id = action.get("nextStepId")
         next_step = _step(route, next_id) if next_id else None
         if next_id and not next_step:
-            raise HTTPException(status_code=400, detail="Следующий этап маршрута не найден")
+            raise HTTPException(status_code=400, detail="Следующий этап триггера не найден")
         history = route.get("history")
         if not isinstance(history, list):
             history = []
@@ -736,7 +736,7 @@ def route_action(task_id: str, body: RouteActionBody, me: Identity = Depends(cur
         recipients = _route_participants(task, route)
         _notify(
             task, recipients, "task_route_done",
-            f"Маршрут «{route.get('name')}» завершён\n{actors} в задаче «{title}»",
+            f"Триггер «{route.get('name')}» завершён\n{actors} в задаче «{title}»",
             me.user_id,
         )
         return _task_view(updated)
@@ -748,14 +748,14 @@ def remove_route(task_id: str, me: Identity = Depends(current_identity)):
         task = _task_or_403(task_id, me)
         _require_write(task, me)
         if not me.is_admin and me.user_id not in {str(task.get("author_id") or ""), str(task.get("assigned_by_id") or ""), _folder_owner(task.get("list_id"))}:
-            raise HTTPException(status_code=403, detail="Снять маршрут может автор задачи, создатель папки или администратор")
+            raise HTTPException(status_code=403, detail="Снять триггер может автор задачи, создатель папки или администратор")
         meta = _meta(task)
         if "route" not in meta:
             return _task_view(task)
         meta.pop("route", None)
         updated = db.update_task(str(task["id"]), {"metadata": meta})
         if not updated:
-            raise HTTPException(status_code=500, detail="Не удалось снять маршрут")
+            raise HTTPException(status_code=500, detail="Не удалось снять триггер")
         from app.modules.todos import router as todos
 
         try:

@@ -115,8 +115,8 @@ function UsersMultiSelect({ value, onChange, label }: { value: string[]; onChang
 }
 
 /**
- * «Маршруты папки»: создатель папки собирает шаблоны этапов (ответственный, поля,
- * действия-переходы, уведомление по чекбоксу). Запускается маршрут в самой задаче.
+ * «Триггеры папки»: создатель папки собирает шаблоны этапов (ответственный, поля,
+ * действия-переходы, уведомление по чекбоксу). Запускается триггер в самой задаче.
  */
 export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList; onClose: () => void }) {
   const users = useChatStore((s) => s.users);
@@ -136,7 +136,7 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
         setTemplates(res.templates || []);
         setReady(res.ready !== false);
       })
-      .catch((err) => { if (alive) { setTemplates([]); setError(errText(err, 'Не удалось загрузить маршруты')); } });
+      .catch((err) => { if (alive) { setTemplates([]); setError(errText(err, 'Не удалось загрузить триггеры')); } });
     return () => { alive = false; };
   }, [list.id]);
 
@@ -154,7 +154,7 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
   const stepOptions = useMemo(() => {
     const steps = draft?.steps || [];
     return [{ options: [
-      { value: '', label: 'Завершить маршрут' },
+      { value: '', label: 'Завершить триггер' },
       ...steps.map((s, i) => ({ value: s.id, label: `Этап ${i + 1}: ${s.title.trim() || 'Без названия'}` })),
     ] }];
   }, [draft?.steps]);
@@ -224,7 +224,7 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
   };
 
   const validate = (d: TemplateDraft): string => {
-    if (!d.name.trim()) return 'Укажите название маршрута.';
+    if (!d.name.trim()) return 'Укажите название триггера.';
     if (!d.steps.length) return 'Добавьте хотя бы один этап.';
     for (let i = 0; i < d.steps.length; i++) {
       const step = d.steps[i];
@@ -274,9 +274,9 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
         return draft.id ? items.map((t) => (t.id === saved.id ? saved : t)) : [...items, saved];
       });
       setDraft(null);
-      showToast(draft.id ? 'Маршрут сохранён' : 'Маршрут создан', 'success');
+      showToast(draft.id ? 'Триггер сохранён' : 'Триггер создан', 'success');
     } catch (err) {
-      const msg = errText(err, 'Не удалось сохранить маршрут');
+      const msg = errText(err, 'Не удалось сохранить триггер');
       setSaveError(msg);
       showToast(msg, 'error');
     } finally {
@@ -286,17 +286,17 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
 
   const remove = async (t: RouteTemplate) => {
     const ok = await askConfirm({
-      title: `Удалить маршрут «${t.name}»?`,
-      text: 'Уже запущенные по нему задачи продолжат работать по своей копии шаблона; новый маршрут по нему запустить будет нельзя.',
+      title: `Удалить триггер «${t.name}»?`,
+      text: 'Уже запущенные по нему задачи продолжат работать по своей копии шаблона; новый триггер по нему запустить будет нельзя.',
       confirm: 'Удалить', tone: 'danger',
     });
     if (!ok) return;
     try {
       await deleteFolderRoute(list.id, t.id);
       setTemplates((cur) => (cur || []).filter((x) => x.id !== t.id));
-      showToast('Маршрут удалён', 'info');
+      showToast('Триггер удалён', 'info');
     } catch (err) {
-      showToast(errText(err, 'Не удалось удалить маршрут'), 'error');
+      showToast(errText(err, 'Не удалось удалить триггер'), 'error');
     }
   };
 
@@ -311,14 +311,14 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
     <>
       <button type="button" className="nx-ghost" onClick={onClose}>Закрыть</button>
       <button type="button" className="nx-primary" disabled={!ready || templates === null} onClick={startNew}>
-        <Plus size={15} aria-hidden="true" /> Новый маршрут
+        <Plus size={15} aria-hidden="true" /> Новый триггер
       </button>
     </>
   );
 
   return (
     <Sheet
-      title={draft ? (draft.id ? 'Редактирование маршрута' : 'Новый маршрут') : `Маршруты папки «${list.name}»`}
+      title={draft ? (draft.id ? 'Редактирование триггера' : 'Новый триггер') : `Триггеры папки «${list.name}»`}
       onClose={onClose}
       busy={busy}
       footer={footer}
@@ -327,7 +327,7 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
       {draft ? (
         <div className="ntr-editor">
           <label className="ntr-form-field">
-            <span>Название маршрута</span>
+            <span>Название триггера</span>
             <input
               className="ntr-input"
               value={draft.name}
@@ -344,7 +344,7 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
               value={draft.description}
               maxLength={1000}
               rows={2}
-              placeholder="Коротко: когда запускать этот маршрут"
+              placeholder="Коротко: когда запускать этот триггер"
               onChange={(e) => patchDraft({ description: e.target.value })}
             />
           </label>
@@ -508,19 +508,19 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
       ) : (
         <div className="ntr-sheet">
           <p className="ntr-sheet-note">
-            Маршрут — это этапы одного дела: кто ведёт этап, какие поля заполнить и куда передать дальше.
+            Триггер — это этапы одного дела: кто ведёт этап, какие поля заполнить и куда передать дальше.
             Шаблон живёт в папке, а запускается в задаче из неё — задача остаётся одной карточкой.
           </p>
           {!ready && (
             <p className="ntr-error" role="alert">Хранилище настроек недоступно — проверьте соединение с сервером.</p>
           )}
           {error && <p className="ntr-error" role="alert">{error}</p>}
-          {templates === null && <div className="ntr-loading"><Spinner size={18} /> Загружаю маршруты…</div>}
+          {templates === null && <div className="ntr-loading"><Spinner size={18} /> Загружаю триггеры…</div>}
           {templates !== null && !templates.length && ready && !error && (
             <div className="ntr-empty">
               <span className="ntr-empty-icon" aria-hidden="true"><Workflow size={24} /></span>
-              <b>Маршрутов пока нет</b>
-              <p>Создайте первый — например, «Возврат клиенту» с этапами от приёма заявления до чека.</p>
+              <b>Триггеров пока нет</b>
+              <p>Создайте первое — например, «Возврат клиенту» с этапами от приёма заявления до чека.</p>
             </div>
           )}
           {templates !== null && templates.map((t) => (
@@ -531,10 +531,10 @@ export default function RouteTemplatesSheet({ list, onClose }: { list: TaskList;
                   <b>{t.name}</b>
                   {t.description && <p>{t.description}</p>}
                 </div>
-                <button type="button" className="nx-icon-btn" onClick={() => edit(t)} aria-label={`Изменить маршрут «${t.name}»`} title="Изменить"><Pencil size={15} /></button>
-                <button type="button" className="nx-icon-btn ntr-danger-btn" onClick={() => void remove(t)} aria-label={`Удалить маршрут «${t.name}»`} title="Удалить"><Trash2 size={15} /></button>
+                <button type="button" className="nx-icon-btn" onClick={() => edit(t)} aria-label={`Изменить триггер «${t.name}»`} title="Изменить"><Pencil size={15} /></button>
+                <button type="button" className="nx-icon-btn ntr-danger-btn" onClick={() => void remove(t)} aria-label={`Удалить триггер «${t.name}»`} title="Удалить"><Trash2 size={15} /></button>
               </header>
-              <div className="ntr-tpl-flow" aria-label="Этапы маршрута">
+              <div className="ntr-tpl-flow" aria-label="Этапы триггера">
                 {t.steps.map((step, i) => {
                   const assignee = step.assigneeId ? (step.assigneeId === me ? 'Вы' : displayName(users[step.assigneeId]) || 'Сотрудник') : '';
                   return (

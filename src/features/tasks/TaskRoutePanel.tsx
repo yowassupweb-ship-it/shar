@@ -38,8 +38,8 @@ function whenText(ms: number): string {
 }
 
 /**
- * Маршрут задачи: одно дело проходит этапы и меняет ответственного, не распадаясь
- * на отдельные задачи. Шаблоны живут у папки, запущенный маршрут — в metadata.route.
+ * Триггер задачи: одно дело проходит этапы и меняет ответственного, не распадаясь
+ * на отдельные задачи. Шаблоны живут у папки, запущенный триггер — в metadata.route.
  */
 export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; draft: boolean; viewOnly: boolean }) {
   const route = routeOf(task);
@@ -149,9 +149,9 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
     setError('');
     try {
       await applyTaskRoute(task.id, template.id);
-      showToast(`Маршрут «${template.name}» запущен`, 'success');
+      showToast(`Триггер «${template.name}» запущен`, 'success');
     } catch (err) {
-      const msg = errorText(err, 'Не удалось запустить маршрут');
+      const msg = errorText(err, 'Не удалось запустить триггер');
       setError(msg);
       showToast(msg, 'error');
     } finally {
@@ -186,18 +186,18 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
     setRouteMenu(null);
     if (busy) return;
     const ok = await askConfirm({
-      title: `Снять маршрут «${route?.name || ''}»?`,
-      text: 'Задача останется на месте, история маршрута и его поля будут удалены.',
-      confirm: 'Снять маршрут', tone: 'danger',
+      title: `Снять триггер «${route?.name || ''}»?`,
+      text: 'Задача останется на месте, история триггера и его поля будут удалены.',
+      confirm: 'Снять триггер', tone: 'danger',
     });
     if (!ok) return;
     setBusy('remove');
     setError('');
     try {
       await removeTaskRoute(task.id);
-      showToast('Маршрут снят', 'info');
+      showToast('Триггер снят', 'info');
     } catch (err) {
-      const msg = errorText(err, 'Не удалось снять маршрут');
+      const msg = errorText(err, 'Не удалось снять триггер');
       setError(msg);
       showToast(msg, 'error');
     } finally {
@@ -207,75 +207,81 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
 
   if (draft) return null;
 
+  const startShell = (text: string, action?: React.ReactNode, loadingState = false) => (
+    <section className="ntr-panel ntr-start" aria-label="Триггер задачи">
+      <div className="ntr-start-row">
+        <span className="ntr-icon" aria-hidden="true">{loadingState ? <Spinner size={16} /> : <Workflow size={17} />}</span>
+        <div className="ntr-start-text">
+          <b>Триггер задачи</b>
+          <span>{text}</span>
+        </div>
+        {action}
+      </div>
+    </section>
+  );
+
   if (!route) {
-    if (viewOnly || !listId || templates === null) return null;
+    if (!listId) return startShell('Сначала выберите папку задачи — триггеры живут в папках.');
+    if (!list) return startShell('Загружаю папку задачи…', undefined, true);
+    if (viewOnly) return startShell('Папка открыта только для просмотра — запустить триггер может участник с правом правки.');
+    if (templates === null) return startShell('Загружаю триггеры папки…', undefined, true);
+    if (templatesReady === false) return startShell('Не удалось загрузить триггеры папки — проверьте связь с сервером.');
     if (!templates.length) {
-      if (!canManageRoutes || !list) return null;
+      if (!canManageRoutes) {
+        return startShell(`В папке «${list.name}» пока нет триггеров. Создатель папки может настроить их в меню папки «Триггеры задач».`);
+      }
       return (
         <>
-          <section className="ntr-panel ntr-start" aria-label="Маршрут задачи">
-            <div className="ntr-start-row">
-              <span className="ntr-icon" aria-hidden="true"><Workflow size={17} /></span>
-              <div className="ntr-start-text">
-                <b>Маршрут задачи</b>
-                <span>В папке «{list.name}» пока нет маршрутов — соберите этапы, и дело пойдёт по ним.</span>
-              </div>
-              <button type="button" className="nx-primary ntr-start-btn" onClick={() => setSetupOpen(true)}>
-                <Workflow size={14} aria-hidden="true" />
-                Настроить маршрут
-              </button>
-            </div>
-          </section>
+          {startShell(
+            `В папке «${list.name}» пока нет триггеров — соберите этапы, и дело пойдёт по ним.`,
+            <button type="button" className="nx-primary ntr-start-btn" onClick={() => setSetupOpen(true)}>
+              <Workflow size={14} aria-hidden="true" />
+              Настроить триггер
+            </button>,
+          )}
           {setupOpen && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
         </>
       );
     }
-    if (templatesReady === false) return null;
     return (
       <>
-        <section className="ntr-panel ntr-start" aria-label="Маршрут задачи">
-          <div className="ntr-start-row">
-            <span className="ntr-icon" aria-hidden="true"><Workflow size={17} /></span>
-            <div className="ntr-start-text">
-              <b>Маршрут задачи</b>
-              <span>Проведите дело по этапам — с ответственными, полями и передачей дальше.</span>
-            </div>
-            <button
-              type="button"
-              className="nx-primary ntr-start-btn"
-              disabled={busy === 'start'}
-              aria-haspopup="menu"
-              aria-expanded={Boolean(startMenu)}
-              onClick={(e) => setStartMenu(startMenu ? null : { element: e.currentTarget, align: 'end' })}
-            >
-              {busy === 'start' ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
-              Запустить маршрут
-            </button>
-          </div>
-          {startMenu && (
-            <Menu anchor={startMenu} label="Выберите маршрут" onClose={() => setStartMenu(null)}>
-              {templates.map((t) => (
-                <MenuItem key={t.id} icon={<Workflow size={15} aria-hidden="true" />} onSelect={() => void start(t)}>
-                  <span className="ntr-menu-tpl">
-                    <b>{t.name}</b>
-                    <small>{t.steps.length} {t.steps.length === 1 ? 'этап' : t.steps.length < 5 ? 'этапа' : 'этапов'}</small>
-                  </span>
-                </MenuItem>
-              ))}
-            </Menu>
-          )}
-          {error && <p className="ntr-error" role="alert"><AlertCircle size={14} aria-hidden="true" />{error}</p>}
-        </section>
-        {setupOpen && list && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
+        {startShell(
+          'Проведите дело по этапам — с ответственными, полями и передачей дальше.',
+          <button
+            type="button"
+            className="nx-primary ntr-start-btn"
+            disabled={busy === 'start'}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(startMenu)}
+            onClick={(e) => setStartMenu(startMenu ? null : { element: e.currentTarget, align: 'end' })}
+          >
+            {busy === 'start' ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
+            Запустить триггер
+          </button>,
+        )}
+        {startMenu && (
+          <Menu anchor={startMenu} label="Выберите триггер" onClose={() => setStartMenu(null)}>
+            {templates.map((t) => (
+              <MenuItem key={t.id} icon={<Workflow size={15} aria-hidden="true" />} onSelect={() => void start(t)}>
+                <span className="ntr-menu-tpl">
+                  <b>{t.name}</b>
+                  <small>{t.steps.length} {t.steps.length === 1 ? 'этап' : t.steps.length < 5 ? 'этапа' : 'этапов'}</small>
+                </span>
+              </MenuItem>
+            ))}
+          </Menu>
+        )}
+        {error && <div className="ntr-panel ntr-panel-plain"><p className="ntr-error" role="alert"><AlertCircle size={14} aria-hidden="true" />{error}</p></div>}
+        {setupOpen && <RouteTemplatesSheet list={list} onClose={() => setSetupOpen(false)} />}
       </>
     );
   }
 
   const assigneeName = stepAssignee ? userName(stepAssignee) : '';
-  const currentTitle = completed ? 'Маршрут завершён' : `Этап ${currentIndex + 1} из ${route.steps.length}`;
+  const currentTitle = completed ? 'Триггер завершён' : `Этап ${currentIndex + 1} из ${route.steps.length}`;
 
   return (
-    <section className="ntr-panel" aria-label={`Маршрут: ${route.name}`} data-completed={completed || undefined}>
+    <section className="ntr-panel" aria-label={`Триггер: ${route.name}`} data-completed={completed || undefined}>
       <header className="ntr-head">
         <span className="ntr-icon" aria-hidden="true">{completed ? <Check size={17} /> : <Workflow size={17} />}</span>
         <div className="ntr-title">
@@ -286,7 +292,7 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
           <button
             type="button"
             className="nx-icon-btn ntr-more"
-            aria-label="Действия с маршрутом"
+            aria-label="Опции триггера"
             aria-haspopup="menu"
             aria-expanded={Boolean(routeMenu)}
             onClick={(e) => setRouteMenu(routeMenu ? null : { element: e.currentTarget, align: 'end' })}
@@ -297,11 +303,11 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
       </header>
       {routeMenu && (
         <Menu anchor={routeMenu} label={route.name} onClose={() => setRouteMenu(null)}>
-          <MenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={() => void remove()}>Снять маршрут</MenuItem>
+          <MenuItem icon={<Trash2 size={16} />} tone="danger" onSelect={() => void remove()}>Снять триггер</MenuItem>
         </Menu>
       )}
 
-      <ol className="ntr-steps" aria-label="Этапы маршрута">
+      <ol className="ntr-steps" aria-label="Этапы триггера">
         {route.steps.map((step, i) => {
           const state = completed || i < currentIndex ? 'done' : i === currentIndex ? 'current' : 'next';
           return (
@@ -318,7 +324,7 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
           <span className="ntr-complete-ic" aria-hidden="true"><Check size={15} strokeWidth={3} /></span>
           <div>
             <b>Все этапы пройдены</b>
-            <span>{route.completedAt ? `Завершён ${whenText(route.completedAt)}` : 'Маршрут закрыт'}</span>
+            <span>{route.completedAt ? `Завершён ${whenText(route.completedAt)}` : 'Триггер закрыт'}</span>
           </div>
         </div>
       ) : currentStep && (
@@ -428,7 +434,7 @@ export default function TaskRoutePanel({ task, draft, viewOnly }: { task: Task; 
                     className={`ntr-action${primary ? ' nx-primary' : danger ? ' ntr-action-danger' : ' nx-ghost'}`}
                     disabled={!canAct || Boolean(busy)}
                     onClick={() => void runAction(action)}
-                    title={action.nextStepId ? undefined : 'Завершить маршрут'}
+                    title={action.nextStepId ? undefined : 'Завершить триггер'}
                   >
                     {busyNow ? <Spinner size={14} /> : primary ? (i === 0 ? <ArrowRight size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />) : null}
                     {action.label}

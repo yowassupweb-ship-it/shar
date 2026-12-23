@@ -140,7 +140,7 @@ def test_route_refund_flow_branch_fields_triggers_and_notices(users, anna, boris
     route = task["metadata"]["route"]
     assert route["name"] == "Возврат клиенту" and route["stepId"] == "s1" and len(route["steps"]) == 4
     assert task["assignedToIds"] == [a] and task["status"] == "in-progress"
-    assert len(route["history"]) == 1 and route["history"][0]["actionLabel"] == "Маршрут запущен"
+    assert len(route["history"]) == 1 and route["history"][0]["actionLabel"] == "Триггер запущен"
     assert not _notices(a, task_id, "task_route_step")  # себя о старте не уведомляем
     assert anna.post(f"/api/todos/{task_id}/route", json={"templateId": template["id"]}).status_code == 400
 
@@ -206,13 +206,13 @@ def test_route_refund_flow_branch_fields_triggers_and_notices(users, anna, boris
     assert route["completed"] is True and route["completedAt"]
     assert task["completed"] is True and task["isCompleted"] is True and task["status"] == "completed"
     assert [h["actionLabel"] for h in route["history"]] == [
-        "Маршрут запущен", "Передать Диденко", "Нет полномочий — передать Антону", "Возврат выполнен", "Готово",
+        "Триггер запущен", "Передать Диденко", "Нет полномочий — передать Антону", "Возврат выполнен", "Готово",
     ]
     assert route["history"][-1]["toStepTitle"] is None and route["history"][-1]["fromStepTitle"] == "Чек на возврат"
     # О завершении узнали остальные участники маршрута (Диденко и Антон), но не тот, кто завершил.
     done_b = _notices(b, task_id, "task_route_done")
     done_c = _notices(c, task_id, "task_route_done")
-    assert len(done_b) == 1 and "Маршрут «Возврат клиенту» завершён" in done_b[0]["content"]
+    assert len(done_b) == 1 and "Триггер «Возврат клиенту» завершён" in done_b[0]["content"]
     assert len(done_c) == 1 and not _notices(a, task_id, "task_route_done")
     # После завершения действия недоступны.
     assert anna.post(f"/api/todos/{task_id}/route/action", json={"actionId": "a5"}).status_code == 400

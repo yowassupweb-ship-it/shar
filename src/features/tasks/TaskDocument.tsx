@@ -463,7 +463,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     setDetailsAnchor(null);
     const el = document.querySelector<HTMLElement>('.ntd .ntr-panel');
     if (!el) {
-      showToast(task.listId ? 'Панель маршрута появится после загрузки данных задачи' : 'Сначала выберите папку задачи — маршруты живут в папках', 'info');
+      showToast(task.listId ? 'Не удалось открыть панель триггера' : 'Сначала выберите папку задачи — триггеры живут в папках', 'info');
       return;
     }
     el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -525,9 +525,9 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         <FolderClosed size={14} aria-hidden="true" />{list?.name || 'Без папки'}
       </button>
       {!draft && (
-        <button type="button" className="ntd-chip" data-on={route && !route.completed ? 'true' : undefined} onClick={focusRoute} title="Маршрут задачи">
+        <button type="button" className="ntd-chip" data-on={route && !route.completed ? 'true' : undefined} onClick={focusRoute} title="Триггер задачи">
           <Workflow size={14} aria-hidden="true" />
-          {route ? (route.completed ? 'Маршрут завершён' : `Этап ${routeIndex + 1} из ${route.steps.length}`) : 'Маршрут'}
+          {route ? (route.completed ? 'Триггер завершён' : `Этап ${routeIndex + 1} из ${route.steps.length}`) : 'Триггер'}
         </button>
       )}
       {agentOn && !draft && (
@@ -792,7 +792,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
           {!draft && (
             <button type="button" className="ntd-details-row" onClick={focusRoute}>
               <Workflow size={14} aria-hidden="true" />
-              <span className="ntd-details-row-label">Маршрут</span>
+              <span className="ntd-details-row-label">Триггер</span>
               <span className="ntd-details-row-value">
                 {route
                   ? (route.completed ? 'Завершён' : routeNow ? `Этап ${routeIndex + 1} из ${route.steps.length} · ${routeNow.title}` : route.name)

@@ -123,7 +123,7 @@ const Row = memo(function Row({ t, active, onOpen, onMenu, depth = 0, showStatus
           {route && (
             <span className="ntl-route" data-done={route.completed || undefined} title={route.name}>
               <Workflow size={11} aria-hidden="true" />
-              {route.completed ? 'Маршрут завершён' : routeNow?.title || route.name}
+              {route.completed ? 'Триггер завершён' : routeNow?.title || route.name}
             </span>
           )}
           {due && <span data-tone={due.late && !done ? 'danger' : undefined}>{due.text}</span>}
@@ -784,7 +784,7 @@ export default function TasksScreen() {
           <div className="nx-state ntd-empty-state">
             <SectionGlyph id="tasks" size={72} />
             <h2>{activeId && phase !== 'ready' ? 'Загружаю задачу' : 'Выберите задачу'}</h2>
-            <p>Задача — это документ: заголовок, описание и чек-лист. Для дела с этапами и передачей ответственному запустите маршрут из папки задачи.</p>
+            <p>Задача — это документ: заголовок, описание и чек-лист. Для дела с этапами и передачей ответственному запустите триггер из папки задачи.</p>
           </div>
         </section>
       )}

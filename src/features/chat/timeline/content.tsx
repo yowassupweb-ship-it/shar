@@ -468,9 +468,9 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   post_new_comment: 'Комментарий к публикации',
   office_access: 'Доступ в Офисе',
   task_folder_access: 'Доступ к папке задач',
-  task_route_step: 'Этап маршрута',
-  task_route_done: 'Маршрут завершён',
-  task_route_trigger: 'Маршрут задачи',
+  task_route_step: 'Этап триггера',
+  task_route_done: 'Триггер завершён',
+  task_route_trigger: 'Триггер задачи',
   info: 'Уведомление',
 };
 
