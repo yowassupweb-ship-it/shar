@@ -17,6 +17,7 @@ export class UploadError extends Error {
 export function uploadFileWithProgress(
   file: File,
   onProgress: (progress: number) => void,
+  origin: 'chat' | 'task' = 'chat',
 ): Promise<UploadResult> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
@@ -25,7 +26,7 @@ export function uploadFileWithProgress(
     const xhr = new XMLHttpRequest();
     // origin=chat: сервер запоминает такие загрузки и сам убирает те, что так и
     // не попали в сообщение (черновик бросили, вкладку закрыли).
-    xhr.open('POST', '/api/upload?origin=chat');
+    xhr.open('POST', `/api/upload?origin=${origin}`);
 
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) return;

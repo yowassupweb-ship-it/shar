@@ -1,3 +1,6 @@
+import type { Editor, JSONContent } from '@tiptap/core';
+import { NodeSelection, Selection } from '@tiptap/pm/state';
+
 /**
  * Строки внутри абзаца. В Шаре одиночный перевод строки в тексте — это просто новая строка («Шаг 1⏎Шаг 2»), а не
  * пробел, как в строгом markdown. Редактор хранит такой абзац с «жёсткими переносами» (breaks: true при разборе), а
@@ -54,6 +57,38 @@ export function tightenLists(md: string): string {
 const MARK = '​';
 /** Метка пустой строки — её пишет пустой абзац редактора (extensions.ts). */
 export const EMPTY_LINE_MARK = MARK;
+
+/** Вставить файлы или картинки на месте курсора, сохранив текст с обеих сторон. */
+export function insertBlocks(editor: Editor, pos: number, blocks: JSONContent[]) {
+  const point = editor.state.doc.resolve(pos);
+  let from = pos;
+  let to = pos;
+  // На границе строк сам блок заменяет перенос или метку пустого абзаца.
+  if (point.parent.isTextblock) {
+    if (point.parent.textContent === EMPTY_LINE_MARK && point.parent.childCount === 1) {
+      from = point.before();
+      to = point.after();
+    } else {
+      if (point.nodeBefore?.type.name === 'hardBreak') from--;
+      if (point.nodeAfter?.type.name === 'hardBreak') to++;
+    }
+  }
+  const follow = editor.isEditable && editor.state.selection.from === pos;
+  const chain = editor.chain().insertContentAt({ from, to }, blocks, { updateSelection: follow });
+  if (follow) {
+    // insertContentAt выделяет последний файл. Переводим курсор за него,
+    // иначе первая же введённая буква заменит вложение.
+    chain.command(({ tr }) => {
+      if (!(tr.selection instanceof NodeSelection)) return true;
+      const after = tr.selection.to;
+      if (after === tr.doc.content.size) tr.insert(after, editor.schema.nodes.paragraph.create());
+      const next = Selection.findFrom(tr.doc.resolve(after), 1, true);
+      if (next) tr.setSelection(next);
+      return true;
+    }).focus();
+  }
+  chain.run();
+}
 
 /** Применить fn к тексту вне блоков кода (```): там пустые строки — часть кода. */
 function outsideFences(md: string, fn: (chunk: string) => string): string {

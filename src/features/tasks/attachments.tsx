@@ -13,10 +13,12 @@ import { Spinner } from '@/shared/ui/Spinner';
  */
 
 export type OfficeKind = 'note' | 'document' | 'table' | 'presentation';
+export type TaskFile =
+  | { type: 'cloud'; fileId: string; name: string; size?: number | null }
+  | { type: 'file'; url: string; name: string; size?: number | null; image?: boolean };
 export type Attachment =
   | { id: string; type: 'office'; itemId: string; kind: OfficeKind; title: string }
-  | { id: string; type: 'cloud'; fileId: string; name: string; size?: number | null }
-  | { id: string; type: 'file'; url: string; name: string; size?: number | null }
+  | ({ id: string } & TaskFile)
   | { id: string; type: 'link'; url: string; title: string };
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
@@ -38,12 +40,12 @@ const bytes = (n?: number | null) => (!n ? '' : n < 1024 * 1024 ? `${Math.max(1,
 const host = (url: string) => { try { return new URL(url, window.location.origin).host; } catch { return ''; } };
 
 /** Список вложений: щелчок — открыть (материал и файл из «Файлов» — внутри Шара), крестик — открепить. */
-export function AttachmentList({ items, onRemove }: { items: Attachment[]; onRemove?: (id: string) => void }) {
+export function AttachmentList({ items, onPreview, onRemove }: { items: Attachment[]; onPreview: (file: TaskFile) => void; onRemove?: (id: string) => void }) {
   const navigate = useNavigate();
   if (!items.length) return null;
   const open = (a: Attachment) => {
     if (a.type === 'office') navigate(links.office(a.kind, a.itemId));
-    else if (a.type === 'cloud') navigate(links.file(a.fileId));
+    else if (a.type === 'cloud' || a.type === 'file') onPreview(a);
     else {
       const inside = internalPath(a.url);
       if (inside) navigate(inside); else window.open(a.url, '_blank', 'noopener,noreferrer');
@@ -60,7 +62,7 @@ export function AttachmentList({ items, onRemove }: { items: Attachment[]; onRem
             <button type="button" className="ntd-attachment" onClick={() => open(a)} title={a.type === 'link' ? a.url : undefined}>
               <span className="ntd-attachment-icon" aria-hidden="true">{icon}</span>
               <span className="ntd-attachment-text"><b>{title}</b>{meta && <span>{meta}</span>}</span>
-              {(a.type === 'link' || a.type === 'file') && <ExternalLink size={13} className="ntd-attachment-out" aria-hidden="true" />}
+              {a.type === 'link' && <ExternalLink size={13} className="ntd-attachment-out" aria-hidden="true" />}
             </button>
             {onRemove && <button type="button" className="nx-icon-btn ntd-attachment-remove" onClick={() => onRemove(a.id)} aria-label={`Открепить «${title}»`} title="Открепить"><X size={14} /></button>}
           </li>

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import type { AnyExtension } from '@tiptap/core';
 import { createPortal } from 'react-dom';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { MoreVertical } from 'lucide-react';
@@ -23,13 +24,17 @@ import './visual.css';
 // Пустые строки Шара (каждая — свой зазор) переживают круг через редактор: см. toEditorMarkdown / fromEditorMarkdown.
 const getMarkdown = (editor: Editor): string => fromEditorMarkdown((editor.storage as unknown as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown());
 
-export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, extraTools, autoFocus, readOnly = false, showBar = true, allowTaskToggle = true, compactBarMount }: {
+export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage, onInsertFiles, editorRef, extraExtensions, extraTools, autoFocus, readOnly = false, showBar = true, allowTaskToggle = true, compactBarMount }: {
   value: string;
   onChange: (markdown: string) => void;
   placeholder?: string;
   onBlur?: () => void;
   /** Загрузить картинку и вернуть её адрес; без этого вставка картинок из буфера отключена. */
   uploadImage?: (file: File) => Promise<string>;
+  /** Блоки конкретного редактора и вставка файлов из буфера, с диска и перетаскиванием. */
+  extraExtensions?: AnyExtension[];
+  editorRef?: Ref<Editor | null>;
+  onInsertFiles?: (files: File[], position?: number) => void;
   /** Дополнительные кнопки панели (прикрепить файл и т. п.). */
   extraTools?: { key: string; title: string; icon: ReactNode; onClick: () => void }[];
   autoFocus?: boolean;
@@ -44,12 +49,14 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   const emitted = useRef(value);
   const upload = useRef(uploadImage);
   upload.current = uploadImage;
+  const insertFiles = useRef(onInsertFiles);
+  insertFiles.current = onInsertFiles;
   // Телефон: вся панель оформления прячется в вертикальное «…» — один значок вместо ряда кнопок.
   const compact = useCompactLayout();
   const [more, setMore] = useState<MenuAnchor | null>(null);
 
   const editor = useEditor({
-    extensions: markdownExtensions(placeholder || ''),
+    extensions: [...markdownExtensions(placeholder || ''), ...(extraExtensions ?? [])],
     content: toEditorMarkdown(value),
     autofocus: autoFocus ? 'end' : false,
     editable: !readOnly,
@@ -78,17 +85,15 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
         return true;
       },
       handlePaste: (view, event) => {
-        const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
-        if (!files.length || !upload.current) return false;
+        if (!view.editable || !insert([...(event.clipboardData?.files ?? [])])) return false;
         event.preventDefault();
-        void insertImages(files);
         return true;
       },
       handleDrop: (view, event) => {
-        const files = [...(event.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
-        if (!files.length || !upload.current) return false;
+        if (!view.editable || !event.dataTransfer?.files.length) return false;
+        const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        if (!insert([...event.dataTransfer.files], pos)) return false;
         event.preventDefault();
-        void insertImages(files);
         return true;
       },
     },
@@ -99,11 +104,24 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
     },
     onBlur: () => onBlur?.(),
   });
+  useImperativeHandle(editorRef, () => editor, [editor]);
 
   // Режим просмотра — та же вёрстка, только без правки и панели: переключаем без пересоздания редактора.
   useEffect(() => {
-    if (editor && editor.isEditable !== !readOnly) editor.setEditable(!readOnly);
+    if (editor && editor.isEditable !== !readOnly) editor.setEditable(!readOnly, false);
   }, [editor, readOnly]);
+
+  function insert(files: File[], position?: number) {
+    if (!files.length) return false;
+    if (insertFiles.current) {
+      insertFiles.current(files, position);
+      return true;
+    }
+    const images = files.filter((f) => f.type.startsWith('image/'));
+    if (!images.length || !upload.current) return false;
+    void insertImages(images);
+    return true;
+  }
 
   async function insertImages(files: File[]) {
     if (!editor || !upload.current) return;
@@ -131,12 +149,11 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
   }, [value, editor]);
 
   const pickImage = () => {
-    if (!uploadImage) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
     input.multiple = true;
-    input.onchange = () => { void insertImages([...(input.files ?? [])]); };
+    input.onchange = () => { insert([...(input.files ?? [])]); };
     input.click();
   };
 
@@ -191,7 +208,7 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
             {menuBtn('Нумерованный список', <FmtNumbers size={18} />, () => blockChain().toggleOrderedList().run())}
             {menuBtn('Цитата', <FmtQuote size={18} />, () => blockChain().toggleBlockquote().run())}
             {menuBtn('Ссылка', <FmtLink size={18} />, setLink)}
-            {uploadImage && menuBtn('Картинка', <FmtImage size={18} />, pickImage)}
+            {(uploadImage || onInsertFiles) && menuBtn('Картинка', <FmtImage size={18} />, pickImage)}
             {extraTools && extraTools.length > 0 && <div className="nx-menu-sep" />}
             {extraTools?.map((t) => menuBtn(t.title, t.icon, t.onClick))}
             <div className="nx-menu-sep" />
@@ -222,7 +239,7 @@ export function VisualEditor({ value, onChange, placeholder, onBlur, uploadImage
         {btn('Нумерованный список', <FmtNumbers size={18} />, () => blockChain().toggleOrderedList().run(), editor.isActive('orderedList'))}
         {btn('Цитата', <FmtQuote size={18} />, () => blockChain().toggleBlockquote().run(), editor.isActive('blockquote'))}
         {btn('Ссылка', <FmtLink size={18} />, setLink, editor.isActive('link'))}
-        {uploadImage && btn('Картинка', <FmtImage size={18} />, pickImage)}
+        {(uploadImage || onInsertFiles) && btn('Картинка', <FmtImage size={18} />, pickImage)}
         <span className="nve-sep" aria-hidden="true" />
         {btn('Отменить (Ctrl+Z)', <FmtUndo size={18} />, () => chain().undo().run(), false, !editor.can().undo())}
         {btn('Повторить (Ctrl+Shift+Z)', <FmtRedo size={18} />, () => chain().redo().run(), false, !editor.can().redo())}

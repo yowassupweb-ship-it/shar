@@ -7,6 +7,7 @@ import {
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { showToast } from '@/shared/ui/Toast';
 import { EditorModeSwitch } from '@/shared/markdown/EditorModeSwitch';
+import { withImageWidth } from '@/shared/markdown/imageSize';
 import { applyScrollAnchor, captureScrollAnchor, type ScrollAnchor } from '@/shared/markdown/scrollAnchor';
 import { useScrollMemory } from '@/shared/navigation/sectionMemory';
 import { displayName, useChatStore } from '@/features/chat';
@@ -27,13 +28,15 @@ import { recordVisit } from '@/features/spotlight';
 import { links } from '@/shared/navigation/routes';
 import { findQuote, selectionAnchor, taskCommentSource, TaskTextMenu, useQuoteHighlights } from './TaskComments';
 // Визуальный редактор (TipTap) — отдельным куском: список задач открывается без него.
-const VisualEditor = lazy(() => import('@/shared/markdown/VisualEditor').then((m) => ({ default: m.VisualEditor })));
+import type { TaskEditorHandle } from './TaskEditor';
+const TaskEditor = lazy(() => import('./TaskEditor'));
+import TaskFilePreview from './TaskFilePreview';
 import { AgentReports, AgentSheet } from './AgentTask';
 import TaskRoutePanel from './TaskRoutePanel';
 import { taskAgent, type TaskAgent } from './api';
 import { useAgentBridge } from '@/shared/core/agentBridge';
 import { Spinner } from '@/shared/ui/Spinner';
-import { AttachmentList, AttachPicker, attachmentsOf, LinkSheet, newId, type Attachment } from './attachments';
+import { AttachmentList, AttachPicker, attachmentsOf, LinkSheet, type Attachment, type TaskFile } from './attachments';
 
 /** Сообщает, что ленивый редактор уже на экране: после этого возвращаем прокрутку. */
 function AfterMount({ onMount }: { onMount: () => void }) {
@@ -111,7 +114,9 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<{ kind: 'status' | 'priority' | 'list' | 'more' | 'date' | 'repeat' | 'attach'; anchor: MenuAnchor; fromDetails?: boolean; flushRect?: DOMRect } | null>(null);
   const [attachSheet, setAttachSheet] = useState<'office' | 'cloud' | 'link' | null>(null);
-  const [, setUploading] = useState(0);
+  const [uploading, setUploading] = useState(0);
+  const [preview, setPreview] = useState<TaskFile | null>(null);
+  const taskEditor = useRef<TaskEditorHandle>(null);
   const filePick = useRef<HTMLInputElement>(null);
   const [people, setPeople] = useState<'assignees' | 'customer' | 'owner' | null>(null);
   const [versions, setVersions] = useState(false);
@@ -257,6 +262,10 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   };
   // Щелчок по подсвеченному тексту — открыть его ветку.
   const onPageClick = (e: React.MouseEvent) => {
+    if (e.target instanceof HTMLImageElement && e.target.closest('.nve-img')) {
+      setPreview({ type: 'file', url: withImageWidth(e.target.src, null), name: e.target.alt || 'Изображение', image: true });
+      return;
+    }
     const quote = quoteAt(e.clientX, e.clientY);
     if (!quote) return;
     setCmOpen(true);
@@ -337,7 +346,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
 
   // «Создать»: черновик уходит на сервер одним запросом — исполнители получают задачу сразу целиком.
   const publish = useCallback(async () => {
-    if (!draft || publishing) return;
+    if (!draft || publishing || uploading) return;
     const cur = latest.current;
     if (!cur.title.trim() && !cur.md.trim()) { showToast('Напишите, что нужно сделать', 'info'); titleRef.current?.focus(); return; }
     setPublishing(true);
@@ -354,10 +363,11 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       showToast(detail ? `Задача не создалась: ${detail}. Черновик сохранён.` : 'Задача не создалась — нет связи с сервером. Черновик сохранён.', 'error');
       setPublishing(false);
     }
-  }, [draft, publishing, task.id, onCreated]);
+  }, [draft, publishing, uploading, task.id, onCreated]);
 
   // Ctrl+S — сохранить сейчас; Esc в правке — «Готово» (если не открыт лист или меню).
   useEffect(() => {
+    if (preview) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && draft) { e.preventDefault(); void publish(); }
@@ -366,7 +376,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [save, mode, finishEditing, draft, publish, startComment]);
+  }, [save, mode, finishEditing, draft, publish, startComment, preview]);
 
   // В правке — фокус в заголовок, но без прыжка страницы наверх (preventScroll).
   useEffect(() => {
@@ -425,6 +435,10 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
   // Свой закрытый материал прикрепили к задаче с исполнителями — предложить открыть им, иначе вложение у них не откроется.
   const pickOffice = async (a: Attachment, hit?: { isOwner?: boolean; accessLevel?: string; title: string }) => {
     setAttachSheet(null);
+    if (a.type === 'cloud') {
+      taskEditor.current?.insertCloud(a);
+      return;
+    }
     attach(a);
     const others = assigneesOf(task).filter((id) => id !== myId());
     if (a.type !== 'office' || !hit?.isOwner || hit.accessLevel === 'all' || !others.length) return;
@@ -437,17 +451,6 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       }
       showToast('Исполнители получили доступ', 'success');
     } catch { showToast('Доступ не выдался — откройте материал и поделитесь им вручную.', 'error'); }
-  };
-  const uploadFiles = async (files: File[]) => {
-    if (!files.length) return;
-    const { uploadFileWithProgress } = await import('@/shared/api/uploadFile');
-    setUploading((n) => n + files.length);
-    for (const file of files) {
-      try {
-        const res = await uploadFileWithProgress(file, () => {});
-        attach({ id: newId(), type: 'file', url: res.url, name: file.name, size: file.size });
-      } catch { showToast(`«${file.name}» не загрузился — проверьте связь.`, 'error'); } finally { setUploading((n) => n - 1); }
-    }
   };
   const attachTools = [
     { key: 'office', title: 'Прикрепить документ из «Офиса»', icon: <FileText size={16} />, onClick: () => setAttachSheet('office') },
@@ -560,7 +563,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
 
   return (
     <div className="ntd-shell" data-comments={cmOpen && !draft ? 'true' : undefined}>
-    <section className="ntd" aria-label={title || 'Задача'}>
+    <section className="ntd" aria-label={title || 'Задача'} inert={!!preview}>
       <header className="ntd-bar">
         <button type="button" className="nx-icon-btn ntd-back" onClick={onBack} aria-label="К списку задач"><ArrowLeft size={20} aria-hidden="true" /></button>
         {/* Два режима: просмотр · правка (визуально, без разметки). Esc в правке — назад к просмотру. */}
@@ -574,13 +577,14 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         {draft ? (
           <span className="ntd-draft-bar">
             <span className="ntd-draft-note" title="Исполнители увидят задачу и получат уведомление только после «Создать»">Черновик — видите только вы</span>
-            <button type="button" className="nx-primary ntd-create" onClick={() => void publish()} disabled={publishing} title="Создать задачу (Ctrl+Enter)">
-              {publishing ? <Spinner size={14} /> : <Check size={15} aria-hidden="true" />} Создать
+            <button type="button" className="nx-primary ntd-create" onClick={() => void publish()} disabled={publishing || uploading > 0} title="Создать задачу (Ctrl+Enter)">
+              {publishing || uploading ? <Spinner size={14} /> : <Check size={15} aria-hidden="true" />} {uploading ? 'Загрузка…' : 'Создать'}
             </button>
           </span>
         ) : (
         <span className="ntd-save" data-state={state} aria-live="polite">
-          {state === 'error' ? <span data-tone="danger"><AlertCircle size={13} aria-hidden="true" /> Не сохранилось — Ctrl+S</span>
+          {uploading ? <span><Spinner size={13} /> Загружаю файлы</span>
+            : state === 'error' ? <span data-tone="danger"><AlertCircle size={13} aria-hidden="true" /> Не сохранилось — Ctrl+S</span>
             : state === 'saving' || state === 'pending' ? <span><Spinner size={13} /> Сохраняю</span>
               : <span><Check size={13} aria-hidden="true" /> Сохранено</span>}
         </span>
@@ -644,10 +648,10 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
       <div className="ntd-props-probe" ref={extrasProbeRef} aria-hidden="true" inert>{extraChips}</div>
 
 
-      <AttachmentList items={attachments} onRemove={detach} />
+      <AttachmentList items={attachments} onPreview={setPreview} onRemove={viewOnly ? undefined : detach} />
       {!draft && <TaskRoutePanel task={task} draft={draft} viewOnly={viewOnly} />}
       {agentOn && !draft && <AgentReports task={task} version={agentVersion} onOpen={openAgent} />}
-      <input ref={filePick} type="file" multiple hidden onChange={(e) => { void uploadFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <input ref={filePick} type="file" multiple hidden onChange={(e) => { taskEditor.current?.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
       <div className="ntd-scroll nx-scroll-y" ref={pageRef} onClick={onPageClick}
         onContextMenu={(e) => {
@@ -673,20 +677,23 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
             <h1 className="ntd-title-view" data-done={done ? 'true' : undefined}>{(stream && stream.title) || title || 'Без названия'}</h1>
           )}
           {stream && !editing && <div className="ntd-stream" role="status"><i aria-hidden="true" />{stream.agent} пишет…</div>}
-          {!editing && !stream && !md.trim() ? (
+          {!editing && !stream && !md.trim() && !uploading ? (
             <p className="ntd-empty">Описания нет. Двойной клик или «Правка» — добавить подробности и чек-лист.</p>
           ) : (
             <Suspense fallback={<div className="nx-state" style={{ minHeight: keepHeight.current ? Math.min(keepHeight.current, 4000) : undefined }}><Spinner size={20} label="Загружаю редактор" /></div>}>
               <AfterMount onMount={restorePosition} />
-              <VisualEditor
+              <TaskEditor
+                ref={taskEditor}
                 value={stream?.md ?? md}
                 onChange={setMd}
-                readOnly={!editing}
+                onPreview={setPreview}
+                onUploading={(delta) => setUploading((n) => n + delta)}
+                readOnly={!editing || viewOnly}
+                allowTaskToggle={!viewOnly}
                 showBar={editing}
                 compactBarMount={fmtSlot}
                 onBlur={() => void save()}
-                placeholder={editing ? 'Подробности, чек-лист, ссылки. Картинку можно вставить из буфера. Сохраняется само.' : ''}
-                uploadImage={async (file) => (await (await import('@/shared/api/uploadFile')).uploadFileWithProgress(file, () => {})).url}
+                placeholder={editing ? 'Подробности, чек-лист, ссылки. Перетащите файл сюда или вставьте из буфера.' : ''}
                 extraTools={editing ? attachTools : undefined}
               />
             </Suspense>
@@ -840,6 +847,7 @@ export default function TaskDocument({ task, onBack, onGone, onCreated }: {
         />
       )}
     </section>
+      {preview && <TaskFilePreview file={preview} onClose={() => setPreview(null)} />}
       {(cmOpen || keepComments) && !draft && (
         <>
           <div className="ntd-cm-scrim" data-closing={!cmOpen || undefined} aria-hidden="true" onClick={() => setCmOpen(false)} />

@@ -1,0 +1,41 @@
+.ntd-file {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 .6em;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  line-height: 1.4;
+  user-select: none;
+}
+.ntd-file-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  color: var(--text-main);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.ntd-file-open .nf-glyph { display: flex; flex: none; }
+.ntd-file-open > svg { flex: none; color: var(--text-muted); }
+.ntd-file-grip { display: flex; align-items: center; padding: 12px 0 12px 5px; cursor: grab; }
+.ntd-file-grip:active { cursor: grabbing; }
+.ntd-file .ntd-file-remove { width: 28px; height: 28px; margin-right: 5px; flex: none; }
+.nve:not([data-readonly]) .ntd-file-open { padding-inline: 5px 6px; }
+.nve[data-readonly] .ntd-file :is(.ntd-file-grip, .ntd-file-remove) { display: none; }
+.node-taskFile.ProseMirror-selectednode .ntd-file { border-color: var(--accent-color); }
+.ntd-page .nve-img img { cursor: zoom-in; }
+@media (hover: hover) {
+  .ntd-file:has(.ntd-file-open:hover) { background: var(--surface-selected); }
+  .ntd-file-open:hover > svg { color: var(--accent-color); }
+  .ntd-file .ntd-file-remove:hover { color: var(--state-danger); }
+}
