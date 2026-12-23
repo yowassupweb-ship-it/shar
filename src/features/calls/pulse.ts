@@ -60,8 +60,8 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
     position: 'absolute',
     left: '50%',
     top: '50%',
-    width: '174%',
-    height: '174%',
+    width: '220%',
+    height: '220%',
     transform: 'translate(-50%, -50%)',
     pointerEvents: 'none',
     zIndex: '0',
@@ -78,6 +78,8 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
     ctx!.stroke();
   }
 
+  // Canvas занимает 220% аватарки: 100 единиц = 2.2 радиуса аватарки, её край — 45.5.
+  const AVATAR_UNITS = 45.5;
   function softShape(t: number, power: number, index: number, alpha: number, filled: boolean) {
     const n = 96;
     const drift = t * (index === 0 ? 0.7 : -0.53);
@@ -87,8 +89,9 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
       const wave = (0.50 + 0.50 * Math.sin(3 * a + drift + index * 1.6)) * 0.52
         + (0.50 + 0.50 * Math.sin(5 * a - drift * 1.17 + index * 0.8)) * 0.30
         + (0.50 + 0.50 * Math.sin(7 * a + drift * 0.75)) * 0.18;
-      const tone = (bands[0] * Math.sin(3 * a + drift) + bands[1] * Math.cos(5 * a - drift) + bands[2] * Math.sin(7 * a + drift)) * 1.6;
-      const r = 58.3 + (3 + index * 4.2) * power + 25 * power * wave + tone * power;
+      const tone = (bands[0] * Math.sin(3 * a + drift) + bands[1] * Math.cos(5 * a - drift) + bands[2] * Math.sin(7 * a + drift)) * 6.2;
+      // Размах волн заметно шире прежнего: от края аватарки почти до края canvas.
+      const r = Math.min(99, AVATAR_UNITS + (2.5 + index * 3.6) * power + 40 * power * wave + tone * power);
       const x = 100 + r * Math.cos(a);
       const y = 100 + r * Math.sin(a);
       if (!i) ctx!.moveTo(x, y); else ctx!.lineTo(x, y);
@@ -96,14 +99,14 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
     ctx!.closePath();
     ctx!.globalAlpha = alpha;
     if (filled) {
-      const g = ctx!.createRadialGradient(100, 100, 51, 100, 100, 96);
+      const g = ctx!.createRadialGradient(100, 100, AVATAR_UNITS - 8, 100, 100, 99);
       g.addColorStop(0, color);
       g.addColorStop(1, 'transparent');
       ctx!.fillStyle = g;
       ctx!.fill();
     } else {
       ctx!.strokeStyle = color;
-      ctx!.lineWidth = 1.05;
+      ctx!.lineWidth = 1.45;
       ctx!.stroke();
     }
   }
@@ -114,9 +117,9 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
     let sum = 0;
     for (const v of samples) sum += v * v;
     const rms = Math.sqrt(sum / samples.length);
-    // Гейт убирает шум комнаты; логарифм сохраняет тихую речь.
-    const normalized = clamp((20 * Math.log10(Math.max(rms, 1e-7)) + 53) / 35);
-    target = normalized < 0.08 ? 0 : Math.pow(normalized, 0.88);
+    // Гейт убирает шум комнаты; логарифм сохраняет тихую речь, усиление — чтобы обычная речь давала полную волну.
+    const normalized = clamp((20 * Math.log10(Math.max(rms, 1e-7)) + 58) / 32);
+    target = normalized < 0.06 ? 0 : Math.pow(Math.min(1, normalized * 1.18), 0.72);
     analyser.getByteFrequencyData(spectrum as Uint8Array<ArrayBuffer>);
     const hz = audioContext.sampleRate / analyser.fftSize;
     const ranges: [number, number, number][] = [[0, 85, 330], [1, 330, 1300], [2, 1300, 3600]];
@@ -127,7 +130,7 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
         value += spectrum[k];
         count++;
       }
-      targetBands[j] = count ? value / count / 255 : 0;
+      targetBands[j] = count ? Math.min(1, value / count / 255 * 1.5) : 0;
     }
   }
 
@@ -149,20 +152,20 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
     if (mode === 'ringing') {
       const clock = reduced.matches ? 0.36 : t / 2.5;
       const breath = 0.5 + 0.5 * Math.sin((t * TAU) / 2.5);
-      const gradient = ctx.createRadialGradient(100, 100, 53, 100, 100, 85);
+      const gradient = ctx.createRadialGradient(100, 100, AVATAR_UNITS - 6, 100, 100, 95);
       gradient.addColorStop(0, color);
       gradient.addColorStop(1, 'transparent');
-      ctx.globalAlpha = 0.13 + 0.04 * (reduced.matches ? 0 : breath);
+      ctx.globalAlpha = 0.11 + 0.04 * (reduced.matches ? 0 : breath);
       ctx.fillStyle = gradient;
       ctx.beginPath();
-      ctx.arc(100, 100, 85, 0, TAU);
+      ctx.arc(100, 100, 95, 0, TAU);
       ctx.fill();
-      circle(59.3, 0.44, 1.15);
+      circle(AVATAR_UNITS + 1.5, 0.44, 1.2);
       for (let i = 0; i < 3; i++) {
         const phase = (((clock + i / 3) % 1) + 1) % 1;
-        const r = 59 + 35 * (1 - Math.pow(1 - phase, 1.32));
+        const r = AVATAR_UNITS + 1 + 52 * (1 - Math.pow(1 - phase, 1.32));
         const alpha = 0.66 * Math.sin(Math.PI * phase) * Math.pow(1 - phase, 0.75);
-        circle(r, alpha, 1.15 * (1 - phase) + 0.42);
+        circle(r, alpha, 1.35 * (1 - phase) + 0.45);
       }
     } else {
       sample();
@@ -170,12 +173,13 @@ export function createCallPulse(canvas: HTMLCanvasElement, options: PulseOptions
       level += (target - level) * k;
       for (let i = 0; i < 3; i++) bands[i] += (targetBands[i] - bands[i]) * (1 - Math.exp(-dt / 0.13));
       const p = reduced.matches ? 0 : level;
-      softShape(t, p, 2, 0.29 * p, true);
-      softShape(t, p, 1, 0.28 * p, true);
-      softShape(t, p, 0, 0.60 * p, true);
-      softShape(t, p, 2, 0.50 * p, false);
-      softShape(t, p, 0, 0.76 * p, false);
-      circle(58.5, 0.20 + 0.27 * p, 1);
+      softShape(t, p, 2, 0.30 * p, true);
+      softShape(t, p, 1, 0.34 * p, true);
+      softShape(t, p, 0, 0.62 * p, true);
+      softShape(t, p, 2, 0.55 * p, false);
+      softShape(t, p, 1, 0.68 * p, false);
+      softShape(t, p, 0, 0.86 * p, false);
+      circle(AVATAR_UNITS + 1, 0.18 + 0.38 * p, 1.25);
     }
     ctx.globalAlpha = 1;
   }

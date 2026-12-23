@@ -179,7 +179,9 @@
 .mcall-meta .mcall-signal[data-tone="error"]::before { background: var(--mcall-danger); }
 .mcall-head-actions { display: flex; align-items: center; gap: 8px; }
 .mcall-head .mcall-ghost { min-height: 36px; padding: 0 12px; background: var(--mcall-surface); font-size: 13px; font-weight: 500; }
-.mcall-head .mcall-ghost:first-child { width: 124px; }
+.mcall-head .mcall-head-link { width: 124px; }
+.mcall-head .mcall-head-icon { width: 36px; padding: 0; }
+.mcall-head .mcall-head-close:hover { color: var(--mcall-danger); }
 .mcall-ghost[data-linked] { color: var(--mcall-ok); border-color: currentColor; }
 .mcall-banner {
   margin: 0 16px 8px; padding: 9px 14px; font-size: 13px; border-radius: 12px;
@@ -205,14 +207,33 @@
 .mcall-person b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .mcall-person > span, .mcall-person .mcall-switch-screen { font-size: 12px; color: var(--mcall-muted); }
 .mcall-person .mcall-switch-screen { color: var(--mcall-accent); padding: 0; border: 0; cursor: pointer; background: transparent; }
-.mcall-portrait { position: relative; margin-bottom: 10px; border-radius: 50%; }
+.mcall-portrait { position: relative; margin-bottom: 10px; border-radius: 50%; isolation: isolate; }
+.mcall-portrait > .nx-avatar { position: relative; z-index: 2; }
+.mcall-aura { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; z-index: 1; opacity: 0; }
 .mcall-muted {
-  display: grid; place-items: center; position: absolute; bottom: -3px; right: -3px;
+  display: grid; place-items: center; position: absolute; bottom: -3px; right: -3px; z-index: 3;
   width: 26px; height: 26px; border: 2px solid var(--mcall-surface); border-radius: 50%;
   color: var(--mcall-text); background: var(--mcall-surface-2);
 }
 .mcall-tile[data-speaking] { border-color: var(--mcall-accent); box-shadow: inset 0 0 0 1px var(--mcall-accent); }
-.mcall-tile[data-speaking] .mcall-portrait { box-shadow: 0 0 0 5px color-mix(in srgb, var(--mcall-accent) 15%, transparent); }
+.mcall-tile[data-speaking] .mcall-portrait {
+  box-shadow: 0 0 0 var(--speaking-ring, 6px) color-mix(in srgb, var(--mcall-accent) 28%, transparent),
+    0 0 var(--speaking-glow, 16px) color-mix(in srgb, var(--mcall-accent) 42%, transparent);
+}
+.mcall-tile[data-speaking] .mcall-aura { opacity: 1; }
+.mcall-tile[data-speaking] .mcall-aura::before,
+.mcall-tile[data-speaking] .mcall-aura::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  border: 2px solid var(--mcall-accent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--mcall-accent) 55%, transparent);
+  animation: mcall-aura-ring 1.45s ease-out infinite;
+}
+.mcall-tile[data-speaking] .mcall-aura::after { animation-delay: .55s; }
+@keyframes mcall-aura-ring {
+  0% { transform: scale(1); opacity: .9; }
+  70% { opacity: .35; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
 .mcall-tile[data-speaking] .mcall-person > span { color: var(--mcall-accent); }
 .mcall-presentation { flex: 1; background: #111215; color: #fff; }
 .mcall-presentation > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -236,10 +257,17 @@
   border: 1px solid var(--mcall-border); border-radius: 23px; box-shadow: 0 5px 16px rgb(0 0 0 / .06);
 }
 .mcall-dock .mcall-control {
+  position: relative;
   display: grid; place-items: center; align-content: center; gap: 4px;
   width: clamp(66px, 20vw, 94px); height: 58px; border-radius: 16px;
   padding: 0; font-size: 11px; font-weight: 550; white-space: nowrap;
   background: transparent; color: var(--mcall-text); border: 0; cursor: pointer;
+}
+.mcall-unread {
+  position: absolute; top: 4px; right: 8px; display: grid; place-items: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--mcall-danger, #d70015); color: #fff; font-size: 10px; font-style: normal; font-weight: 700; line-height: 1;
+  box-shadow: 0 1px 4px rgb(0 0 0 / .2);
 }
 .mcall-control[data-on] { background: color-mix(in srgb, var(--mcall-accent) 13%, transparent); color: var(--mcall-accent); }
 .mcall-dock .mcall-control[data-muted] { background: var(--mcall-surface-2); }
@@ -273,6 +301,8 @@
   .mcall-person b { font-size: 13px; }
   .mcall-controls { padding: 8px 6px max(10px, env(safe-area-inset-bottom)); }
   .mcall-dock { gap: 2px; }
+  .mcall-dock .mcall-control { width: clamp(54px, 17vw, 80px); }
+  .mcall-dock .mcall-control-end { width: clamp(50px, 16vw, 72px); }
   .mcall-separator { margin: 0 2px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
@@ -388,6 +418,97 @@
   .mcall-modal { padding: 10px; align-items: end; }
   .mcall-modal-card { width: 100%; max-height: 88dvh; padding: 16px; border-radius: 20px; }
   .mcall-invite-copy { grid-template-columns: 1fr; }
+}
+
+/* Слой конференции поверх приложения, свёрнутая полоска и чат встречи */
+
+.mcall-layer { display: contents; }
+.mcall-room--overlay {
+  position: fixed; inset: 0; z-index: 55; width: 100%; height: 100dvh; min-height: 100dvh;
+}
+
+.mcall-mini {
+  --mini-surface: var(--element-bg, #fff);
+  --mini-text: var(--text-main, #111);
+  --mini-muted: var(--text-muted, #6b6b70);
+  --mini-border: var(--border-color, rgba(15, 23, 42, .12));
+  --mini-danger: var(--danger-fill, #d70015);
+  position: fixed; right: 16px; bottom: 84px; z-index: 56;
+  display: flex; align-items: center; gap: 2px; padding: 5px;
+  width: min(430px, calc(100vw - 24px));
+  background: var(--mini-surface); color: var(--mini-text);
+  border: 1px solid var(--mini-border); border-radius: 20px;
+  box-shadow: 0 14px 38px rgb(0 0 0 / .2);
+  font-family: var(--font-main, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+}
+.mcall-mini-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; border: 0; border-radius: 14px; background: transparent; color: inherit;
+  cursor: pointer; text-align: left;
+}
+.mcall-mini-main:hover { background: color-mix(in srgb, var(--mini-text) 6%, transparent); }
+.mcall-mini-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.mcall-mini-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
+.mcall-mini-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--mini-muted); }
+.mcall-mini-btn {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 38px; height: 38px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--mini-text); cursor: pointer;
+}
+.mcall-mini-btn:hover { background: color-mix(in srgb, var(--mini-text) 7%, transparent); }
+.mcall-mini-btn[data-muted] { background: color-mix(in srgb, var(--mini-danger) 12%, transparent); color: var(--mini-danger); }
+.mcall-mini-btn.mcall-mini-end { color: var(--mini-danger); }
+.mcall-mini-btn .mcall-unread { top: 1px; right: 1px; }
+
+.mcall-chat {
+  position: fixed; right: 16px; top: 78px; bottom: 96px; z-index: 8;
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(380px, calc(100vw - 32px));
+  background: var(--mcall-surface); color: var(--mcall-text);
+  border: 1px solid var(--mcall-border); border-radius: 18px;
+  box-shadow: 0 16px 44px rgb(0 0 0 / .18);
+}
+.mcall-chat-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;
+  padding: 11px 12px 10px 14px; border-bottom: 1px solid var(--mcall-border);
+}
+.mcall-chat-head b { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 650; }
+.mcall-chat-x {
+  display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--mcall-muted); cursor: pointer;
+}
+.mcall-chat-x:hover { background: var(--mcall-surface-2); color: var(--mcall-text); }
+.mcall-chat-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+.mcall-chat-empty { margin: auto 8px; color: var(--mcall-muted); font-size: 13px; line-height: 1.45; text-align: center; }
+.mcall-chat-msg { max-width: 88%; align-self: flex-start; padding: 7px 10px 8px; border-radius: 14px 14px 14px 5px; background: var(--mcall-surface-2); }
+.mcall-chat-msg[data-self] { align-self: flex-end; border-radius: 14px 14px 5px 14px; background: color-mix(in srgb, var(--mcall-accent) 14%, var(--mcall-surface)); }
+.mcall-chat-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 2px; font-size: 11px; color: var(--mcall-muted); }
+.mcall-chat-meta b { color: var(--mcall-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcall-chat-meta time { flex: none; font-variant-numeric: tabular-nums; }
+.mcall-chat-msg p { margin: 0; font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcall-chat-form { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px; border-top: 1px solid var(--mcall-border); }
+.mcall-chat-form input {
+  flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid var(--mcall-border); background: var(--mcall-bg); color: var(--mcall-text); outline: none;
+}
+.mcall-chat-form input:focus { border-color: var(--mcall-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mcall-accent) 18%, transparent); }
+.mcall-chat-send {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0;
+  border: 0; border-radius: 12px; background: var(--mcall-accent); color: var(--mcall-on-accent); cursor: pointer;
+}
+.mcall-chat-send:disabled { opacity: .45; cursor: default; }
+@media (min-width: 1100px) {
+  .mcall-room[data-chat] .mcall-stage { padding-right: 408px; }
+}
+@media (max-width: 759.98px) {
+  .mcall-mini { right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); width: calc(100vw - 20px); }
+  .mcall-chat {
+    right: 8px; left: 8px; top: auto; bottom: calc(82px + env(safe-area-inset-bottom));
+    width: auto; height: min(52vh, 420px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mcall-tile[data-speaking] .mcall-aura { display: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

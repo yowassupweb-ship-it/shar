@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Maximize2, MicOff, Minimize2, MonitorUp } from 'lucide-react';
 import { Avatar } from '@/shared/ui/Avatar';
 import type { MeetingParticipant } from './meetingApi';
-import type { MeetingConnection } from './meetingRoom';
 
 export function MeetingClock({ connected }: { connected: boolean }) {
   const started = useRef<number | null>(null);
@@ -22,22 +21,32 @@ export function MeetingClock({ connected }: { connected: boolean }) {
   );
 }
 
-function useSpeakers(connection: RefObject<MeetingConnection | null>, enabled: boolean) {
-  const [active, setActive] = useState<string[]>([]);
+function useSpeakerLevels(sample: () => Record<string, number>, enabled: boolean): Record<string, number> {
+  const [levels, setLevels] = useState<Record<string, number>>({});
   useEffect(() => {
-    if (!enabled) return;
-    const last = new Map<string, number>();
+    if (!enabled) { setLevels({}); return undefined; }
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      const now = performance.now();
-      for (const id of connection.current?.speakingPeers() ?? []) last.set(id, now);
-      for (const [id, at] of last) if (now - at > 540) last.delete(id);
-      // Небольшая пауза между словами не гасит подсветку и не переставляет плитки.
-      setActive((prev) => prev.length === last.size && prev.every((id) => last.has(id)) ? prev : [...last.keys()]);
-    }, 140);
+      const raw = sample();
+      setLevels((prev) => {
+        const next: Record<string, number> = {};
+        const ids = new Set([...Object.keys(prev), ...Object.keys(raw)]);
+        let changed = false;
+        for (const id of ids) {
+          const target = raw[id] ?? 0;
+          const before = prev[id] ?? 0;
+          // Быстро подхватываем голос, плавно отпускаем между словами — волны не дёргаются.
+          const level = target > before ? target : Math.max(0, before * 0.74 - 0.025);
+          const value = level > 0.1 ? Math.min(1, level) : 0;
+          if (value > 0) next[id] = value;
+          if (Math.abs(value - before) > 0.012) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 90);
     return () => window.clearInterval(timer);
-  }, [connection, enabled]);
-  return active;
+  }, [sample, enabled]);
+  return levels;
 }
 
 function SharedScreen({ stream, label, expanded, onToggle }: {
@@ -65,19 +74,19 @@ function SharedScreen({ stream, label, expanded, onToggle }: {
   );
 }
 
-export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, video, connection, dialogOpen }: {
+export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, video, speakerLevels, dialogOpen }: {
   people: MeetingParticipant[];
   selfId: string;
   micOn: boolean;
   screenOn: boolean;
   screenStream: MediaStream | null;
   video: Record<string, MediaStream>;
-  connection: RefObject<MeetingConnection | null>;
+  speakerLevels: () => Record<string, number>;
   dialogOpen: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const speakers = useSpeakers(connection, people.length > 1);
+  const levels = useSpeakerLevels(speakerLevels, people.length > 1);
   const shares = people.filter((p) => p.id === selfId ? screenOn : p.screenOn);
   const presenter = shares.find((p) => p.id === selected) ?? shares[0];
   const presenterId = presenter?.id;
@@ -104,12 +113,19 @@ export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, vi
       <div className="mcall-tiles" aria-label="Участники" role="list" data-count={Math.min(people.length, 7)}>
         {people.map((p) => {
           const self = p.id === selfId;
-          const speaking = !self && speakers.includes(p.id);
+          const level = self ? 0 : Math.min(1, levels[p.id] ?? 0);
+          const speaking = level > 0.12;
           const sharing = self ? screenOn : p.screenOn;
           return (
-            <div className="mcall-tile" role="listitem" key={p.id} data-speaking={speaking || undefined}>
+            <div className="mcall-tile" role="listitem" key={p.id} data-speaking={speaking || undefined}
+              style={{
+                '--speaking-level': level.toFixed(2),
+                '--speaking-ring': `${(4 + level * 7).toFixed(1)}px`,
+                '--speaking-glow': `${(12 + level * 26).toFixed(1)}px`,
+              } as CSSProperties}>
               <div className="mcall-person">
                 <div className="mcall-portrait">
+                  <span className="mcall-aura" aria-hidden="true" />
                   <Avatar name={p.name} seed={p.id} person size={72} />
                   {self && !micOn && <span className="mcall-muted" aria-label="Микрофон выключен"><MicOff size={14} /></span>}
                 </div>

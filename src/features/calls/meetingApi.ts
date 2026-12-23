@@ -28,10 +28,21 @@ export interface MeetingInfo {
   invite?: { chatId: string; messageId: string } | null;
 }
 
+export interface MeetingChatMessage {
+  id: string;
+  participantId: string;
+  name: string;
+  userId?: string | null;
+  guest?: boolean;
+  text: string;
+  createdAt: number;
+}
+
 export interface MeetingJoin {
   meeting: MeetingInfo;
   participant: MeetingParticipant & { secret: string };
   participants: MeetingParticipant[];
+  messages?: MeetingChatMessage[];
   iceServers: RTCIceServer[];
   ws: string;
 }
@@ -130,4 +141,16 @@ export const meetingApi = {
       },
     },
   ).catch(() => ({ ok: false })),
+
+  message: (token: string, participantId: string, secret: string, text: string) => request<{ ok: boolean; message: MeetingChatMessage }>(
+    `/api/public/calls/${encodeURIComponent(token)}/messages`,
+    {
+      ...json({ text }),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-meeting-participant': participantId,
+        'x-meeting-key': secret,
+      },
+    },
+  ),
 };

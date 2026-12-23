@@ -82,6 +82,10 @@ class MeetingSignal(BaseModel):
     payload: Optional[Dict[str, Any]] = None
 
 
+class MeetingMessageBody(BaseModel):
+    text: str = ""
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -491,6 +495,7 @@ def join_meeting(token: str, body: MeetingJoin, me: Optional[Identity] = Depends
         "meeting": meeting_public,
         "participant": {**_public_participant(joined_participant), "secret": joined_participant["secret"]},
         "participants": roster,
+        "messages": list(meeting.get("messages") or []),
         "iceServers": ice.get("iceServers") or [],
         "ws": f"/api/ws/meeting/{quote(token)}?{query}",
     }
@@ -508,6 +513,50 @@ def leave_meeting(token: str, request: Request):
         raise HTTPException(status_code=403, detail="Нет доступа к встрече")
     _remove_participant(token, str(participant["id"]))
     return {"ok": True}
+
+
+@router.post("/api/public/calls/{token}/messages")
+def meeting_message(token: str, body: MeetingMessageBody, request: Request):
+    """Сообщение в чат встречи: видят все участники (сотрудники и гости), история живёт вместе со встречей."""
+    pid = request.headers.get("x-meeting-participant", "")
+    key = request.headers.get("x-meeting-key", "")
+    meeting = _load_meeting(token)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Встреча не найдена или закончилась")
+    participant = _validate_participant(meeting, pid, key)
+    if not participant:
+        raise HTTPException(status_code=403, detail="Нет доступа к встрече")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text is required")
+    text = text[:2000]
+    message = {
+        "id": "m_" + secrets.token_hex(8),
+        "participantId": str(participant["id"]),
+        "name": str(participant.get("name") or "Участник"),
+        "userId": participant.get("userId"),
+        "guest": bool(participant.get("guest")),
+        "text": text,
+        "createdAt": _now_ms(),
+    }
+    with _call_state_lock():
+        current = _load_meeting(token)
+        if not current:
+            raise HTTPException(status_code=404, detail="Встреча закончилась")
+        current_participant = (current.get("participants") or {}).get(str(participant["id"]))
+        if not current_participant:
+            raise HTTPException(status_code=403, detail="Участник уже вышел")
+        messages = current.get("messages")
+        if not isinstance(messages, list):
+            messages = []
+        messages.append(message)
+        if len(messages) > 200:
+            del messages[:len(messages) - 200]
+        current["messages"] = messages
+        _save_meeting(current)
+        participants = current.get("participants") or {}
+    _broadcast(token, participants, {"type": "meeting_message", "message": message}, exclude=str(participant["id"]))
+    return {"ok": True, "message": message}
 
 
 @router.post("/api/public/calls/{token}/signal")
@@ -610,6 +659,7 @@ async def ws_meeting(websocket: WebSocket, token: str):
             "type": "meeting_hello",
             "self": _public_participant(participant),
             "participants": _roster(meeting),
+            "messages": list(meeting.get("messages") or []),
         }, ensure_ascii=False))
     except Exception:
         pass

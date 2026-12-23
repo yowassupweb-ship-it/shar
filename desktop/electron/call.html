@@ -88,6 +88,7 @@
       flex-shrink: 0;
     }
     .minimize-btn:hover { background: var(--call-surface-hover); color: var(--call-text); }
+    .close-btn:hover { background: rgba(215, 0, 21, .12); color: #d70015; }
 
     /* Avatar section */
     .avatar-section {
@@ -255,6 +256,11 @@
     <button class="minimize-btn" id="minimize-btn" title="Свернуть">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
         <line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+    </button>
+    <button class="minimize-btn close-btn" id="close-btn" title="Закрыть звонок" style="margin-left:8px" aria-label="Закрыть звонок">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+        <line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>
       </svg>
     </button>
   </div>
@@ -590,6 +596,14 @@
 
   document.getElementById('audio-btn').onclick = () => {
     ipcRenderer.send('call:audio-settings');
+  };
+
+  // Крестик закрывает окно звонка и завершает разговор: main.cjs на событие 'closed'
+  // пришлёт в приложение действие 'closed' (отбой/отклонение/отмена).
+  document.getElementById('close-btn').onclick = () => {
+    sendIslandUpdate(null);
+    stopTimer();
+    window.close();
   };
 
   document.getElementById('btn-reject').onclick = () => {

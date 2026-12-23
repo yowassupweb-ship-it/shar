@@ -377,6 +377,27 @@ export function attachAudioHostStream(stream: MediaStream | null): void {
  * Вызывать синхронно из обработчика нажатия: на iOS setSinkId без жеста
  * отклоняется с NotAllowedError.
  */
+/**
+ * Разбудить звук после блокировки экрана/возврата во вкладку: возобновляет WebAudio на iOS
+ * и доигрывает медиаэлементы, которые браузер поставил на паузу в фоне.
+ */
+export function resumeAudioPlayback(): void {
+  if (companionCtx && companionCtx.state === 'suspended') {
+    void companionCtx.resume().catch(() => undefined);
+  }
+  const elements = new Set<HTMLMediaElement>(mediaElements);
+  if (audioHost) elements.add(audioHost);
+  for (const el of elements) {
+    if (!el.srcObject) continue;
+    if (!el.paused) continue;
+    try {
+      el.muted = false;
+      if (!el.volume) el.volume = 1;
+      void el.play?.().catch(() => undefined);
+    } catch { /* элемент уже размонтирован */ }
+  }
+}
+
 export function applySinkToAll(deviceId: string, quiet = true): Promise<boolean> {
   if (!canSelectSink()) return Promise.resolve(false);
   routeDeviceId = deviceId || '';

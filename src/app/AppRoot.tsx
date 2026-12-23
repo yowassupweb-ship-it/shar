@@ -8,6 +8,7 @@ import { startToolBadges, toolBadgesTotal, useToolBadges } from '@/features/more
 import { addNavTool, removeNavTool } from '@/features/more/navTools';
 import { EventEditorHost } from '@/features/calendar';
 import CallLayer from '@/features/calls/CallLayer';
+import MeetingLayer from '@/features/calls/MeetingLayer';
 import { BrowserPushService } from '@/shared/platform/push/browserPushService';
 import { OverlayHost } from '@/shared/ui/overlay';
 import { setNavigator } from '@/shared/navigation/navigate';
@@ -296,7 +297,7 @@ function Workspace({ me }: { me: User }) {
       {chatFrame && section.id !== 'chats' && <ChatFrame unread={unreadChats} />}
       <OverlayHost />
       {/* Звонки живут в тех же токенах, что и весь Шар (.nx), но не в потоке раздела. */}
-      <div className="nx" style={{ display: 'contents' }}><CallLayer /></div>
+      <div className="nx" style={{ display: 'contents' }}><CallLayer /><MeetingLayer /></div>
       <LinkChooserHost />
       <SpotlightHost />
       <EventEditorHost />

@@ -65,6 +65,54 @@ def test_meeting_link_allows_guest_and_relays_signal(users, anna, client):
         assert _until(host_ws, "meeting_leave")["participantId"] == guest_participant["id"]
 
 
+def test_meeting_chat_relays_to_participants_and_keeps_history(users, anna, client):
+    created = anna.post("/api/calls/meetings", json={"title": "Планёрка"})
+    token = created.json()["token"]
+    host = anna.post(f"/api/public/calls/{token}/join", json={"name": ""}).json()
+    guest = client.post(f"/api/public/calls/{token}/join", json={"name": "Гость"}).json()
+    host_part, guest_part = host["participant"], guest["participant"]
+    assert host["messages"] == [] and guest["messages"] == []
+
+    with anna.websocket_connect(host["ws"]) as host_ws, client.websocket_connect(guest["ws"]) as guest_ws:
+        assert _until(host_ws, "meeting_hello")["messages"] == []
+        assert _until(guest_ws, "meeting_hello")["messages"] == []
+
+        sent = client.post(
+            f"/api/public/calls/{token}/messages",
+            headers={"x-meeting-participant": guest_part["id"], "x-meeting-key": guest_part["secret"]},
+            json={"text": "  Добрый день, все слышно?  "},
+        )
+        assert sent.status_code == 200, sent.text
+        msg = sent.json()["message"]
+        assert msg["text"] == "Добрый день, все слышно?" and msg["name"] == "Гость" and msg["participantId"] == guest_part["id"]
+        relayed = _until(host_ws, "meeting_message")["message"]
+        assert relayed["id"] == msg["id"] and relayed["text"] == "Добрый день, все слышно?"
+
+        reply = anna.post(
+            f"/api/public/calls/{token}/messages",
+            headers={"x-meeting-participant": host_part["id"], "x-meeting-key": host_part["secret"]},
+            json={"text": "Да, слышно"},
+        )
+        assert reply.status_code == 200, reply.text
+        assert _until(guest_ws, "meeting_message")["message"]["text"] == "Да, слышно"
+
+    # История отдаётся тому, кто заходит в ту же встречу позже.
+    late = client.post(f"/api/public/calls/{token}/join", json={"name": "Опоздавший"}).json()
+    assert [m["text"] for m in late["messages"]] == ["Добрый день, все слышно?", "Да, слышно"]
+    bad = client.post(
+        f"/api/public/calls/{token}/messages",
+        headers={"x-meeting-participant": guest_part["id"], "x-meeting-key": "wrong"},
+        json={"text": "нельзя"},
+    )
+    assert bad.status_code == 403
+    empty = anna.post(
+        f"/api/public/calls/{token}/messages",
+        headers={"x-meeting-participant": host_part["id"], "x-meeting-key": host_part["secret"]},
+        json={"text": "   "},
+    )
+    assert empty.status_code == 400
+
+
 def test_meeting_rejects_empty_guest_name_and_bad_secret(users, anna, client):
     token = anna.post("/api/calls/meetings", json={}).json()["token"]
     empty = client.post(f"/api/public/calls/{token}/join", json={"name": "  "})

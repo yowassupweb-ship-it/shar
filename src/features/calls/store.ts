@@ -71,6 +71,8 @@ interface CallActions {
   setSpeakerOn: (on: boolean) => Promise<void>;
   /** Донастроить маршрут звука по текущему speakerOn (жест уже активен). */
   retrySpeakerRoute: () => void;
+  /** После блокировки экрана/возврата во вкладку: вернуть звук и переподхватить микрофон, если ОС его отобрала. */
+  resumeAfterWake: () => Promise<void>;
   handleEvent: (event: CallEvent) => void;
 }
 
@@ -445,6 +447,37 @@ export const useCallStore = create<CallState & CallActions>((set, get) => ({
     // applySink пропускает элементы с уже применённым sink; повтор нужен для
     // новых элементов (трек пришёл позже) — и всё это внутри текущего жеста.
     void applySinkToAll(target.sinkId, true);
+  },
+
+  resumeAfterWake: async () => {
+    const st = get();
+    if (st.phase === 'idle' || st.phase === 'ended') return;
+    if (!pc || !localStream) return;
+    const track = localStream.getAudioTracks()[0];
+    if (st.micOn && (!track || track.readyState === 'ended' || track.muted)) {
+      try {
+        const fresh = await getAudioStream(st.audioInputId);
+        const next = fresh.getAudioTracks()[0];
+        if (!next) return;
+        const senders = pc.getSenders().filter((s) => s.track?.kind === 'audio');
+        if (senders.length) await Promise.all(senders.map((s) => s.replaceTrack(next)));
+        else pc.addTrack(next, fresh);
+        if (track) {
+          try { track.stop(); } catch { /* уже остановлен */ }
+          localStream.removeTrack(track);
+        }
+        localStream.addTrack(next);
+        next.enabled = st.micOn;
+        set({ localStream: new MediaStream(localStream.getTracks()) });
+        console.info('[calls]', 'mic-resumed');
+      } catch (err) {
+        console.warn('[calls]', 'mic-resume-failed', (err as { name?: string })?.name || String(err));
+      }
+    }
+    if (st.speakerOn && canSelectSink()) {
+      const target = routeTargetForSpeaker(true, getAudioOutputsInfo());
+      void applySinkToAll(target.sinkId, true);
+    }
   },
 
   handleEvent: (event) => {

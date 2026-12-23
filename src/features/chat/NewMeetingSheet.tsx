@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { PhoneCall } from 'lucide-react';
 import { Sheet } from '@/shared/ui/overlay';
 import { Select } from '@/shared/ui/Select';
-import { navigate } from '@/shared/navigation/navigate';
 import { showToast } from '@/shared/ui/Toast';
 import { meetingApi, meetingLink, MeetingError } from '@/features/calls/meetingApi';
+import { openMeetingFromApp } from '@/features/calls/meetingStore';
 import {
   chatTitle, isFavorites, isNotifications, isRequestChat, lastActivity, useChatStore,
 } from './store';
@@ -63,7 +63,7 @@ export default function NewMeetingSheet({
         }
       } catch { /* буфер недоступен — ссылка всё равно есть в звонке и в чате */ }
       onClose();
-      navigate(`/call/${encodeURIComponent(meeting.token)}`);
+      await openMeetingFromApp(meeting.token);
     } catch (err) {
       setError(err instanceof MeetingError ? err.message : 'Не удалось создать звонок');
     } finally {

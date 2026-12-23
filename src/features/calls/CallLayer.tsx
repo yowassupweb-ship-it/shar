@@ -3,11 +3,12 @@ import { ChevronUp, Mic, MicOff, Minus, Phone, PhoneOff, SlidersHorizontal, Vide
 import { Avatar } from '@/shared/ui/Avatar';
 import { Menu, MenuItem } from '@/shared/ui/overlay';
 import { isLoopbackLabel, useCallStore, startCallEvents, stopCallEvents } from './store';
-import { applySink, attachAudioHostStream, canSelectSink, ensureAudioHost, isIOSDevice } from './audioRoute';
+import { applySink, attachAudioHostStream, canSelectSink, ensureAudioHost, isIOSDevice, resumeAudioPlayback } from './audioRoute';
 import CallPulse from './CallPulse';
 import { callDesktop } from './desktop';
 import type { PulseMode } from './pulse';
 import type { CallPeer } from './types';
+import { useWakeLock } from './useWakeLock';
 import './calls.css';
 
 type CallAudioStateBridge = {
@@ -106,30 +107,25 @@ export default function CallLayer() {
     };
   }, []);
 
-  // Держим экран включённым во время разговора: как в Telegram, телефон не
-  // гаснет посреди звонка. Браузер сам отпустит lock, когда вкладка уйдёт в фон.
+  // Держим экран включённым во время разговора (и набора номера): как в Telegram,
+  // телефон не гаснет посреди звонка. После возврата во вкладку/на экран телефон
+  // может отобрать микрофон и поставить звук на паузу — возвращаем всё на место.
+  useWakeLock(phase === 'outgoing' || phase === 'connecting' || phase === 'active');
+
   useEffect(() => {
-    if (phase !== 'active' || typeof navigator === 'undefined') return undefined;
-    type WakeLockSentinel = { release: () => Promise<void> };
-    type WakeLockNavigator = Navigator & { wakeLock?: { request: (type: string) => Promise<WakeLockSentinel> } };
-    let lock: WakeLockSentinel | null = null;
-    let cancelled = false;
-    const request = async () => {
-      const wakeLock = (navigator as WakeLockNavigator).wakeLock;
-      if (!wakeLock) return;
-      try {
-        const next = await wakeLock.request('screen');
-        if (cancelled) { void next.release().catch(() => undefined); return; }
-        lock = next;
-      } catch { /* не поддерживается или нет разрешения */ }
+    if (phase === 'idle' || phase === 'ended') return undefined;
+    const wake = () => {
+      if (document.visibilityState === 'hidden') return;
+      resumeAudioPlayback();
+      void useCallStore.getState().resumeAfterWake();
     };
-    void request();
-    const onVisible = () => { if (document.visibilityState === 'visible' && !lock) void request(); };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('pageshow', wake);
+    window.addEventListener('focus', wake);
     return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onVisible);
-      if (lock) void lock.release().catch(() => undefined);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('pageshow', wake);
+      window.removeEventListener('focus', wake);
     };
   }, [phase]);
 

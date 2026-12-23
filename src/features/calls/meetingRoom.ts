@@ -1,4 +1,4 @@
-import { meetingApi, type MeetingParticipant } from './meetingApi';
+import { meetingApi, type MeetingChatMessage, type MeetingParticipant } from './meetingApi';
 
 /**
  * Mesh-комната встречи: один RTCPeerConnection на каждого участника.
@@ -20,6 +20,8 @@ export interface MeetingCallbacks {
   onMicError: (message: string) => void;
   onScreenSelf: (stream: MediaStream | null, on: boolean) => void;
   onEnded: (reason: string) => void;
+  onMessage?: (message: MeetingChatMessage) => void;
+  onHistory?: (messages: MeetingChatMessage[]) => void;
 }
 
 interface Peer {
@@ -27,6 +29,8 @@ interface Peer {
   audioSender: RTCRtpSender | null;
   videoSender: RTCRtpSender | null;
   pendingIce: RTCIceCandidateInit[];
+  restartTimer: number;
+  restartAttempts: number;
 }
 
 interface MeetingConnectionOptions {
@@ -65,6 +69,8 @@ export class MeetingConnection {
   private left = false;
   private reconnectTimer = 0;
   private fallbackTimer = 0;
+  private wsOpen = false;
+  private peerIssues = new Set<string>();
 
   constructor(options: MeetingConnectionOptions) {
     this.token = options.token;
@@ -86,17 +92,25 @@ export class MeetingConnection {
     if (withMic) await this.setMic(true);
   }
 
-  /** Только метаданные уже получаемых аудиодорожек, без второго аудиовыхода. */
-  speakingPeers(): string[] {
+  /** Уровень голоса каждого собеседника (0..1) из уже получаемых аудиодорожек — без второго аудиовыхода. */
+  speakerLevels(): Record<string, number> {
     const now = performance.now();
-    const active: string[] = [];
+    const out: Record<string, number> = {};
     for (const [id, { pc }] of this.peers) {
       if (pc.connectionState !== 'connected') continue;
       const receiver = pc.getReceivers().find((r) => r.track.kind === 'audio');
       const sources = receiver?.getSynchronizationSources?.() ?? [];
-      if (sources.some((s) => now - s.timestamp < 480 && (s.audioLevel ?? 0) > 0.035)) active.push(id);
+      let level = 0;
+      for (const s of sources) {
+        if (now - s.timestamp < 520) level = Math.max(level, s.audioLevel ?? 0);
+      }
+      if (level > 0.015) out[id] = Math.min(1, level / 0.16);
     }
-    return active;
+    return out;
+  }
+
+  speakingPeers(): string[] {
+    return Object.entries(this.speakerLevels()).filter(([, level]) => level > 0.15).map(([id]) => id);
   }
 
   private emitParticipants(): void {
@@ -118,10 +132,12 @@ export class MeetingConnection {
     ws.onopen = () => {
       if (this.closed || ws !== this.ws) return;
       this.reconnectAttempts = 0;
+      this.wsOpen = true;
       this.callbacks.onStatus('В звонке', 'ok');
     };
     ws.onerror = () => { /* onclose расскажет подробнее */ };
     ws.onclose = (event) => {
+      if (ws === this.ws) this.wsOpen = false;
       if (this.intentional) return;
       if (event.code === 1008) {
         this.callbacks.onStatus('Встреча закончилась или доступ потерян', 'error');
@@ -141,9 +157,19 @@ export class MeetingConnection {
   private handleEvent(event: Record<string, unknown>): void {
     const type = String(event.type || '');
     if (type === 'meeting_hello') {
+      if (Array.isArray(event.messages)) {
+        this.callbacks.onHistory?.(event.messages.filter((m): m is MeetingChatMessage => Boolean(m && typeof m === 'object' && (m as MeetingChatMessage).id)));
+      }
       this.syncRoster(event.participants);
       this.offerToLowerIds();
       this.scheduleFallbackOffers();
+      return;
+    }
+    if (type === 'meeting_message') {
+      const message = event.message as MeetingChatMessage | undefined;
+      if (message && typeof message === 'object' && message.id && message.text) {
+        this.callbacks.onMessage?.(message);
+      }
       return;
     }
     if (type === 'meeting_join') {
@@ -243,7 +269,7 @@ export class MeetingConnection {
     if (existing) return existing;
 
     const pc = new RTCPeerConnection({ iceServers: this.iceServers, iceCandidatePoolSize: 2 });
-    const peer: Peer = { pc, audioSender: null, videoSender: null, pendingIce: [] };
+    const peer: Peer = { pc, audioSender: null, videoSender: null, pendingIce: [], restartTimer: 0, restartAttempts: 0 };
     this.peers.set(peerId, peer);
 
     if (offerer) {
@@ -269,12 +295,99 @@ export class MeetingConnection {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') {
-        this.callbacks.onStatus('Связь с участником потеряна', 'warn');
-        try { pc.restartIce(); } catch { /* уже закрыт */ }
+      if (this.closed || this.peers.get(peerId) !== peer) return;
+      const state = pc.connectionState;
+      if (state === 'connected') {
+        this.peerIssues.delete(peerId);
+        peer.restartAttempts = 0;
+        if (peer.restartTimer) { window.clearTimeout(peer.restartTimer); peer.restartTimer = 0; }
+        this.syncPeerStatus();
+      } else if (state === 'disconnected') {
+        this.peerIssues.add(peerId);
+        this.schedulePeerRestart(peerId, 2500);
+        this.syncPeerStatus();
+      } else if (state === 'failed') {
+        this.peerIssues.add(peerId);
+        this.schedulePeerRestart(peerId, 700);
+        this.syncPeerStatus();
+      }
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (this.closed || this.peers.get(peerId) !== peer) return;
+      if (pc.iceConnectionState === 'failed') {
+        this.peerIssues.add(peerId);
+        this.schedulePeerRestart(peerId, 800);
+        this.syncPeerStatus();
       }
     };
     return peer;
+  }
+
+  /**
+   * Связь с одним участником могла просесть (сеть, сон телефона), пока остальные
+   * на связи. Не показываем общий тревожный статус «связь потеряна» на всю встречу:
+   * тихо перезапускаем ICE и пересобираем offer для этого участника, а шапку
+   * возвращаем в «В звонке», как только связь восстановилась.
+   */
+  private syncPeerStatus(): void {
+    if (this.closed || !this.wsOpen) return;
+    if (!this.peerIssues.size) {
+      this.callbacks.onStatus('В звонке', 'ok');
+      return;
+    }
+    const anyConnected = Array.from(this.peers.values()).some((p) => p.pc.connectionState === 'connected');
+    if (anyConnected) this.callbacks.onStatus('В звонке', 'ok');
+    else this.callbacks.onStatus('Переподключаем связь…', 'warn');
+  }
+
+  private schedulePeerRestart(peerId: string, delay = 1200): void {
+    if (this.closed) return;
+    const peer = this.peers.get(peerId);
+    if (!peer || peer.restartTimer) return;
+    peer.restartTimer = window.setTimeout(() => {
+      const current = this.peers.get(peerId);
+      if (!current) return;
+      current.restartTimer = 0;
+      void this.restartPeer(peerId);
+    }, delay);
+  }
+
+  private async restartPeer(peerId: string): Promise<void> {
+    if (this.closed) return;
+    const peer = this.peers.get(peerId);
+    if (!peer || !this.participants.has(peerId)) return;
+    if (peer.pc.connectionState === 'connected') {
+      this.peerIssues.delete(peerId);
+      peer.restartAttempts = 0;
+      this.syncPeerStatus();
+      return;
+    }
+    const attempt = peer.restartAttempts + 1;
+    peer.restartAttempts = attempt;
+    if (attempt > 3) {
+      // Переговоры не помогли — собираем соединение с участником заново.
+      this.closePeer(peerId);
+      if (!this.closed && this.participants.has(peerId)) {
+        window.setTimeout(() => {
+          if (!this.closed && !this.peers.has(peerId) && this.participants.has(peerId)) void this.offerTo(peerId);
+        }, 250);
+      }
+      return;
+    }
+    try {
+      if (peer.pc.signalingState !== 'stable') {
+        this.schedulePeerRestart(peerId, 1500);
+        return;
+      }
+      const offer = await peer.pc.createOffer({ iceRestart: true });
+      if (this.closed || this.peers.get(peerId) !== peer) return;
+      await peer.pc.setLocalDescription(offer);
+      if (this.closed || this.peers.get(peerId) !== peer) return;
+      await this.sendSignal(peerId, 'offer', peer.pc.localDescription?.toJSON() ?? null);
+      this.schedulePeerRestart(peerId, 4500);
+    } catch {
+      this.schedulePeerRestart(peerId, 2000);
+    }
   }
 
   private async offerTo(peerId: string): Promise<void> {
@@ -387,6 +500,8 @@ export class MeetingConnection {
   private closePeer(peerId: string): void {
     const peer = this.peers.get(peerId);
     if (!peer) return;
+    if (peer.restartTimer) window.clearTimeout(peer.restartTimer);
+    this.peerIssues.delete(peerId);
     try { peer.pc.close(); } catch { /* уже закрыт */ }
     this.peers.delete(peerId);
     this.offersInFlight.delete(peerId);
@@ -396,7 +511,14 @@ export class MeetingConnection {
 
   private async ensureMic(): Promise<boolean> {
     if (this.closed) return false;
-    if (this.localStream?.getAudioTracks().some((track) => track.readyState === 'live')) return true;
+    const existing = this.localStream?.getAudioTracks().find((track) => track.readyState === 'live' && !track.muted);
+    if (existing) return true;
+    // Телефон погасил экран/забрал микрофон: дорожка осталась «live», но заглушена или оборвалась.
+    const broken = this.localStream;
+    if (broken) {
+      broken.getTracks().forEach((track) => { try { track.stop(); } catch { /* уже остановлен */ } });
+      this.localStream = null;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
       if (this.closed) {
@@ -484,6 +606,8 @@ export class MeetingConnection {
   close(leave: boolean): void {
     this.intentional = true;
     this.closed = true;
+    this.wsOpen = false;
+    this.peerIssues.clear();
     window.clearTimeout(this.reconnectTimer);
     window.clearTimeout(this.fallbackTimer);
     if (leave && !this.left) {
