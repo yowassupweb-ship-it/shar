@@ -5,6 +5,7 @@ import { initials } from '@/shared/ui/format';
 import { showToast } from '@/shared/ui/Toast';
 import { useChatStore } from '@/features/chat/store';
 import { callsApi } from './api';
+import { remoteVoiceLevel } from './pulse';
 import {
   applySinkToAll, canSelectSink, ensureAudioHost, getAudioOutputsInfo, isIOSDevice, primeIOSAudioCompanion,
   refreshAudioOutputs, resetAudioRoute, routeTargetForSpeaker, type AudioOutputsInfo,
@@ -616,6 +617,7 @@ let connectTimer = 0;
 let incomingTimer = 0;
 let endedTimer = 0;
 let statsTimer = 0;
+let voiceTimer = 0;
 let iceRestartTimer = 0;
 let iceRestartAttempts = 0;
 let logged = false;
@@ -830,7 +832,9 @@ type StatFields = Record<string, unknown>;
 
 function stopQualityStats() {
   if (statsTimer) window.clearInterval(statsTimer);
+  if (voiceTimer) window.clearInterval(voiceTimer);
   statsTimer = 0;
+  voiceTimer = 0;
 }
 
 /**
@@ -870,6 +874,18 @@ function startQualityStats(connection: RTCPeerConnection) {
   };
   void tick();
   statsTimer = window.setInterval(() => void tick(), 3000);
+  const desk = useCallStore.getState().desktop && callDesktop();
+  if (desk) {
+    // В тишине и при свёрнутом окне не гоняем сообщения через IPC.
+    let last = 0;
+    voiceTimer = window.setInterval(() => {
+      const st = useCallStore.getState();
+      const level = st.phase === 'active' && !st.minimized && pc === connection
+        ? Math.round(remoteVoiceLevel(connection) * 100) / 100 : 0;
+      if (level !== last) desk.syncControls?.({ voiceLevel: level });
+      last = level;
+    }, 60);
+  }
 }
 
 function clearIceRestart() {

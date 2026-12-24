@@ -210,11 +210,17 @@
   position: relative; display: grid; min-width: 0; place-items: center; overflow: hidden;
   border: 1px solid var(--mcall-border); border-radius: 20px; background: var(--mcall-surface);
 }
-.mcall-person { display: grid; justify-items: center; min-width: 0; width: 100%; gap: 5px; padding: 14px; text-align: center; }
+.mcall-tile { container-type: size; }
+.mcall-person { display: grid; justify-items: center; min-width: 0; width: 100%; gap: 5px; padding: 4px 14px; text-align: center; }
 .mcall-person b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .mcall-person > span, .mcall-person .mcall-switch-screen { font-size: 12px; color: var(--mcall-muted); }
 .mcall-person .mcall-switch-screen { color: var(--mcall-accent); padding: 0; border: 0; cursor: pointer; background: transparent; }
-.mcall-portrait { position: relative; margin-bottom: 10px; border-radius: 50%; isolation: isolate; }
+.mcall-portrait {
+  /* Место под волну зависит от плитки, а не от громкости. Имя остаётся на месте. */
+  --wave-room: clamp(10px, min(50cqw - 44px, 50cqh - 68px), 96px);
+  position: relative; margin-block: calc(var(--wave-room) - 8px) var(--wave-room);
+  border-radius: 50%; isolation: isolate;
+}
 .mcall-portrait > .nx-avatar { position: relative; z-index: 2; }
 .mcall-aura { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; z-index: 1; opacity: 0; }
 .mcall-muted {
@@ -224,22 +230,24 @@
 }
 .mcall-tile[data-speaking] { border-color: var(--mcall-accent); box-shadow: inset 0 0 0 1px var(--mcall-accent); }
 .mcall-tile[data-speaking] .mcall-portrait {
-  box-shadow: 0 0 0 var(--speaking-ring, 6px) color-mix(in srgb, var(--mcall-accent) 28%, transparent),
-    0 0 var(--speaking-glow, 16px) color-mix(in srgb, var(--mcall-accent) 42%, transparent);
+  box-shadow: 0 0 0 min(var(--wave-room), var(--speaking-ring, 6px)) color-mix(in srgb, var(--mcall-accent) 24%, transparent),
+    0 0 min(var(--wave-room), var(--speaking-glow, 16px)) color-mix(in srgb, var(--mcall-accent) 42%, transparent);
 }
 .mcall-tile[data-speaking] .mcall-aura { opacity: 1; }
 .mcall-tile[data-speaking] .mcall-aura::before,
 .mcall-tile[data-speaking] .mcall-aura::after {
-  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  content: ""; position: absolute; border-radius: 50%;
+  inset: calc(-1 * min(var(--wave-room), 42px + 54px * var(--speaking-level, 0)));
   border: 2px solid var(--mcall-accent);
   box-shadow: 0 0 14px color-mix(in srgb, var(--mcall-accent) 55%, transparent);
   animation: mcall-aura-ring 1.45s ease-out infinite;
+  transition: inset .16s ease-out;
 }
-.mcall-tile[data-speaking] .mcall-aura::after { animation-delay: .55s; }
+.mcall-tile[data-speaking] .mcall-aura::after { animation-delay: -.725s; }
 @keyframes mcall-aura-ring {
-  0% { transform: scale(1); opacity: .9; }
+  0% { transform: scale(.27); opacity: .9; }
   70% { opacity: .35; }
-  100% { transform: scale(1.85); opacity: 0; }
+  100% { transform: scale(1); opacity: 0; }
 }
 .mcall-tile[data-speaking] .mcall-person > span { color: var(--mcall-accent); }
 .mcall-presentation { flex: 1; background: #111215; color: #fff; }
@@ -321,7 +329,7 @@
   .mcall-stage[data-sharing] .mcall-tiles { display: flex; flex: 0 0 126px; }
   .mcall-stage[data-sharing] .mcall-tile { flex: none; width: 154px; }
   .mcall-stage[data-sharing] .mcall-portrait { zoom: .72; }
-  .mcall-person { padding: 8px; }
+  .mcall-person { padding: 4px 8px; }
   .mcall-person b { font-size: 13px; }
   .mcall-controls { padding: 8px 6px max(10px, env(safe-area-inset-bottom)); }
   .mcall-dock { gap: 2px; }

@@ -106,9 +106,7 @@
       width: 120px; height: 120px;
     }
 
-    /* Живые «гудки» вокруг аватарки — тот же рендер, что в SHAR-call-pulse-demo:
-       canvas рисует мягкие волны, пока идёт вызов. Во время разговора он гаснет,
-       чтобы не отвлекать. */
+    /* В разговоре резервируем волнам место между шапкой и двухстрочным именем. */
     #avatar-pulse {
       position: absolute;
       left: 50%; top: 50%;
@@ -117,6 +115,11 @@
       pointer-events: none;
       z-index: 0;
     }
+    [data-phase="active"] .avatar-section { padding-block: 4px; gap: 8px; }
+    [data-phase="active"] #avatar-pulse { width: 230%; height: 230%; }
+    [data-phase="active"] .avatar-ring-wrap { margin-block: 78px; }
+    [data-phase="active"] .caller-name { margin-top: 0; }
+    [data-phase="active"] #ctrl-active { padding-block: 10px 24px; }
 
     .avatar {
       width: 120px; height: 120px;
@@ -368,8 +371,7 @@
   let poor = false;
 
   // ── Пульс аватарки ─────────────────────────────────────────
-  // Тот же рендер, что в SHAR-call-pulse-demo: пока идёт вызов, вокруг аватарки
-  // расходятся мягкие волны. В разговоре canvas гаснет и остаётся чистый аватар.
+  // Звук остаётся в главном окне. Оттуда приходит только громкость собеседника.
   const avatarPulse = (() => {
     const canvas = document.getElementById('avatar-pulse');
     const ctx = canvas ? canvas.getContext('2d') : null;
@@ -379,6 +381,7 @@
     let mode = 'ringing';
     let start = performance.now();
     let lastSize = 0;
+    let target = 0, level = 0, last = 0;
 
     function circle(r, alpha, line) {
       ctx.beginPath();
@@ -387,6 +390,32 @@
       ctx.strokeStyle = color;
       ctx.lineWidth = line;
       ctx.stroke();
+    }
+
+    function voice(t, power) {
+      const avatar = 100 / 2.3;
+      const gradient = ctx.createRadialGradient(100, 100, avatar, 100, 100, 98);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, 'transparent');
+      for (let layer = 2; layer >= 0; layer--) {
+        ctx.beginPath();
+        const drift = t * (layer === 1 ? -.78 : .95) + layer * 1.7;
+        for (let i = 0; i < 96; i++) {
+          const a = TAU * i / 96;
+          const wave = .18 * Math.sin(3 * a + drift) + .1 * Math.sin(5 * a - drift * 1.2);
+          const r = avatar + (98 - avatar) * power * (.48 + layer * .12 + wave);
+          const x = 100 + r * Math.cos(a), y = 100 + r * Math.sin(a);
+          if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = gradient;
+        ctx.globalAlpha = power * (.46 - layer * .1);
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = power * (.83 - layer * .14);
+        ctx.stroke();
+      }
     }
 
     function draw(now) {
@@ -400,6 +429,14 @@
       }
       ctx.setTransform(size / 200, 0, 0, size / 200, 0, 0);
       ctx.clearRect(0, 0, 200, 200);
+      if (mode === 'speaking' && !reduced.matches) {
+        const dt = last ? Math.min(100, now - last) : 16;
+        last = now;
+        level += (target - level) * (1 - Math.exp(-dt / (target > level ? 55 : 240)));
+        if (level > .001) voice(t, Math.pow(level, .64));
+        ctx.globalAlpha = 1;
+        return;
+      }
       if (mode !== 'ringing') return;
 
       const clock = reduced.matches ? 0.36 : t / 2.5;
@@ -424,14 +461,26 @@
 
     let raf = 0;
     function frame(now) {
+      raf = 0;
       draw(now);
-      if (mode === 'ringing' && !reduced.matches) raf = requestAnimationFrame(frame);
+      if (!reduced.matches && (mode === 'ringing' || (mode === 'speaking' && (target || level > .001)))) {
+        raf = requestAnimationFrame(frame);
+      }
     }
     reduced.addEventListener('change', () => { cancelAnimationFrame(raf); frame(performance.now()); });
 
     return {
+      setLevel(value) {
+        if (mode !== 'speaking') return;
+        target = Math.max(0, Math.min(1, value));
+        if (!raf && target && !reduced.matches) {
+          last = 0;
+          raf = requestAnimationFrame(frame);
+        }
+      },
       setMode(value) {
         mode = value;
+        target = level = last = 0;
         start = performance.now();
         cancelAnimationFrame(raf);
         frame(start);
@@ -498,7 +547,7 @@
     document.getElementById('ctrl-incoming').style.display = state === 'ringing-in' ? 'flex' : 'none';
     document.getElementById('ctrl-outgoing').style.display = state === 'ringing-out' ? 'flex' : 'none';
     document.getElementById('ctrl-active').style.display = state === 'active' || state === 'connecting' ? 'flex' : 'none';
-    setPulseMode(state.startsWith('ringing') ? 'ringing' : 'idle');
+    setPulseMode(state.startsWith('ringing') ? 'ringing' : state === 'active' ? 'speaking' : 'idle');
     if (state === 'active' && !timerInterval) startTimer();
     syncView();
   }
@@ -576,6 +625,7 @@
   // Переключили микрофон/камеру в главном окне (островок) — обновляем кнопки.
   ipcRenderer.on('call:sync-controls', (_, data) => {
     if (!data) return;
+    if (Number.isFinite(data.voiceLevel)) avatarPulse.setLevel(data.voiceLevel);
     if (typeof data.muted === 'boolean') {
       isMuted = data.muted;
       reconnecting = !!data.reconnecting;

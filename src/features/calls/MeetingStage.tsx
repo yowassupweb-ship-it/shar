@@ -242,8 +242,8 @@ export function MeetingStage({ people, selfId, micOn, screenOn, screenStream, vi
             <div className="mcall-tile" role="listitem" key={p.id} data-speaking={speaking || undefined}
               style={{
                 '--speaking-level': level.toFixed(2),
-                '--speaking-ring': `${(4 + level * 7).toFixed(1)}px`,
-                '--speaking-glow': `${(12 + level * 26).toFixed(1)}px`,
+                '--speaking-ring': `${(5 + level * 21).toFixed(1)}px`,
+                '--speaking-glow': `${(14 + level * 46).toFixed(1)}px`,
               } as CSSProperties}>
               <div className="mcall-person">
                 <div className="mcall-portrait">

@@ -1,4 +1,5 @@
 import { meetingApi, type MeetingChatMessage, type MeetingParticipant } from './meetingApi';
+import { remoteVoiceLevel } from './pulse';
 
 /**
  * Mesh-комната встречи: один RTCPeerConnection на каждого участника.
@@ -101,14 +102,8 @@ export class MeetingConnection {
     const now = performance.now();
     const out: Record<string, number> = {};
     for (const [id, { pc }] of this.peers) {
-      if (pc.connectionState !== 'connected') continue;
-      const receiver = pc.getReceivers().find((r) => r.track.kind === 'audio');
-      const sources = receiver?.getSynchronizationSources?.() ?? [];
-      let level = 0;
-      for (const s of sources) {
-        if (now - s.timestamp < 520) level = Math.max(level, s.audioLevel ?? 0);
-      }
-      if (level > 0.015) out[id] = Math.min(1, level / 0.16);
+      const level = remoteVoiceLevel(pc, now);
+      if (level) out[id] = level;
     }
     return out;
   }
