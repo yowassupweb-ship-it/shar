@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.6.2"; // 1.6.2 — автоматизация задач: task_create/update с повтором (repeat/repeat_time) и поручением агенту (agent), task_agent_read/set/run; 1.6.1 — настоящая заливка ячеек таблиц (bg/fills); 1.6.0 — большие таблицы и файлы; 1.5.9 — повтор при обрыве DeepSeek
+const VERSION = "1.6.3"; // 1.6.3 — DeepSeek получает все инструменты Шара, браузер (Obscura) и личные MCP (http/npm) с первого запроса; 1.6.2 — автоматизация задач; 1.6.1 — заливка ячеек; 1.6.0 — большие таблицы и файлы; 1.5.9 — повтор при обрыве DeepSeek
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -1573,18 +1573,15 @@ function deepseekReasoningEffort(model, effort) {
 
 // Что сказать модели про инструменты: схема у неё одна и та же, а причина отсутствия инструментов — разная.
 const DEEPSEEK_TOOLS = {
-  ready: "Частые инструменты уже доступны. Остальные найдите через tool_search(query=что нужно): после поиска их схемы станут доступны в следующем запросе. Если видите нужный инструмент сразу, вызывайте его без поиска.",
+  ready: "Вам доступны ВСЕ инструменты Шара и подключённые MCP (включая браузер и чтение веб-страниц) — вызывайте нужные сразу, без предварительного tool_search. Для поиска в интернете используйте инструменты браузера/веб-поиска (browser__*) и чтения страниц (fetch__*).",
   none: "Инструменты Шара сейчас не подключились: отвечайте текстом, а если для задачи нужны «Офис», календарь или файлы — скажите, что доступ к ним сейчас недоступен, и не выдумывайте результат.",
   unsupported: "Выбранная модель не умеет вызывать инструменты: ответьте текстом и предложите DeepSeek Chat, если человеку нужна работа с «Офисом».",
 };
-// В каждом запросе DeepSeek платит временем за все схемы. У Шара их больше 90; для обычного разговора и первого
-// чтения хватает этих, остальные появляются после tool_search. Каталог Шара у запусков «Ядра» одинаковый и меняется
-// вместе с версией ноды, поэтому повторное получение по трём HTTP-запросам на каждом ходе не нужно.
+// Оставлено для совместимости со старыми тестами/вызовами: DeepSeek теперь получает ВСЕ схемы сразу,
+// включая браузер (Obscura) и личные MCP (http и npm/stdio), без отбора «первых» инструментов.
 const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item",
   "tasks_list", "files_list", "calendar_list",
-  // Автоматизация задач (повтор + поручение агенту) — сразу, чтобы агент видел инструменты без tool_search.
   "task_agent_read", "task_agent_set", "task_agent_run",
-  // Поиск туров по каталогу vs-travel.ru — сразу у всех моделей, без отдельного tool_search.
   "tours_overview", "tours_search", "tour_get", "tours_directions"]);
 const DEEPSEEK_WORK_TOOLS = {
   document: ["edit_document", "update_document", "create_document"],
@@ -1601,6 +1598,115 @@ function deepseekFirstTools(job) {
 }
 let sharToolCatalog = null;
 let sharToolCatalogAt = 0;
+
+/**
+ * MCP-клиент поверх stdio (JSON-RPC 2.0, по строке на сообщение; понимаем и Content-Length): для браузера Obscura
+ * и личных npm-MCP. Процесс живёт в рамках запуска и закрывается в finally.
+ */
+function mcpStdioServer(name, command, args, env, signal) {
+  let nextId = 0;
+  const pending = new Map();
+  let child = null;
+  let buffer = "";
+  let dead = null;
+  let stderrTail = "";
+  const failAll = (error) => {
+    dead = dead || error;
+    for (const item of pending.values()) item.reject(error);
+    pending.clear();
+  };
+  const handle = (message) => {
+    if (!message || message.id === undefined || message.method !== undefined) return;
+    const item = pending.get(message.id);
+    if (!item) return;
+    pending.delete(message.id);
+    if (message.error) item.reject(new Error(String(message.error.message || "ошибка MCP")));
+    else item.resolve(message.result || {});
+  };
+  const parse = (chunk) => {
+    buffer += chunk;
+    for (;;) {
+      if (/^Content-Length:/i.test(buffer)) {
+        const sep = buffer.indexOf("\r\n\r\n");
+        const sep2 = sep >= 0 ? sep : buffer.indexOf("\n\n");
+        if (sep2 < 0) return;
+        const header = buffer.slice(0, sep2);
+        const length = Number((/^Content-Length:\s*(\d+)/i.exec(header) || [])[1] || 0);
+        const start = sep2 + (sep >= 0 ? 4 : 2);
+        if (!length) { buffer = buffer.slice(start); continue; }
+        if (buffer.length < start + length) return;
+        const body = buffer.slice(start, start + length);
+        buffer = buffer.slice(start + length);
+        try { handle(JSON.parse(body)); } catch { /* не JSON — пропускаем */ }
+        continue;
+      }
+      if (buffer.length < 16 && "Content-Length:".startsWith(buffer.trimStart())) return;
+      const nl = buffer.indexOf("\n");
+      if (nl < 0) return;
+      const line = buffer.slice(0, nl).replace(/\r$/, "").trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      try { handle(JSON.parse(line)); } catch { /* лог сервера в stdout — не JSON */ }
+    }
+  };
+  const start = () => {
+    if (child) return;
+    child = run(command, args, { env: env || {} });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", parse);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { stderrTail = `${stderrTail}${chunk}`.slice(-2000); });
+    child.on("error", (error) => failAll(error));
+    child.on("close", () => failAll(new Error(`MCP ${name} завершился${stderrTail ? `: ${stderrTail.trim().slice(-300)}` : ""}`)));
+    if (signal) {
+      if (signal.aborted) { try { child.kill(); } catch { /* уже */ } }
+      else signal.addEventListener("abort", () => { try { child.kill(); } catch { /* уже */ } }, { once: true });
+    }
+  };
+  const send = (message) => {
+    if (!child || dead) throw dead || new Error(`MCP ${name} не запущен`);
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+  };
+  const request = (method, params) => new Promise((resolve, reject) => {
+    if (dead) { reject(dead); return; }
+    const id = ++nextId;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`MCP ${name}: нет ответа на ${method}`));
+    }, 120_000);
+    pending.set(id, {
+      resolve: (value) => { clearTimeout(timer); resolve(value); },
+      reject: (error) => { clearTimeout(timer); reject(error); },
+    });
+    try { send({ jsonrpc: "2.0", id, method, params }); }
+    catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+  });
+  return {
+    name,
+    async open() {
+      start();
+      await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "shar-node", version: VERSION } });
+      send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
+    },
+    async tools() {
+      const out = [];
+      let cursor = "";
+      for (let page = 0; page < 20; page += 1) {
+        const result = await request("tools/list", cursor ? { cursor } : {});
+        out.push(...(result.tools || []));
+        cursor = result.nextCursor || "";
+        if (!cursor) break;
+      }
+      return out;
+    },
+    async call(tool, args) {
+      return await request("tools/call", { name: tool, arguments: args });
+    },
+    close() {
+      try { child?.kill(); } catch { /* уже закрыт */ }
+    },
+  };
+}
 
 /**
  * Минимальный MCP-клиент: JSON-RPC 2.0 поверх Streamable HTTP (MCP 2025-06-18). Именно так отвечает /api/mcp Шара —
@@ -1992,17 +2098,21 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
   const startedAt = Date.now();
   let history = [];
   let prompt = "";
+  let servers = [];
   try {
-    // MCP: Шар плюс личные серверы человека по HTTP (тот же протокол). Пакеты npx (stdio) DeepSeek не получает —
-    // процесса-хоста, как у CLI, у него нет.
-    const servers = [];
+    // MCP: Шар, браузер Obscura (stdio) и все личные/общие MCP человека — и HTTP, и npm/stdio.
+    // DeepSeek получает ВСЕ инструменты с первого запроса: без отбора «первых» и без ожидания tool_search.
+    servers = [];
     if (job.mcp?.url && job.mcp?.token) {
       servers.push(mcpServer("shar", absolute(job.mcp.url), { Authorization: `Bearer ${job.mcp.token}` }, controller.signal));
     }
-    for (const m of extraMcp(job)) if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
-    const tools = []; // схемы первого запроса к DeepSeek
-    const firstTools = deepseekFirstTools(job);
-    const allTools = new Map(); // полный каталог — для добавления схем после tool_search
+    if (browser) servers.push(mcpStdioServer("browser", browser, ["mcp"], {}, controller.signal));
+    for (const m of extraMcp(job)) {
+      if (m.type === "http" && m.url) servers.push(mcpServer(m.name, m.url, m.headers || {}, controller.signal));
+      else if (m.package) servers.push(mcpStdioServer(m.name, "npx", ["-y", m.package, ...(m.args || [])], m.env || {}, controller.signal));
+    }
+    const tools = []; // все схемы — сразу в первом запросе
+    const allTools = new Map(); // имя → схема (для статистики и повторного tool_search)
     const readOnly = new Set(); // инструменты с readOnlyHint — их безопасно запускать параллельно
     const owners = new Map(); // имя функции в запросе → { server, tool }: у личных серверов имена с префиксом
     const catalogs = await Promise.all(servers.map(async (server) => {
@@ -2026,7 +2136,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         const schema = { type: "function", function: { name, description: String(tool.description || tool.name),
           parameters: tool.inputSchema?.type ? tool.inputSchema : { type: "object", properties: {} } } };
         allTools.set(name, schema);
-        if (server.name !== "shar" || firstTools.has(name)) tools.push(schema);
+        tools.push(schema);
       }
     }
     let toolsOn = tools.length > 0;
@@ -2211,7 +2321,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     state.contextTokens = totals.context;
     state.work = { input_tokens: totals.input, cached_input_tokens: totals.cached, output_tokens: totals.output,
       thinking_tokens: totals.thinking, context_tokens: totals.context, duration_ms: Date.now() - startedAt, turns: rounds,
-      setup_ms: setupMs, initial_tools: allTools.size ? [...allTools.keys()].filter((name) => firstTools.has(name)).length : 0 };
+      setup_ms: setupMs, initial_tools: allTools.size };
     // Разговор продолжается: храним текст обеих сторон, включая неудачные ходы и остановку. Иначе «Продолжай» после
     // ошибки не видит вопроса и уходит в старую переписку.
     saveDeepseekTurn(dirs, job.threadId, history, prompt, state.failure || state.text || (entry.stopped ? "Остановлено человеком." : ""));
@@ -2227,6 +2337,9 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     throw error;
   } finally {
     clearTimeout(timer);
+    for (const server of servers) {
+      try { server.close?.(); } catch { /* уже закрыт */ }
+    }
   }
 }
 
@@ -2564,4 +2677,4 @@ async function main() {
 
 if (process.env.SHAR_NODE_TEST !== "1") main();
 
-export { runDeepSeek, deepseekSystem, deepseekFirstTools, compactDeepseekContext, codexTextEvent, codexSessionContext };
+export { runDeepSeek, deepseekSystem, deepseekFirstTools, compactDeepseekContext, codexTextEvent, codexSessionContext, mcpStdioServer };

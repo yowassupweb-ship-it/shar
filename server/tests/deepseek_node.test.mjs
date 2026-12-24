@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-test("DeepSeek loads only needed tools and reuses the Shar catalog", async () => {
+test("DeepSeek gets all Shar tools at once and reuses the catalog", async () => {
   const requests = [];
   const calls = [];
   const catalog = ["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item", "tasks_list",
@@ -51,8 +51,9 @@ test("DeepSeek loads only needed tools and reuses the Shar catalog", async () =>
     const first = await runDeepSeek(job, { base: temp }, "", report, { stopped: false, child: null });
     assert.equal(first.text, "Готово");
     assert.equal(first.failure, "");
-    assert.equal(calls[0].length, 9);
-    assert.ok(!calls[0].includes("special_tool"));
+    assert.equal(calls[0].length, catalog.length);
+    assert.ok(calls[0].includes("special_tool"));
+    assert.ok(calls[0].includes("unused_0"));
     assert.ok(calls[1].includes("special_tool"));
     assert.ok(requests.includes("tools/list"));
     assert.ok(requests.includes("tools/call"));
@@ -63,6 +64,37 @@ test("DeepSeek loads only needed tools and reuses the Shar catalog", async () =>
   } finally {
     server.close();
     rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek stdio MCP: браузер и npm-серверы дают инструменты и ответы", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "shar-mcp-stdio-"));
+  const fake = path.join(dir, "fake-mcp.mjs");
+  writeFileSync(fake, `
+    import readline from "node:readline";
+    const rl = readline.createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+    rl.on("line", (line) => {
+      let msg; try { msg = JSON.parse(line); } catch { return; }
+      if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fake" } } });
+      else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "web_search", description: "Ищет в интернете", inputSchema: { type: "object", properties: { query: { type: "string" } } } }] } });
+      else if (msg.method === "tools/call") send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "найдено: " + (msg.params.arguments.query || "") }] } });
+      else if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    });
+  `);
+  process.env.SHAR_NODE_TEST = "1";
+  try {
+    const { mcpStdioServer } = await import("../app/modules/core_agents/kit/shar-node.mjs");
+    const server = mcpStdioServer("browser", process.execPath, [fake], {});
+    await server.open();
+    const tools = await server.tools();
+    assert.equal(tools[0].name, "web_search");
+    const result = await server.call("web_search", { query: "туры Карелия" });
+    assert.match(result.content[0].text, /туры Карелия/);
+    server.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
