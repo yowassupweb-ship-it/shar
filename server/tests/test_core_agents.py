@@ -738,3 +738,11 @@ def test_long_poll_wakes_on_new_job(client, admin, users, monkeypatch):
         from app.core.db import db
 
         db.conn.execute_query("DELETE FROM core_jobs; DELETE FROM core_nodes;")
+
+
+def test_agent_system_prompt_formats_without_extra_braces():
+    """Памятка в SYSTEM не должна содержать неэкранированных фигурных скобок: иначе .format() падает и агент не стартует."""
+    from app.modules.core_agents import dispatch
+
+    text = dispatch.SYSTEM.format(company="Компания", name="Анна", position="", now="сейчас", image_rule="", mode="обычный", memory="")
+    assert "Заливка ячеек" in text
