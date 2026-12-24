@@ -252,7 +252,17 @@
   font-weight: var(--weight-semibold);
   pointer-events: none;
 }
-.cxm-video.shv:not(:fullscreen) { width: min(390px, 72vw); max-width: 100%; max-height: 300px; }
+.cxm-video.shv-frame {
+  --video-height: min(450px, 66dvh);
+  width: clamp(210px, calc(var(--ratio) * var(--video-height)), 390px);
+  max-width: 100%; max-height: var(--video-height);
+}
+/* Ширину ответа задаёт сам ролик. Длинная цитата занимает доступную строку. */
+.cxm-row .cxm-bubble:has(> .cxm-media-top > .cxm-video:only-child) { width: min-content; min-width: 0; }
+.cxm-bubble:has(> .cxm-media-top > .cxm-video:only-child) > .cxm-quote {
+  contain: inline-size; grid-template-columns: minmax(0, 1fr);
+}
+.cxm-media-top > .cxm-video:only-child .shv { border-radius: 0; }
 .cxm-video + .cxm-video { margin-top: 4px; }
 .cxm-media-only { position: relative; }
 .cxm-overlay-pill,
@@ -273,6 +283,8 @@
 .cxm-overlay-pill[data-pos="top"] { top: 6px; left: 6px; }
 .cxm-overlay-pill[data-pos="second"] { top: 32px; left: 6px; }
 .cxm-overlay-time { right: 8px; bottom: 8px; font-variant-numeric: tabular-nums; }
+.cxm-media-only:has(> .cxm-video) .cxm-overlay-time { top: 8px; bottom: auto; }
+.cxm-media-only:has(> .cxm-video) .cxm-overlay-pill { max-width: calc(100% - 78px); overflow: hidden; white-space: nowrap; }
 
 .cxm-audio { display: grid; gap: 4px; margin-bottom: 4px; }
 .cxm-audio span { font-size: var(--text-xs); font-weight: var(--weight-medium); opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

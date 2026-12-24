@@ -1,14 +1,28 @@
-/* Локальная палитра нужна и в полном экране, где фон сообщения уже не виден. */
+/* Рамка сохраняет высоту строки чата, пока плеер открыт поверх окна. */
+.shv-frame {
+  position: relative; width: 100%; min-width: 0; aspect-ratio: var(--ratio, 1.7778);
+  min-height: 150px; max-height: 66dvh;
+}
 .shv {
   --ink: #fff;
   --blue: #5dafff;
-  position: relative; isolation: isolate; container: player / size;
-  width: 100%; min-width: 0; aspect-ratio: var(--ratio, 1.7778); min-height: 150px; max-height: 66dvh;
+  position: absolute; inset: 0; isolation: isolate; container: player / size;
+  width: 100%; height: 100%;
   overflow: hidden; border-radius: 16px; background: #101216; color: var(--ink);
   font-family: var(--font-sans, system-ui); font-variant-numeric: tabular-nums;
   user-select: none; -webkit-user-select: none; line-height: 1;
 }
-.shv:fullscreen, .shv[data-full] { width: 100%; height: 100%; max-height: none; border-radius: 0; }
+.shv:fullscreen, .shv[popover] {
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  border: 0; margin: 0; padding: 0; border-radius: 0; background: #000;
+  overscroll-behavior: contain; -webkit-app-region: no-drag;
+}
+.shv::backdrop { background: rgb(0 0 0 / var(--shv-dim, 1)); }
+.shv[data-moving] :is(.shv-controls, .shv-heading, .shv-center, .shv-feedback) {
+  opacity: var(--shv-controls, 0); transition: none;
+}
+.shv[data-moving] .shv-controls { translate: 0 calc(10px * (1 - var(--shv-controls, 0))); }
+.shv:focus { outline: none; }
 .shv > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .shv button {
   display: inline-grid; place-items: center; flex: none; cursor: pointer; color: inherit;
@@ -18,7 +32,7 @@
 .shv button:focus-visible, .shv input:focus-visible, .shv a:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; box-shadow: none; }
 .shv .shv-surface { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
 .shv-center, .shv-spin { position: absolute; top: calc(50% - 13px); translate: 0 -50%; }
-.shv[data-menu] .shv-center { opacity: 0; }
+.shv[data-menu] .shv-center, .shv:has(.shv-preview) .shv-center { opacity: 0; }
 .shv-center {
   display: grid; place-items: center; width: clamp(46px, 14cqw, 70px); aspect-ratio: 1; border-radius: 50%;
   background: rgb(16 26 42 / .64); backdrop-filter: blur(16px); border: 1px solid #ffffff50;
@@ -26,14 +40,14 @@
 }
 .shv-center .lucide-play { margin-left: 3px; }
 .shv-spin { width: 32px; height: 32px; border: 3px solid #ffffff45; border-top-color: var(--blue); border-radius: 50%; }
-.shv-heading, .shv-feedback, .shv-tip { position: absolute; display: flex; align-items: center; pointer-events: none; }
+.shv-heading, .shv-feedback, .shv-preview { position: absolute; display: flex; align-items: center; pointer-events: none; }
 .shv-heading { inset: 0 0 auto; gap: 12px; padding: 22px 24px 48px; background: linear-gradient(#05070bcc, transparent); font-size: 15px; }
 .shv-heading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shv-feedback, .shv-tip {
-  left: 50%; translate: -50% 0; white-space: nowrap; padding: 7px 10px; font-size: 12px;
+  white-space: nowrap; padding: 7px 10px; font-size: 12px;
   background: #101419ee; color: #fff; border-radius: 9px; box-shadow: 0 3px 14px #0003;
 }
-.shv-feedback { top: 12%; }
+.shv-feedback { top: 12%; left: 50%; translate: -50% 0; }
 .shv-controls {
   position: absolute; inset: auto 0 0; padding: 0 13px 7px; color: #fff;
   background: linear-gradient(transparent, rgb(5 8 13 / .83));
@@ -60,8 +74,9 @@
   position: absolute; height: 4px; width: 100%; border-radius: 6px; background: #ffffff40; pointer-events: none;
 }
 .shv-track i { left: 0; width: var(--loaded); background: #ffffff55; }
-.shv-track b { left: 0; width: var(--played); background: var(--blue); }
-.shv-track b::after {
+.shv-track b { left: 0; transform-origin: left; transform: scaleX(var(--played, 0)); background: var(--blue); }
+.shv-track > span { position: absolute; inset: 0; transform: translate3d(calc((var(--played, 0) - 1) * 100%), 0, 0); }
+.shv-track > span::after {
   content: ""; position: absolute; right: 0; top: 50%; translate: 50% -50%; width: 10px; height: 10px;
   border-radius: 50%; background: #fff; box-shadow: 0 1px 5px #0006;
 }
@@ -69,8 +84,20 @@
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0;
   padding: 0; border: 0; cursor: pointer; touch-action: none;
 }
-.shv-seek:focus-within .shv-track { outline: 2px solid white; outline-offset: 3px; }
-.shv-tip { bottom: 100%; }
+.shv-seek:has(input:focus-visible) .shv-track { box-shadow: 0 0 0 3px rgb(93 175 255 / .28); }
+.shv-preview {
+  --frame-height: min(36cqh, 144px);
+  --frame-width: min(100%, clamp(72px, calc(var(--frame-height) * var(--ratio)), 216px));
+  left: clamp(0px, calc(var(--at) - var(--frame-width) / 2), 100% - var(--frame-width));
+  bottom: calc(100% + 4px); width: var(--frame-width); flex-direction: column; gap: 6px;
+}
+.shv[data-full] .shv-preview { --frame-height: min(30cqh, 196px); }
+.shv-preview video {
+  display: none; width: 100%; max-height: var(--frame-height); aspect-ratio: var(--ratio); object-fit: contain; border-radius: 9px;
+  background: #101216; box-shadow: 0 0 0 1px #ffffff42, 0 5px 18px #0007;
+}
+.shv-preview video[data-ready] { display: block; }
+.shv-tip { padding: 5px 8px; border-radius: 7px; font-weight: 550; }
 .shv[data-idle] :is(.shv-controls, .shv-heading) { opacity: 0; pointer-events: none; }
 .shv[data-idle] .shv-surface { cursor: none; }
 .shv-error { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 14px; padding: 12px; font-size: 13px; text-align: center; line-height: 1.4; }
@@ -80,7 +107,7 @@
 @media (hover: hover) {
   .shv-row button:hover { background: #ffffff24; }
   .shv-surface:hover .shv-center { background: #126acd; border-color: #ffffff57; }
-  .shv-seek:hover .shv-track b::after { scale: 1.25; }
+  .shv-seek:hover .shv-track > span::after { scale: 1.25; }
 }
 @container player (max-width: 460px) { .shv-volume input { display: none; } }
 @container player (max-width: 325px) {
@@ -88,7 +115,9 @@
   .shv-row { gap: 0; font-size: 11px; }
   .shv-speed > button { min-width: 36px; padding: 0 4px; }
 }
-@container player (max-width: 245px) { .shv-time span { display: none; } .shv-speed { display: none; } }
+@container player (max-width: 273px) { .shv-time[data-long] span { display: none; } }
+@container player (max-width: 229px) { .shv-speed { display: none; } }
+@container player (max-width: 199px) { .shv-time span { display: none; } }
 @container player (min-width: 620px) {
   .shv-controls { padding: 0 20px 14px; }
   .shv-row { font-size: 14px; gap: 6px; }
@@ -97,9 +126,11 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .shv-controls, .shv-heading { transition: opacity .17s ease; }
-  .shv button, .shv-center { transition: background-color .15s ease, color .15s ease, scale .15s ease; }
+  .shv button, .shv-center { transition: background-color .15s ease, color .15s ease, scale .15s ease, opacity .15s ease; }
   .shv-row button:active, .shv-surface:active .shv-center { scale: .94; }
-  .shv-track b::after { transition: scale .14s ease; }
+  .shv-track > span::after { transition: scale .2s cubic-bezier(.2,.7,.25,1), box-shadow .2s ease; }
+  .shv-seek:active .shv-track > span::after { scale: 1.35; box-shadow: 0 0 0 5px #5dafff42; }
+  .shv-preview video[data-ready] { animation: shv-in .14s ease; }
   .shv-spin { animation: shv-wait .8s linear infinite, shv-in .18s .18s backwards; }
   .shv-rates { animation: shv-in .12s ease; }
   @keyframes shv-wait { to { rotate: 360deg; } }

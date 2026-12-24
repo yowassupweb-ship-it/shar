@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { downloadOnClick } from '@/shared/platform/download';
+import { reduced } from '@/shared/motion/sharMotion';
+import { videoFullscreen } from './videoFullscreen';
 import './videoPlayer.css';
 
 interface VideoProps {
@@ -22,6 +24,31 @@ function time(value: number) {
 // Один активный ролик в окне. Звонки, голосовые и предпросмотр камеры сюда не попадают.
 let current: HTMLVideoElement | null = null;
 
+// Декодируем только при наведении. Пока идёт seek, накапливаем лишь последнюю
+// позицию курсора, чтобы не перезапускать декодер при каждом движении мыши.
+function FramePreview({ src, ratio, duration }: { src: string; ratio: number; duration: number }) {
+  const frame = useRef<HTMLVideoElement>(null);
+  const requested = useRef(-1);
+  const [ready, setReady] = useState(false);
+  const seconds = ratio * duration;
+  const target = Math.min(Math.floor(seconds * 10) / 10, Math.max(0, duration - .04));
+  const update = useCallback(() => {
+    const v = frame.current;
+    if (!v || v.readyState < 1 || v.seeking || v.error || requested.current === target) return;
+    requested.current = target;
+    v.currentTime = target;
+  }, [target]);
+  useEffect(update, [update]);
+  return (
+    <span className="shv-preview" aria-hidden="true" style={{ '--at': ratio * 100 + '%' } as CSSProperties}>
+      <video ref={frame} src={src} muted playsInline preload="metadata" disablePictureInPicture
+        data-ready={ready || undefined} onLoadedMetadata={update} onLoadedData={() => setReady(true)}
+        onSeeked={update} onError={() => setReady(false)} />
+      <span className="shv-tip">{time(seconds)}</span>
+    </span>
+  );
+}
+
 export function VideoPlayer(props: VideoProps) {
   return <Player key={props.src} {...props} />;
 }
@@ -29,6 +56,10 @@ export function VideoPlayer(props: VideoProps) {
 function Player({ src, name = 'Видео', className = '', width, height }: VideoProps) {
   const root = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLVideoElement>(null);
+  const screen = useRef<ReturnType<typeof videoFullscreen> | null>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const playhead = useRef({ ratio: 0, timestamp: 0 });
+  const drag = useRef<{ pointer: number; resume: boolean } | null>(null);
   const speedButton = useRef<HTMLButtonElement>(null);
   const resumeOnExpand = useRef(false);
   const idleTimer = useRef(0);
@@ -48,11 +79,36 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
   const [pip, setPip] = useState(false);
   const [idle, setIdle] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
+  const [scrub, setScrub] = useState<number | null>(null);
   const [feedback, setFeedback] = useState('');
-  const hidden = playing && idle && !menu && preview === null && !waiting && !pip;
+  const hidden = playing && idle && !menu && preview === null && scrub === null && !waiting && !pip;
   const action = ended ? 'Смотреть снова' : playing ? 'Пауза' : 'Воспроизвести';
   const sound = volume ? 'Выключить звук' : 'Включить звук';
   const expand = full ? 'Выйти из полноэкранного режима' : 'На весь экран';
+
+  // timeupdate нужен для текста. Шкала следует за часами видео каждый кадр
+  // без рендеров React. На паузе цикл заканчивается, как только точка доехала.
+  const fixedTime = scrub ?? (playing && !waiting ? null : position);
+  useLayoutEffect(() => {
+    const el = track.current;
+    const v = media.current;
+    if (!el || !v || !duration || hidden) return;
+    const instant = reduced();
+    const point = playhead.current;
+    let frame = 0;
+    const draw = (now: number) => {
+      const target = clamp((fixedTime ?? v.currentTime) / duration);
+      const delta = target - point.ratio;
+      const dt = Math.max(0, now - point.timestamp);
+      point.timestamp = now;
+      point.ratio = instant || Math.abs(delta) < .00005 || (dt > 250 && fixedTime === null)
+        ? target : target - delta * Math.exp(-Math.min(dt, 32) / 32);
+      el.style.setProperty('--played', String(point.ratio));
+      if (fixedTime === null || point.ratio !== target) frame = requestAnimationFrame(draw);
+    };
+    draw(performance.now());
+    return () => cancelAnimationFrame(frame);
+  }, [fixedTime, duration, hidden, error]);
 
   const wake = () => {
     window.clearTimeout(idleTimer.current);
@@ -67,13 +123,14 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
 
   useEffect(() => {
     const v = media.current!;
-    const sync = () => { setFull(document.fullscreenElement === root.current); setMenu(false); };
+    const controller = videoFullscreen(root.current!, v, setFull);
+    screen.current = controller;
     const syncPip = () => setPip(document.pictureInPictureElement === v);
-    document.addEventListener('fullscreenchange', sync);
     v.addEventListener('enterpictureinpicture', syncPip);
     v.addEventListener('leavepictureinpicture', syncPip);
     return () => {
-      document.removeEventListener('fullscreenchange', sync);
+      controller.destroy();
+      screen.current = null;
       v.removeEventListener('enterpictureinpicture', syncPip);
       v.removeEventListener('leavepictureinpicture', syncPip);
       window.clearTimeout(idleTimer.current);
@@ -90,9 +147,10 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
     };
     const escape = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault();
       e.stopImmediatePropagation();
       if (menu) { setMenu(false); speedButton.current?.focus({ preventScroll: true }); }
-      else if (document.fullscreenElement === root.current) void document.exitFullscreen().catch(() => undefined);
+      else screen.current?.close();
     };
     window.addEventListener('pointerdown', dismiss, true);
     window.addEventListener('keydown', escape, true);
@@ -121,6 +179,22 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
     setEnded(false);
     wake();
   };
+  const previewAt = (e: ReactPointerEvent<HTMLInputElement>) => {
+    const { left, width } = e.currentTarget.getBoundingClientRect();
+    const ratio = clamp((e.clientX - left) / width);
+    setPreview(ratio);
+    if (drag.current?.pointer === e.pointerId) setScrub(ratio * duration);
+    return ratio;
+  };
+  const finishScrub = (e: ReactPointerEvent<HTMLInputElement>) => {
+    if (drag.current?.pointer !== e.pointerId) return;
+    const { resume } = drag.current;
+    drag.current = null;
+    if (e.type === 'pointerup') seek(previewAt(e) * duration);
+    setScrub(null);
+    setPreview(null);
+    if (resume && media.current!.paused && !media.current!.ended) toggle();
+  };
   const changeVolume = (level: number) => {
     const v = media.current!;
     v.volume = clamp(level);
@@ -134,19 +208,19 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
     wake();
   };
   const fullscreen = async () => {
-    const v = media.current as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
-    try {
-      if (full) await document.exitFullscreen();
-      else if (root.current?.requestFullscreen) await root.current.requestFullscreen();
-      else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
-      else hint('Полный экран недоступен');
-    } catch { hint('Полный экран недоступен'); }
     wake();
+    setMenu(false);
+    setPreview(null);
+    try { await screen.current?.toggle(); }
+    catch { hint('Полный экран недоступен'); }
   };
   const picture = async () => {
     try {
       if (pip) await document.exitPictureInPicture();
-      else await media.current!.requestPictureInPicture();
+      else {
+        await media.current!.requestPictureInPicture();
+        screen.current?.close();
+      }
     } catch { hint('Отдельное окно недоступно'); }
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -184,9 +258,9 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
     setBuffer(end);
   };
   const metric = (n: number) => (duration ? clamp(n / duration) * 100 : 0) + '%';
-  return (
-    <div ref={root} className={`shv ${className}`} role="group" aria-label={name} data-idle={hidden || undefined}
-      data-full={full || undefined} data-menu={menu || undefined} style={{ '--ratio': aspect } as CSSProperties}
+  const player = (
+    <div ref={root} className="shv" role="group" tabIndex={-1} aria-label={name} data-idle={hidden || undefined}
+      data-full={full || undefined} data-menu={menu || undefined}
       onKeyDown={onKey} onFocus={wake} onPointerMove={wake} onPointerLeave={() => { if (playing) setIdle(true); }}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false); }}>
@@ -206,7 +280,7 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
         }}
         onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)}
         onWaiting={(e) => { if (!e.currentTarget.paused) setWaiting(true); }}
-        onPause={() => { setPlaying(false); setWaiting(false); setIdle(false); }}
+        onPause={() => { if (!drag.current?.resume) setPlaying(false); setWaiting(false); setIdle(false); }}
         onEnded={() => { setEnded(true); setPlaying(false); }}
         onError={() => { setError(true); setWaiting(false); setPlaying(false); }}
       />
@@ -237,14 +311,25 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
           {full && <div className="shv-heading"><img src="/logo-shar-120.png" width={24} height={24} alt="Шар" /><span>{name}</span></div>}
           {(feedback || pip) && <span className="shv-feedback" role="status">{feedback || 'Видео в отдельном окне'}</span>}
           <div className="shv-controls">
-            <div className="shv-seek" style={{ '--played': metric(position), '--loaded': metric(buffer) } as CSSProperties}>
-              <div className="shv-track"><i /><b /></div>
-              <input aria-label="Позиция видео" aria-valuetext={time(position) + ' из ' + time(duration)} type="range"
-                min={0} max={duration || 1} step={0.1} value={position} disabled={!duration}
+            <div className="shv-seek" style={{ '--loaded': metric(buffer) } as CSSProperties}>
+              <div ref={track} className="shv-track"><i /><b /><span /></div>
+              <input aria-label="Позиция видео" aria-valuetext={time(scrub ?? position) + ' из ' + time(duration)} type="range"
+                min={0} max={duration || 1} step={0.1} value={scrub ?? position} disabled={!duration}
                 onChange={(e) => seek(e.target.valueAsNumber)}
-                onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPreview(clamp((e.clientX - r.left) / r.width)); }}
-                onPointerLeave={() => setPreview(null)} onPointerCancel={() => setPreview(null)} />
-              {preview !== null && !!duration && <span className="shv-tip" style={{ left: `clamp(34px, ${preview * 100}%, 100% - 34px)` }}>{time(preview * duration)}</span>}
+                onPointerDown={(e) => {
+                  if (!duration || e.button !== 0 || !e.isPrimary) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.currentTarget.focus({ preventScroll: true });
+                  const v = media.current!;
+                  drag.current = { pointer: e.pointerId, resume: !v.paused };
+                  v.pause();
+                  previewAt(e);
+                }}
+                onPointerMove={previewAt} onPointerLeave={() => { if (!drag.current) setPreview(null); }}
+                onPointerUp={finishScrub} onPointerCancel={finishScrub} onLostPointerCapture={finishScrub} />
+              {preview !== null && !!duration && <FramePreview src={src} ratio={preview} duration={duration} />}
             </div>
             <div className="shv-row">
               <button type="button" data-no-press aria-label={action} title={action + ' (K)'} onClick={toggle}>
@@ -257,7 +342,9 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
                 <input type="range" min="0" max="1" step=".05" value={volume} aria-label="Громкость" aria-valuetext={Math.round(volume * 100) + '%'}
                   onChange={(e) => changeVolume(e.target.valueAsNumber)} />
               </div>
-              <span className="shv-time">{time(position)}<span> / {time(duration)}</span></span>
+              <span className="shv-time" data-long={duration >= 3600 || undefined}>
+                {time(scrub ?? position)}<span> / {time(duration)}</span>
+              </span>
               <div className="shv-speed">
                 <button ref={speedButton} type="button" data-no-press aria-label={`Скорость ${rate}×`} aria-expanded={menu}
                   title="Скорость воспроизведения" onClick={() => setMenu(!menu)}>{rate}×</button>
@@ -280,4 +367,5 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
       )}
     </div>
   );
+  return <div className={`shv-frame ${className}`} style={{ '--ratio': aspect } as CSSProperties}>{player}</div>;
 }
