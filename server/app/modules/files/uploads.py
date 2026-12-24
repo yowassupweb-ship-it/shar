@@ -332,19 +332,19 @@ async def _stream_s3_multipart(request: Request, key: str, content_type: str) ->
     if client is None:
         raise HTTPException(status_code=502, detail="S3 не настроен")
     bucket = s3_storage.bucket
-    try:
-        created = await run_in_threadpool(
-            client.create_multipart_upload, Bucket=bucket, Key=key, ACL="public-read",
-            ContentType=content_type or "application/octet-stream",
-        )
-    except Exception as exc:
-        logger.exception("[Upload] S3 multipart create failed for %s", key)
-        raise HTTPException(status_code=502, detail="Не удалось сохранить файл") from exc
-    upload_id = created["UploadId"]
+    upload_id = ""
     parts: List[dict] = []
     buf = bytearray()
     total = 0
     part_no = 1
+
+    async def start() -> None:
+        nonlocal upload_id
+        created = await run_in_threadpool(
+            client.create_multipart_upload, Bucket=bucket, Key=key, ACL="public-read",
+            ContentType=content_type or "application/octet-stream",
+        )
+        upload_id = created["UploadId"]
 
     async def flush() -> None:
         nonlocal part_no
@@ -356,15 +356,29 @@ async def _stream_s3_multipart(request: Request, key: str, content_type: str) ->
         parts.append({"ETag": res["ETag"], "PartNumber": part_no})
         part_no += 1
 
+    async def abort() -> None:
+        if not upload_id:
+            return
+        try:
+            await run_in_threadpool(client.abort_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id)
+        except Exception:  # noqa: BLE001
+            pass
+
     try:
         async for chunk in request.stream():
             if not chunk:
                 continue
             total += len(chunk)
             buf.extend(chunk)
-            while len(buf) >= _S3_PART_BYTES:
+            if len(buf) >= _S3_PART_BYTES:
+                if not upload_id:
+                    await start()
                 await flush()
-        if buf or not parts:
+        if not upload_id:
+            # Всё тело (включая пустой файл) уместилось в один кусок — без multipart-обвязки.
+            await run_in_threadpool(s3_storage.upload_fileobj, io.BytesIO(bytes(buf)), key, content_type)
+            return total
+        if buf:
             await flush()
         await run_in_threadpool(
             client.complete_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id,
@@ -372,16 +386,10 @@ async def _stream_s3_multipart(request: Request, key: str, content_type: str) ->
         )
         return total
     except HTTPException:
-        try:
-            await run_in_threadpool(client.abort_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id)
-        except Exception:  # noqa: BLE001
-            pass
+        await abort()
         raise
     except Exception as exc:
-        try:
-            await run_in_threadpool(client.abort_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id)
-        except Exception:  # noqa: BLE001
-            pass
+        await abort()
         logger.exception("[Upload] S3 multipart upload failed for %s", key)
         raise HTTPException(status_code=502, detail="Не удалось сохранить файл") from exc
 
