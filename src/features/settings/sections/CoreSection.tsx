@@ -20,9 +20,16 @@ import { showToast } from '@/shared/ui/Toast';
 const PITCH: Record<ProviderId, string> = {
   gemini: 'Ключ Google AI Studio или Google Cloud — вставили, и работает. Платите Google по расходу.',
   deepseek: 'Ключ официального API DeepSeek — вставили, и работает. Платите DeepSeek по расходу.',
+  ideogram: 'Ключ Ideogram API — рисует картинки в «Студии». Один ключ — одна учётная запись, платите Ideogram по расходу.',
   claude: 'Ваша подписка Claude (Pro или Max): один раз войти по ссылке.',
   codex: 'Ваша подписка ChatGPT (Plus, Pro, Business): войти по ссылке и коду.',
   kimi: 'Ваша подписка Kimi Code (Moonshot AI): войти по ссылке и коду.',
+};
+
+const KEY_FIELD: Partial<Record<ProviderId, { label: string; placeholder: string; helpUrl: string; helpText: string }>> = {
+  gemini: { label: 'Ключ Google для Gemini', placeholder: 'AIza…', helpUrl: 'https://aistudio.google.com/apikey', helpText: 'Где взять ключ — Google AI Studio' },
+  deepseek: { label: 'Ключ DeepSeek', placeholder: 'sk-…', helpUrl: 'https://platform.deepseek.com/api_keys', helpText: 'Где взять ключ — DeepSeek Platform' },
+  ideogram: { label: 'Ключ Ideogram', placeholder: 'Ключ из ideogram.ai/platform', helpUrl: 'https://ideogram.ai/platform', helpText: 'Где взять ключ — Ideogram API' },
 };
 
 const MODE_ICON = { auto: ShieldAlert, careful: ShieldCheck, ask: ShieldQuestion } as const;
@@ -118,11 +125,13 @@ function AgentRow({ account, nodeOnline, onChange }: { account: CoreAccount; nod
     try { onChange(await fn()); } catch (cause) { fail(cause); } finally { setBusy(false); }
   };
   const saveKey = async () => {
-    if (key.trim().length < 20) return;
-    await run(() => (account.provider === 'deepseek' ? coreApi.setDeepseekKey(key.trim()) : coreApi.setGeminiKey(key.trim())));
+    if (key.trim().length < 8) return;
+    await run(() => (account.provider === 'ideogram' ? coreApi.setIdeogramKey(key.trim())
+      : account.provider === 'deepseek' ? coreApi.setDeepseekKey(key.trim()) : coreApi.setGeminiKey(key.trim())));
     setKey('');
     setKeyOpen(false);
   };
+  const keyField = KEY_FIELD[account.provider] ?? KEY_FIELD.gemini!;
   const disconnect = async () => {
     const ok = await askConfirm({
       title: `Отключить ${account.label}?`,
@@ -167,14 +176,14 @@ function AgentRow({ account, nodeOnline, onChange }: { account: CoreAccount; nod
       {!ready && account.how === 'key' && keyOpen && (
         <form className="nst-core-agent-extra nst-core-key" onSubmit={(e) => { e.preventDefault(); void saveKey(); }}>
           <label className="nx-field nst-core-input">
-            <span className="nx-sr">Ключ Google для Gemini</span>
-            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="AIza…" autoComplete="off" spellCheck={false} autoFocus />
+            <span className="nx-sr">{keyField.label}</span>
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={keyField.placeholder} autoComplete="off" spellCheck={false} autoFocus />
           </label>
-          <button type="submit" className="nx-primary" disabled={key.trim().length < 20 || busy}>
+          <button type="submit" className="nx-primary" disabled={key.trim().length < 8 || busy}>
             {busy ? <Loader2 size={14} className="nx-spin" aria-hidden="true" /> : <Plug size={14} aria-hidden="true" />} Подключить
           </button>
           <button type="button" className="nx-icon-btn" onClick={() => { setKeyOpen(false); setKey(''); }} aria-label="Отмена"><X size={16} /></button>
-          <a className="nst-core-help" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer noopener">Где взять ключ — Google AI Studio <ExternalLink size={11} aria-hidden="true" /></a>
+          <a className="nst-core-help" href={keyField.helpUrl} target="_blank" rel="noreferrer noopener">{keyField.helpText} <ExternalLink size={11} aria-hidden="true" /></a>
         </form>
       )}
       {logging && <div className="nst-core-agent-extra"><LoginFlow account={account} onChange={onChange} /></div>}
@@ -200,7 +209,8 @@ function Usage({ data }: { data: CoreAccounts }) {
               <span className="nst-core-usage-sub">
                 {formatTokens(total)} токенов · из кэша {formatTokens(r.cachedTokens)}
                 {r.provider === 'gemini' ? (r.costUsd ? ` · ≈ $${r.costUsd.toFixed(2)}` : ' · цену считает Google')
-                  : r.provider === 'deepseek' ? ' · по ключу DeepSeek' : ' · по подписке'}
+                  : r.provider === 'deepseek' ? ' · по ключу DeepSeek'
+                    : r.provider === 'ideogram' ? ' · по ключу Ideogram' : ' · по подписке'}
               </span>
             </span>
           </div>

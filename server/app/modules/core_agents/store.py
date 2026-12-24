@@ -39,6 +39,8 @@ ONLINE_SECONDS = 75
 PROVIDERS = {
     "gemini": {"label": "Gemini", "vendor": "Google", "how": "key"},
     "deepseek": {"label": "DeepSeek", "vendor": "DeepSeek", "how": "key"},
+    # Ideogram — только картинки: в чат «Ядра» его не отдаём, он рисует в «Студии».
+    "ideogram": {"label": "Ideogram", "vendor": "Ideogram", "how": "key", "kind": "image"},
     "claude": {"label": "Claude", "vendor": "Anthropic", "how": "login"},
     "codex": {"label": "GPT", "vendor": "OpenAI (Codex)", "how": "login"},
     "kimi": {"label": "Kimi", "vendor": "Moonshot AI (Kimi Code)", "how": "login"},
@@ -241,13 +243,17 @@ def merge_limits(user_id: str, provider: str, incoming: list) -> None:
                           (Json(list(merged.values())[:12]), user_id, provider))
 
 
-def ready_agents(user_id: str) -> list[dict]:
-    """Кому из своих агентов человек может написать прямо сейчас (подключён и нода на связи)."""
+def ready_agents(user_id: str, *, include_image: bool = False) -> list[dict]:
+    """Кому из своих агентов человек может написать прямо сейчас (подключён и нода на связи).
+    include_image=True добавляет генераторы картинок (Ideogram) — их зовёт только «Студия»."""
     rows = db.conn.fetch_all("SELECT * FROM core_accounts WHERE user_id = %s AND state = 'ready'", (user_id,)) or []
     out = []
     for row in sorted(rows, key=lambda r: list(PROVIDERS).index(r["provider"]) if r["provider"] in PROVIDERS else 9):
-        if row["provider"] in PROVIDERS:
-            out.append(public_account(row))
+        if row["provider"] not in PROVIDERS:
+            continue
+        if not include_image and PROVIDERS[row["provider"]].get("kind") == "image":
+            continue
+        out.append(public_account(row))
     return out
 
 

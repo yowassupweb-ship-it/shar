@@ -28,6 +28,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -216,6 +218,7 @@ def clean_board(raw: Any) -> dict:
             node["activeRunId"] = active if active in node["runIds"] else (node["runIds"][-1] if node["runIds"] else "")
             node["editParentId"] = str(item.get("editParentId") or "")[:64]
             node["model"] = str(item.get("model") or "")[:80]
+            node["agent"] = str(item.get("agent") or "")[:40]
             node["effort"] = str(item.get("effort") or "")[:10]
             node["aspect"] = str(item.get("aspect") or "")[:8]
             node["useStyle"] = bool(item.get("useStyle"))
@@ -676,21 +679,23 @@ def _studio_thread(user_id: str, provider: str, *, thread_id: str | None = None,
                                   (uuid.uuid4().hex[:24], user_id, title, provider)))
 
 
-# Студия рисует картинки, а не векторные заглушки: встроенный генератор изображений есть только у GPT (Codex).
+# Студия рисует картинки, а не векторные заглушки: GPT — встроенным image_gen, Ideogram — своим API по ключу.
 # Claude, Kimi и DeepSeek пишут SVG или код — в выборе студии их не предлагаем, иначе человек получит «заглушку».
-IMAGE_PROVIDERS = ("codex",)
+IMAGE_PROVIDERS = ("codex", "ideogram")
 
 
 def image_agents(user_id: str) -> list[dict]:
-    """Кто из подключённых агентов человека нарисует настоящую картинку: сейчас это только GPT встроенным генератором."""
+    """Кто из подключённых агентов человека нарисует настоящую картинку: GPT и Ideogram."""
     from app.modules.core_agents import store
 
     out = []
-    for a in store.ready_agents(user_id):
+    for a in store.ready_agents(user_id, include_image=True):
         if a["provider"] not in IMAGE_PROVIDERS:
             continue
+        api_image = a["provider"] == "ideogram"
         out.append({"id": a["provider"], "label": a["label"], "model": a["model"], "models": a.get("models") or [],
-                    "nodeOnline": a["nodeOnline"], "how": "генератор изображений"})
+                    "nodeOnline": True if api_image else a["nodeOnline"],
+                    "how": "API Ideogram" if api_image else "генератор изображений"})
     return sorted(out, key=lambda x: IMAGE_PROVIDERS.index(x["id"]))
 
 
@@ -710,7 +715,7 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     provider, _, wanted_model = (agent or "").partition(":")
     chosen = next((a for a in choices if a["id"] == provider), None) or (choices[0] if choices else None)
     if chosen is None:
-        raise StudioError("Рисует агент «Ядра» по подписке: подключите GPT в настройках «Ядра»")
+        raise StudioError("Рисует агент «Ядра» по подписке: подключите GPT или Ideogram в настройках «Ядра»")
     # Модель пришла из того же списка, что в «Ядре» («codex:gpt-6-luna»). Чужое имя не пропускаем: откатываемся
     # на модель аккаунта — иначе нода запустит CLI с несуществующей моделью и картинка не выйдет.
     known_models = [m["id"] for m in chosen.get("models") or [] if m.get("id")]
@@ -790,6 +795,41 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
     _touch(thread["id"])
     message = present_message(created)
     _announce(user_id, message, thread["id"])
+    if chosen["id"] == "ideogram":
+        # Ideogram рисует по своему API, без ноды и CLI: отвечаем сразу, а картинка приходит в фоне.
+        from app.modules.core_chat.router import post_agent_message
+
+        reply = post_agent_message(
+            user_id, thread["id"], chosen["label"], status="working",
+            props={"provider": "ideogram", "model": model, "effort": effort or "medium", "phase": "рисует Ideogram…", "steps": []})
+        agent_message_id = str(reply.get("id") or "")
+        if agent_message_id:
+            db.conn.execute_query(
+                "UPDATE core_messages SET props = jsonb_set(props, '{studioRun,agentMessageId}', to_jsonb(%s::text), true) WHERE id = %s",
+                (agent_message_id, run_id))
+        source_items: list[dict] = []
+        seen_sources: set[str] = set()
+
+        def add_source(url: str, name: str) -> None:
+            if not url or url in seen_sources or len(source_items) >= 5:
+                return
+            seen_sources.add(url)
+            source_items.append({"url": url, "name": name})
+
+        if parent:
+            add_source(str(parent["url"]), f"исходник-{str(parent['id'])[:6]}")
+        for ref in refs:
+            for index, img in enumerate(_ref_images_raw(ref)):
+                add_source(str(img["url"]), f"{ref.get('name') or 'референс'} {index + 1}".strip())
+        for r in image_refs:
+            add_source(str(r["url"]), str(r.get("name") or "изображение"))
+        _launch_ideogram({
+            "user_id": user_id, "run_id": run_id, "agent_message_id": agent_message_id,
+            "prompt": prompt, "aspect": aspect, "model": model, "effort": effort,
+            "has_parent": bool(parent), "sources": source_items,
+        })
+        return {"runId": run_id, "agent": chosen["label"], "model": model, "effort": effort,
+                "agentMessageId": agent_message_id, "threadId": thread["id"]}
     reply = dispatch.dispatch(user_id, thread, message, wanted=f"{chosen['id']}:{model}" if model else chosen["id"], effort=effort)
     if reply is None:
         raise StudioError("Не получилось запустить агента: проверьте подключение в настройках «Ядра»")
@@ -803,6 +843,57 @@ def make(user_id: str, prompt: str, *, agent: str = "", aspect: str = "", ref_id
             (agent_message_id, run_id))
     return {"runId": run_id, "agent": chosen["label"], "model": model, "effort": effort,
             "agentMessageId": agent_message_id, "threadId": thread["id"]}
+
+
+def _launch_ideogram(params: dict) -> None:
+    """Запускает рисование Ideogram в фоне: запрос к API может идти десятки секунд, ответ эндпоинта уже ушёл."""
+    threading.Thread(target=_ideogram_run, kwargs=params, daemon=True,
+                     name=f"ideogram-{params.get('run_id', '')}"[-24:]).start()
+
+
+def _ideogram_run(*, user_id: str, run_id: str, agent_message_id: str, prompt: str, aspect: str = "",
+                  model: str = "", effort: str = "", has_parent: bool = False,
+                  sources: Optional[list[dict]] = None) -> None:
+    """Рисует Ideogram по ключу человека, кладёт картинку в облако и завершает запуск «Студии»."""
+    from app.modules.core_agents import ideogram as ideo
+    from app.modules.core_agents import images, store
+    from app.modules.core_chat.router import update_agent_message
+
+    started = time.monotonic()
+    chosen_model = model or ideo.DEFAULT_MODEL
+    try:
+        key = store.unseal(store.account(user_id, "ideogram").get("secret_enc") or "")
+        if not key:
+            raise ideo.IdeogramError("Ключ Ideogram не подключён — вставьте его в Настройки → Ядро", 400)
+        prepared: list[tuple[str, bytes, str]] = []
+        for item in (sources or [])[:5]:
+            try:
+                mime, data = images._source(str(item.get("url") or ""))
+            except images.ImageError as exc:
+                raise ideo.IdeogramError(f"Не удалось прочитать исходное изображение: {exc}", 400) from exc
+            prepared.append((str(item.get("name") or "изображение"), data, mime))
+        raw = ideo.generate(key, chosen_model, prompt, aspect=aspect, effort=effort,
+                            sources=prepared, has_parent=has_parent)
+        images.attach_bytes(agent_message_id, user_id, raw, name=f"ideogram-{run_id[-8:]}",
+                            default_name="картинка-ideogram", model=chosen_model)
+        body = "Нарисовала Ideogram."
+        update_agent_message(
+            agent_message_id, body=body, status="done",
+            props={"provider": "ideogram", "model": chosen_model, "phase": "", "steps": [],
+                   "work": {"duration_ms": int((time.monotonic() - started) * 1000)}})
+        finished({"user_id": user_id, "message_id": agent_message_id, "payload": {"userMessageId": run_id}}, "done", body)
+    except Exception as exc:  # noqa: BLE001 — ошибка рисования должна дойти до человека, а не потеряться в потоке
+        message = str(exc).strip()[:800] or "Ideogram не смог нарисовать картинку"
+        if not isinstance(exc, (ideo.IdeogramError, images.ImageError)):
+            log.exception("ideogram run %s failed: %s", run_id, exc)
+        try:
+            update_agent_message(
+                agent_message_id, body=message, status="failed",
+                props={"provider": "ideogram", "model": chosen_model, "failed": True, "phase": "", "steps": [],
+                       "work": {"duration_ms": int((time.monotonic() - started) * 1000)}})
+            finished({"user_id": user_id, "message_id": agent_message_id, "payload": {"userMessageId": run_id}}, "failed", message)
+        except Exception:  # noqa: BLE001
+            log.exception("ideogram failure bookkeeping failed: %s", run_id)
 
 
 def _mark_done(run_id: str, *, error: str = "", image_id: str = "") -> None:

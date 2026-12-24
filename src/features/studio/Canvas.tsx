@@ -29,7 +29,6 @@ const FilePicker = lazyComponent(() => import('./EntityPickers').then(({ FilePic
 const TaskPicker = lazyComponent(() => import('./EntityPickers').then(({ TaskPicker }) => ({ default: TaskPicker })));
 
 const STATUS_LABEL = { working: 'Рисует', done: 'Готово', failed: 'Ошибка' } as const;
-const EMPTY_MODELS: StudioAgent['models'] = [];
 const NO_EDGES: BoardEdge[] = [];
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const stored = (key: string) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
@@ -41,6 +40,8 @@ export interface RunInput {
   imageRefs: string[];
   parent: StudioImage | null;
   useStyle: boolean;
+  /** Генератор (codex / ideogram) и модель. */
+  agent: string;
   model: string;
   effort: string;
   /** Чат цепочки: следующий вариант продолжает ту же переписку с памятью. */
@@ -50,15 +51,48 @@ export interface RunInput {
 const MAX_BOARD_NODES = 200;
 const MAX_BOARD_EDGES = 400;
 
-interface CanvasDefaults { model: string; effort: string }
+export interface ImageModelOption { id: string; label: string; agent: string; model: string }
+
+/** Все генераторы и их модели одним списком: на доске выбор хранит и провайдера, и модель. */
+function imageModelOptions(agents: StudioAgent[]): ImageModelOption[] {
+  const multi = agents.length > 1;
+  const out: ImageModelOption[] = [];
+  for (const a of agents) {
+    const models = a.models.length ? a.models : (a.model ? [{ id: a.model, label: modelLabel(a.model) || a.model }] : []);
+    for (const m of models) {
+      out.push({
+        id: `${a.id}:${m.id}`, agent: a.id, model: m.id,
+        label: multi ? `${a.label} · ${m.label || modelLabel(m.id) || m.id}` : (m.label || modelLabel(m.id) || m.id),
+      });
+    }
+  }
+  return out;
+}
+
+function agentForNode(node: ModelBoardNode, agents: StudioAgent[]): StudioAgent | null {
+  return agents.find((a) => a.id === node.agent)
+    ?? agents.find((a) => (a.models || []).some((m) => m.id === node.model))
+    ?? agents[0] ?? null;
+}
+
+function modelOptionValue(node: ModelBoardNode, options: ImageModelOption[]): string {
+  const exact = options.find((o) => o.agent === (node.agent || '') && o.model === node.model);
+  if (exact) return exact.id;
+  return options.find((o) => o.model === node.model)?.id || node.model;
+}
+
+interface CanvasDefaults { agent: string; model: string; effort: string }
 
 function defaultsFor(state: StudioState): CanvasDefaults {
-  const agent = state.agents[0];
-  const models = agent?.models ?? [];
+  const options = imageModelOptions(state.agents);
   const savedModel = stored('nst:model');
-  const model = models.some((m) => m.id === savedModel) ? savedModel : (agent?.model || models[0]?.id || '');
+  const picked = options.find((o) => o.id === savedModel) || options.find((o) => o.model === savedModel) || options[0];
   const savedEffort = stored('nst:effort');
-  return { model, effort: ['low', 'medium', 'high'].includes(savedEffort) ? savedEffort : '' };
+  return {
+    agent: picked?.agent || state.agents[0]?.id || '',
+    model: picked?.model || state.agents[0]?.model || '',
+    effort: ['low', 'medium', 'high'].includes(savedEffort) ? savedEffort : '',
+  };
 }
 
 function starterBoard(defaults: CanvasDefaults): StudioBoard {
@@ -67,7 +101,7 @@ function starterBoard(defaults: CanvasDefaults): StudioBoard {
   return {
     nodes: [
       { id: promptId, kind: 'prompt', x: 100, y: 170, text: '' },
-      { id: modelId, kind: 'model', x: 540, y: 210, model: defaults.model, effort: defaults.effort, aspect: '', useStyle: true },
+      { id: modelId, kind: 'model', x: 540, y: 210, model: defaults.model, agent: defaults.agent, effort: defaults.effort, aspect: '', useStyle: true },
     ],
     edges: [{ id: boardId('e'), from: promptId, to: modelId, kind: 'prompt', toPort: 'prompt' }],
     view: { x: 0, y: 0, zoom: 1 },
@@ -94,6 +128,7 @@ function chainNodes(prompt: string, group: StudioRunBlock[], defaults: CanvasDef
   const model: ModelBoardNode = {
     id: boardId('m'), kind: 'model', x: x + 40, y: y + 340,
     runIds: group.map((run) => run.id), activeRunId: latest.id, model: latest.model || defaults.model,
+    agent: latest.agent || defaults.agent,
     effort: latest.effort || defaults.effort, aspect: latest.aspect, useStyle: latest.useStyle,
     refs: latest.refs.filter((r) => r.kindLabel !== 'Изображение').map((r) => r.id),
   };
@@ -244,9 +279,10 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
   const spaceRef = useRef(false);
   /** Скопированные узлы для Ctrl+C/Ctrl+V — живут, пока открыта доска. */
   const clipboard = useRef<BoardNode[]>([]);
-  const models = state.agents[0]?.models ?? EMPTY_MODELS;
-  const agentOnline = Boolean(state.agents[0]?.nodeOnline);
-  const agent = state.agents[0] ?? null;
+  const agents = state.agents;
+  const modelOptions = useMemo(() => imageModelOptions(agents), [agents]);
+  const anyAgentOnline = agents.some((a) => a.nodeOnline);
+  const agent = agents[0] ?? null;
   const defaults = useMemo(() => defaultsFor(state), [state]);
   const imagesById = useMemo(() => new Map(state.images.map((image) => [image.id, image])), [state.images]);
   const runsById = useMemo(() => new Map(runs.map((run) => [run.id, run])), [runs]);
@@ -912,7 +948,9 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     if (error) { showToast(error, 'info'); return; }
     if (missingInput) { showToast('Сначала дождитесь входного изображения или отключите его', 'info'); return; }
     if (!prompt) { showToast('Подключите промпт: потяните связь от узла «Промпт»', 'info'); return; }
-    if (!agentOnline) { showToast('Нода не на связи — проверьте «Настройки → Ядро»', 'error'); return; }
+    const nodeAgent = agentForNode(node, agents);
+    if (!nodeAgent) { showToast('Нет генератора картинок — подключите GPT или Ideogram в «Настройки → Ядро»', 'error'); return; }
+    if (!nodeAgent.nodeOnline) { showToast(nodeAgent.id === 'codex' ? 'Нода не на связи — проверьте «Настройки → Ядро»' : 'Генератор недоступен — проверьте «Настройки → Ядро»', 'error'); return; }
     if (starting.has(node.id) || chainOf(node).some((run) => run.status === 'working')) return;
     const editImage = node.editParentId ? imagesById.get(node.editParentId) : undefined;
     const original = node.editParentId && chainOf(node).find((run) => run.image?.id === node.editParentId)?.image;
@@ -929,7 +967,7 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
     try {
       const run = await startRun({
         prompt: finalPrompt, aspect: node.aspect, refs: node.refs ?? [], imageRefs, parent, useStyle: true,
-        model: node.model, effort: node.effort, threadId: chainThread,
+        agent: nodeAgent.id, model: node.model, effort: node.effort, threadId: chainThread,
       });
       mutate((b) => ({
         ...b,
@@ -1299,10 +1337,12 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
             const sourceRun = source.kind === 'model' ? activeOf(source) : undefined;
             return { edge, image: sourceRun?.image ?? undefined };
           });
+          const nodeAgent = agentForNode(node, agents);
+          const modelValue = modelOptionValue(node, modelOptions);
           return (
             <ModelNodeView key={node.id} node={node} selected={isNodeSelected(node.id)} actions={actions}
               run={run} chainRuns={chain} promptNode={promptNode} inputs={inputs} refCount={node.refs?.length ?? 0}
-              starting={starting.has(node.id)} agentOnline={agentOnline} models={models} />
+              starting={starting.has(node.id)} agentOnline={Boolean(nodeAgent?.nodeOnline)} models={modelOptions} modelValue={modelValue} />
           );
         })}
       </div>
@@ -1460,7 +1500,7 @@ export function StudioCanvas({ listMode, state, runs, startRun, refineSeed, onRe
           }}>{recovering ? 'Сохраняю…' : 'Сохранить копию'}</button>
         </div>
       ) : loaded && usingCachedBoard && saveStatus !== 'saved' && <div className="nst-canvas-note" role="status">Открыта локальная копия доски</div>}
-      {loaded && saveStatus !== 'conflict' && !usingCachedBoard && !agentOnline && <div className="nst-canvas-note" role="status">{agent ? 'Агент не на связи. Проверьте «Настройки → Ядро».' : 'Для генерации подключите GPT в «Настройки → Ядро».'}</div>}
+      {loaded && saveStatus !== 'conflict' && !usingCachedBoard && !anyAgentOnline && <div className="nst-canvas-note" role="status">{agent ? 'Генератор картинок не на связи. Проверьте «Настройки → Ядро».' : 'Для генерации подключите GPT или Ideogram в «Настройки → Ядро».'}</div>}
     </div>
   );
 }

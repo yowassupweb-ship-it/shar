@@ -242,3 +242,49 @@ def test_edit_own_photo_with_marks_bridge(users, core_user, fake_agent, monkeypa
     assert row["marks"] and "небо ярче" in row["marksText"] and row["studioUrl"] == f"/studio?image={photo['id']}"
     placed = apps.studio_mark(access, {"image_id": photo["id"], "marks": [{"x": 0.5, "y": 0.5, "note": "здесь поправлю"}]})
     assert placed["marks"][0]["n"] == 1 and "здесь поправлю" in placed["marksText"]
+
+
+def test_ideogram_key_and_direct_studio_generation(users, core_user, monkeypatch):
+    """Ideogram: один ключ — один аккаунт; проверяем ключ, шифруем, в чат не отдаём, а в Студии рисуем напрямую."""
+    from app.modules.core_agents import ideogram
+
+    anna = users.ids["anna"]
+    verified = []
+    monkeypatch.setattr(ideogram, "verify_key", lambda key: verified.append(key))
+    try:
+        r = core_user.put("/api/core/accounts/ideogram", json={"key": "idg-test-key-123456"})
+        assert r.status_code == 200, r.text
+        acc = next(a for a in r.json()["accounts"] if a["provider"] == "ideogram")
+        assert acc["state"] == "ready" and acc["how"] == "key" and acc["model"] == "ideogram-4-6"
+        assert verified == ["idg-test-key-123456"]
+        row = db.conn.fetch_one("SELECT secret_enc FROM core_accounts WHERE user_id = %s AND provider = 'ideogram'", (anna,))
+        assert row["secret_enc"] and "idg-test-key" not in row["secret_enc"]
+
+        # В чате «Ядра» Ideogram не предлагается (он не умеет текст), а в «Студии» — есть.
+        assert all(a["id"] != "ideogram" for a in core_user.get("/api/core/catalog").json()["agents"])
+        studio = core_user.get("/api/studio").json()
+        assert any(a["id"] == "ideogram" and a["nodeOnline"] for a in studio["agents"])
+
+        launched = {}
+        monkeypatch.setattr(S, "_launch_ideogram", lambda params: launched.update(params))
+        made = core_user.post("/api/studio/generate", json={"prompt": "Постер", "agent": "ideogram:ideogram-4-6", "aspect": "16:9"})
+        assert made.status_code == 200, made.text
+        got = made.json()
+        assert got["agent"] == "Ideogram" and got["model"] == "ideogram-4-6" and got["agentMessageId"]
+        assert launched["prompt"] == "Постер" and launched["aspect"] == "16:9" and launched["model"] == "ideogram-4-6"
+        assert launched["sources"] == []
+
+        drawn = {}
+        def fake_generate(key, model, prompt, **kwargs):
+            drawn.update({"key": key, "model": model, "prompt": prompt, **kwargs})
+            return _png()
+        monkeypatch.setattr(ideogram, "generate", fake_generate)
+        S._ideogram_run(**launched)
+        assert drawn["key"] == "idg-test-key-123456" and drawn["has_parent"] is False
+        run = next(r for r in core_user.get("/api/studio/runs").json()["runs"] if r["id"] == got["runId"])
+        assert run["status"] == "done" and run["agent"] == "ideogram" and run["image"]
+        assert run["image"]["source"] == "studio" and run["image"]["model"] == "ideogram-4-6"
+        assert run["image"]["prompt"] == "Постер" and run["image"]["aspect"] == "16:9"
+        assert run["agentMessage"] and run["agentMessage"]["status"] == "done"
+    finally:
+        db.conn.execute_query("DELETE FROM core_accounts WHERE user_id = %s AND provider = 'ideogram'", (anna,))

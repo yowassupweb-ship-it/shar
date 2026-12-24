@@ -38,6 +38,8 @@ export interface ModelBoardNode extends BoardNodeBase {
   /** Следующая генерация — правка этой картинки (версия цепочки). */
   editParentId?: string;
   model: string;
+  /** Генератор (codex / ideogram), если на доске доступно несколько. */
+  agent?: string;
   effort: string;
   aspect: string;
   useStyle: boolean;
@@ -159,7 +161,7 @@ export function normalizeBoard(raw: unknown): StudioBoard {
       nodes.push({
         ...base, kind, runId: legacy || undefined, runIds, activeRunId: runIds.includes(active) ? active : runIds[runIds.length - 1],
         editParentId: text(n.editParentId, 64) || undefined,
-        model: text(n.model, 80), effort: text(n.effort, 10),
+        model: text(n.model, 80), agent: text(n.agent, 40) || undefined, effort: text(n.effort, 10),
         aspect: text(n.aspect, 8), useStyle: Boolean(n.useStyle), title: text(n.title, 120) || undefined,
         prompt: text(n.prompt, 4000) || undefined,
         refs: Array.isArray(n.refs) ? n.refs.map((id) => text(id, 64)).filter(Boolean).slice(0, 6) : [],

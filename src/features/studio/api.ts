@@ -49,7 +49,7 @@ export interface StudioInsights {
   rated: number;
 }
 
-/** Агент «Ядра», который рисует картинки: сейчас это GPT — встроенным генератором изображений. */
+/** Генератор картинок: GPT — встроенным генератором, Ideogram — по своему API. */
 export interface StudioAgent { id: string; label: string; model: string; models: Array<{ id: string; label: string }>; nodeOnline: boolean; how: string }
 
 /** Запуск, который ещё рисуется (агент работает в чате «Ядра» «Студия: картинки»). */
@@ -166,8 +166,8 @@ export const studioApi = {
     call<StudioBoardMeta>(`/api/studio/boards/${encodeURIComponent(id)}`, 'PATCH', { title }),
   deleteBoard: (id: string) =>
     call<{ ok: boolean; activeId: string }>(`/api/studio/boards/${encodeURIComponent(id)}`, 'DELETE'),
-  /** Поручить картинку агенту. Ответ сразу — runId; картинка придёт событием studio_ready, когда агент закончит.
-   *  agent — «codex» или «codex:<модель>»: модель — из того же списка, что в композере «Ядра». effort — low/medium/high. */
+  /** Поручить картинку генератору. Ответ сразу — runId; картинка придёт событием studio_ready, когда агент закончит.
+   *  agent — «codex» / «ideogram» или «<id>:<модель>». effort — low/medium/high. */
   generate: (body: { prompt: string; agent: string; aspect: string; refs: string[]; imageRefs?: string[]; parentId?: string; useStyle: boolean; effort?: string; threadId?: string }) =>
     call<{ runId: string; agent: string; model: string; effort: string; agentMessageId: string; threadId: string }>('/api/studio/generate', 'POST', body),
   /** Своё фото для правки: файл, загруженный в Шар, становится картинкой галереи. */

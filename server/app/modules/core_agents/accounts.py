@@ -2,6 +2,7 @@
 
   GET    /api/core/accounts                       мои подключения, есть ли нода на связи, расход за 30 дней
   PUT    /api/core/accounts/gemini                {key} — ключ Google Cloud / AI Studio: проверяем у Google и сохраняем
+  PUT    /api/core/accounts/ideogram              {key} — ключ Ideogram API: проверяем dry_run и сохраняем (рисует в «Студии»)
   PATCH  /api/core/accounts/{provider}            {model} — модель по умолчанию
   POST   /api/core/accounts/{provider}/login      войти в подписку (claude, codex, kimi): нода запускает вход в CLI
   POST   /api/core/accounts/{provider}/login/code {code} — код со страницы входа (Claude просит вставить его обратно)
@@ -25,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from app.core.db import db
 from app.core.security import Identity, current_identity
-from app.modules.core_agents import permissions, store
+from app.modules.core_agents import ideogram, permissions, store
 
 router = APIRouter()
 log = logging.getLogger("shar.core.agents")
@@ -84,10 +85,10 @@ def list_accounts(me: Identity = Depends(current_identity)):
     return _overview(me)
 
 
-# ── ключ по API: Gemini и DeepSeek ──────────────────────────────────────────
+# ── ключ по API: Gemini, DeepSeek и Ideogram ────────────────────────────────
 
 class KeyBody(BaseModel):
-    key: str = Field(min_length=20, max_length=200)
+    key: str = Field(min_length=8, max_length=200)
 
 
 def _gemini_models(key: str) -> list[dict]:
@@ -181,6 +182,28 @@ def put_deepseek(body: KeyBody, me: Identity = Depends(current_identity)):
     model = current.get("model") if any(m["id"] == current.get("model") for m in models) else models[0]["id"]
     store.save_account(me.user_id, "deepseek", state="ready", secret_enc=sealed, models=models, model=model, account=f"ключ …{key[-4:]}", error="")
     push_account(me.user_id, "deepseek")
+    return _overview(me)
+
+
+@router.put("/api/core/accounts/ideogram")
+def put_ideogram(body: KeyBody, me: Identity = Depends(current_identity)):
+    """Ключ Ideogram: один ключ — одна учётная запись, как у остальных провайдеров. Рисует только в «Студии»."""
+    _guard(me)
+    key = body.key.strip()
+    try:
+        ideogram.verify_key(key)
+    except ideogram.IdeogramError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    try:
+        sealed = store.seal(key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    models = list(ideogram.MODELS)
+    current = store.account(me.user_id, "ideogram")
+    model = current.get("model") if any(m["id"] == current.get("model") for m in models) else ideogram.DEFAULT_MODEL
+    store.save_account(me.user_id, "ideogram", state="ready", secret_enc=sealed, models=models, model=model,
+                       account=f"ключ …{key[-4:]}", error="")
+    push_account(me.user_id, "ideogram")
     return _overview(me)
 
 

@@ -195,8 +195,10 @@ export default function StudioScreen() {
 
   const startRun = useCallback(async (input: RunInput): Promise<StudioRunBlock> => {
     if (!state) throw new Error('Студия ещё загружается');
-    const agent = state.agents[0];
-    if (!agent) throw new Error('Рисует агент «Ядра» по подписке: подключите GPT в настройках «Ядра»');
+    const agent = state.agents.find((a) => a.id === input.agent)
+      ?? state.agents.find((a) => (a.models || []).some((m) => m.id === input.model))
+      ?? state.agents[0];
+    if (!agent) throw new Error('Рисует агент «Ядра» по подписке: подключите GPT или Ideogram в настройках «Ядра»');
     const worker = input.model ? `${agent.id}:${input.model}` : agent.id;
     const got = await studioApi.generate({
       prompt: input.prompt, agent: worker, aspect: input.aspect, refs: input.refs, imageRefs: input.imageRefs,
@@ -384,8 +386,8 @@ export default function StudioScreen() {
             <div className="nst-sections-inner">
               {!state.agents.length && (
                 <p className="nst-banner" role="status">
-                  Рисует агент «Ядра» по вашей подписке — GPT встроенным генератором картинок.
-                  Подключите GPT: Настройки → Ядро. Без него студия хранит галерею и референсы, но рисовать не сможет.
+                  Рисуют генераторы картинок: GPT — встроенным генератором, Ideogram — по своему API.
+                  Подключите GPT или Ideogram: Настройки → Ядро. Без них студия хранит галерею и референсы, но рисовать не сможет.
                 </p>
               )}
               {tab === 'gallery' && <GalleryTab state={state} onOpen={setOpen} />}

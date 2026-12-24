@@ -20,12 +20,13 @@ import type { StudioImage, StudioMark, StudioRunBlock } from './api';
 const ASPECT_LABEL: Record<string, string> = { '': 'Авто', '1:1': '1:1', '4:5': '4:5', '3:4': '3:4', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
 
 /** Семейство выбранной модели — для фирменного знака в шапке блока. */
-function modelBrand(model: string): '' | 'gemini' | 'claude' | 'codex' | 'kimi' | 'deepseek' {
+function modelBrand(model: string): '' | 'gemini' | 'claude' | 'codex' | 'kimi' | 'deepseek' | 'ideogram' {
   const id = model.toLowerCase();
   if (id.includes('claude')) return 'claude';
   if (id.includes('gemini')) return 'gemini';
   if (id.includes('kimi') || id.includes('moonshot')) return 'kimi';
   if (id.includes('deepseek')) return 'deepseek';
+  if (id.includes('ideogram')) return 'ideogram';
   if (/(^|[:/\s])(gpt|codex|o[134])([-.:/\s]|$)/.test(id)) return 'codex';
   return '';
 }
@@ -251,14 +252,15 @@ export const ImageNodeView = memo(function ImageNodeView({ node, image, selected
 
 // ── Модель / генерация ──────────────────────────────────────────────────────
 
-export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns, promptNode, inputs, selected, actions, agentOnline, models, starting, refCount }: CommonNodeProps & {
+export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns, promptNode, inputs, selected, actions, agentOnline, models, modelValue, starting, refCount }: CommonNodeProps & {
   node: ModelBoardNode;
   run?: StudioRunBlock;
   chainRuns: StudioRunBlock[];
   promptNode?: PromptBoardNode;
   inputs: Array<{ edge: BoardEdge; image?: StudioImage }>;
   agentOnline: boolean;
-  models: Array<{ id: string; label: string }>;
+  models: Array<{ id: string; label: string; agent?: string; model?: string }>;
+  modelValue?: string;
   starting?: boolean;
   refCount?: number;
 }) {
@@ -275,7 +277,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
   const running = chainRuns.find((r) => r.status === 'working');
   const working = Boolean(running) && running?.id === run?.id;
   const failed = run?.status === 'failed';
-  const effort = useMemo(() => effortOptions('codex'), []);
+  const effort = useMemo(() => effortOptions(node.agent || 'codex'), [node.agent]);
   const issue = promptNode ? resolvePrompt(promptNode.text, promptNode.values).error : 'Сначала подключите промпт';
   const canRun = !issue && agentOnline && inputs.every((input) => input.image);
   const connectedInputs = inputs.filter((input) => input.image);
@@ -297,7 +299,11 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
     <NodeFrame node={node} title={title} icon={brand ? <BrandMark id={brand} size={15} /> : <CoreContour size={15} />} selected={selected} actions={actions}
       titleNode={models.length > 1 ? (
         <span className="nst-node-modelwrap" onPointerDown={(e) => e.stopPropagation()}>
-          <Select className="nst-node-modelsel" label="Модель" value={node.model} onChange={(value) => actions.updateModel(node.id, { model: value })}
+          <Select className="nst-node-modelsel" label="Модель" value={modelValue ?? node.model}
+            onChange={(value) => {
+              const picked = models.find((m) => m.id === value);
+              actions.updateModel(node.id, picked?.agent && picked.model ? { model: picked.model, agent: picked.agent } : { model: value });
+            }}
             groups={[{ options: models.map((m) => ({ value: m.id, label: m.label })) }]} compactMenu />
         </span>
       ) : <span className="nst-node-modelname">{modelLabel(node.model) || title}</span>}
@@ -457,8 +463,8 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
         )}
 
         <div className="nst-node-settings">
-          <span title={effortTitle('codex')}>
-            <Select className="nst-node-picker" label={effortTitle('codex')} value={node.effort} onChange={(value) => actions.updateModel(node.id, { effort: value })}
+          <span title={effortTitle(node.agent || 'codex')}>
+            <Select className="nst-node-picker" label={effortTitle(node.agent || 'codex')} value={node.effort} onChange={(value) => actions.updateModel(node.id, { effort: value })}
               leadingIcon={<EffortIcon size={12} />} placeholder={effort[0].label} groups={[{ options: effort }]} />
           </span>
           <Select className="nst-node-picker" label="Формат" value={node.aspect} onChange={(value) => actions.updateModel(node.id, { aspect: value })}
@@ -521,6 +527,7 @@ export const ModelNodeView = memo(function ModelNodeView({ node, run, chainRuns,
   );
 }, (prev, next) => prev.node === next.node && prev.run === next.run && prev.selected === next.selected
   && prev.actions === next.actions && prev.promptNode === next.promptNode && prev.models === next.models
+  && prev.modelValue === next.modelValue
   && prev.agentOnline === next.agentOnline && prev.starting === next.starting && prev.refCount === next.refCount
   && prev.chainRuns.length === next.chainRuns.length && prev.chainRuns.every((run, i) => run === next.chainRuns[i])
   && prev.inputs.length === next.inputs.length && prev.inputs.every((input, i) => input.edge === next.inputs[i].edge && input.image === next.inputs[i].image));
