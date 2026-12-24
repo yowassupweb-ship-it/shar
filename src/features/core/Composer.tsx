@@ -2,6 +2,9 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import { ArrowUp, CalendarDays, Check, MoreHorizontal, Plus, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
+import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
+import { McpIcon } from '@/shared/ui/McpIcon';
+import { useCompactLayout } from '@/shared/layout/policy';
 import { clearAgentAttached, clearAgentForward, detachFromAgent, useAgentBridge, type AgentAttach, type AgentForward } from '@/shared/core/agentBridge';
 import { navigate } from '@/shared/navigation/navigate';
 import { Menu, MenuItem, type MenuAnchor } from '@/shared/ui/overlay';
@@ -155,6 +158,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const [agentMenu, setAgentMenu] = useState<{ anchor: MenuAnchor; id: string } | null>(null);
   const where = useWhere();
   const attached = useAgentBridge((s) => s.attached);
+  const compact = useCompactLayout();
   const [more, setMore] = useState<MenuAnchor | null>(null);
   const setMode = (mode: string) => {
     useCore.setState((st) => (st.catalog ? { catalog: { ...st.catalog, mode } } : st));
@@ -183,6 +187,18 @@ export const Composer = forwardRef<ComposerHandle, {
     try { if (next) localStorage.setItem(DEFAULT_AGENT_KEY, next); else localStorage.removeItem(DEFAULT_AGENT_KEY); } catch { /* приватное окно — не запомним */ }
   };
   const agent = agents.find((a) => a.id === agentValue.split(':')[0]);
+  // На телефоне все агенты и модели — одной пилюлей в поле ввода (как выбор режима в ChatGPT).
+  const mobileGroups: SelectGroup[] = agents.map((a) => {
+    const models = a.models.length ? a.models : [{ id: '', label: a.model || a.name }];
+    return {
+      label: a.name,
+      options: models.map((m) => ({
+        value: a.models.length > 1 ? `${a.id}:${m.id}` : optionOf(a),
+        label: m.label || m.id || a.name,
+      })),
+    };
+  });
+  const mobileAgentValue = agentValue && mobileGroups.some((g) => g.options.some((o) => o.value === agentValue)) ? agentValue : '';
   const agentSwitch = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const group = agentSwitch.current;
@@ -214,15 +230,28 @@ export const Composer = forwardRef<ComposerHandle, {
   // Другой чат — свой черновик.
   useEffect(() => { setText(readDraft(threadId)); setHistoryPos(-1); setDrafts([]); }, [threadId]);
   useEffect(() => { writeDraft(threadId, text); }, [threadId, text]);
-  // Высота по содержимому (до 200px — дальше прокрутка внутри поля).
+  // Высота по содержимому (до 200px — дальше прокрутка внутри поля). Пересчитываем и при
+  // смене ширины: панель Ядра на телефоне сначала может быть нулевой ширины, и замер давал 200px.
   useLayoutEffect(() => {
     const el = area.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const height = el.scrollHeight;
-    el.style.height = `${Math.min(200, height)}px`;
-    el.style.overflowY = height > 200 ? 'auto' : 'hidden';
-  }, [text]);
+    if (!el) return undefined;
+    const fit = () => {
+      el.style.height = 'auto';
+      const height = el.scrollHeight;
+      el.style.height = `${Math.min(200, height)}px`;
+      el.style.overflowY = height > 200 ? 'auto' : 'hidden';
+    };
+    fit();
+    const host = el.parentElement;
+    let width = host?.clientWidth ?? 0;
+    const observer = host ? new ResizeObserver(() => {
+      if (host.clientWidth === width) return;
+      width = host.clientWidth;
+      fit();
+    }) : null;
+    if (host && observer) observer.observe(host);
+    return () => observer?.disconnect();
+  }, [text, threadId]);
   useEffect(() => { if (replyTo) area.current?.focus(); }, [replyTo]);
 
   async function upload(draft: Draft) {
@@ -267,6 +296,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const uploading = drafts.some((d) => !d.key && !d.error);
   const ready = drafts.filter((d) => d.key);
   const canSend = (text.trim() || ready.length || forwarded.length || attached.length) && !uploading;
+  const idle = !text && !drafts.length && !replyTo && !forwarded.length && !more && !customOpen;
 
   async function submit(override?: string) {
     const body = (override ?? text).trim() || (attached.length ? 'Посмотри приложенные материалы.' : '');
@@ -332,7 +362,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const noAgents = !agents.length;
   const toggleWhere = (key: string) => setStruck((cur) => { const next = new Set(cur); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   return (
-    <div className="ncore-composer">
+    <div className="ncore-composer" data-idle={idle || undefined}>
       <WhereChips items={where} attached={attached} struck={struck} onToggle={toggleWhere} />
       {forwarded.length > 0 && <ForwardCard items={forwarded} />}
       {suggestions.length > 0 && (
@@ -349,7 +379,7 @@ export const Composer = forwardRef<ComposerHandle, {
         </div>
       )}
       {/* Одна рамка: что прикладываем, текст и панель — скрепка, кто отвечает, модель, усилие, отправка. */}
-      <form className="ncore-box" data-ready={Boolean(canSend) || undefined} aria-busy={uploading}
+      <form className="ncore-box" data-ready={Boolean(canSend) || undefined} data-idle={idle || undefined} aria-busy={uploading}
         onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {replyTo && (
           <div className="ncore-reply-bar">
@@ -376,7 +406,7 @@ export const Composer = forwardRef<ComposerHandle, {
           className="ncore-input"
           value={text}
           rows={1}
-          placeholder={noAgents ? 'Сообщение сохранится в чате — агент ещё не подключён' : `Спросите ${agent?.name || 'агента'}…`}
+          placeholder={noAgents ? 'Сообщение сохранится в чате — агент ещё не подключён' : compact ? 'Спросите что угодно' : `Спросите ${agent?.name || 'агента'}…`}
           aria-label="Сообщение"
           aria-autocomplete="list"
           aria-controls={current ? commandListId : undefined}
@@ -398,6 +428,12 @@ export const Composer = forwardRef<ComposerHandle, {
             <Plus size={19} />
           </button>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          {!!agents.length && (
+            <span className="ncore-mobile-agent">
+              <Select className="ncore-picker ncore-mobile-picker" leadingIcon={agent ? <BrandMark id={agent.id} size={15} /> : undefined}
+                label="Кто отвечает" value={mobileAgentValue} compactMenu onChange={(v) => setPicked(v)} groups={mobileGroups} />
+            </span>
+          )}
           {agent?.id === 'kimi' && (
             <button type="button" className="ncore-tool ncore-plan" aria-pressed={plan} onClick={() => setPlan((v) => !v)}
               title="План-режим: Kimi только изучит задачу и предложит план — выполнять или нет, решаете вы">
@@ -447,6 +483,9 @@ export const Composer = forwardRef<ComposerHandle, {
               </>)}
               <div className="nx-menu-sep" />
               <MenuItem icon={<Plug size={15} />} onSelect={() => { setMore(null); navigate(`${paths.settings}?section=core`); }}>Подключить агента</MenuItem>
+              <div className="nx-menu-sep" />
+              <MenuItem icon={<SectionGlyph id="files" size={15} />} onSelect={() => { setMore(null); navigate(paths.files); }}>Файлы</MenuItem>
+              <MenuItem icon={<McpIcon size={15} />} onSelect={() => { setMore(null); navigate(`${paths.settings}?section=mcp`); }}>Плагины</MenuItem>
             </Menu>
           )}
           <button type="submit" className="ncore-send" disabled={!canSend} onMouseDown={(e) => e.preventDefault()}
@@ -487,10 +526,10 @@ export const Composer = forwardRef<ComposerHandle, {
         )}
         <span className="ncore-under-space" />
         <button type="button" className="ncore-under-btn" onClick={() => navigate(paths.files)} title="Открыть «Файлы»">
-          <Folder size={14} aria-hidden="true" /><span>Файлы</span>
+          <SectionGlyph id="files" size={14} className="ncore-under-svg" /><span>Файлы</span>
         </button>
         <button type="button" className="ncore-under-btn" onClick={() => navigate(`${paths.settings}?section=mcp`)} title="Плагины: MCP-серверы и подключения агента">
-          <Plug size={14} aria-hidden="true" /><span>Плагины</span>
+          <McpIcon size={14} /><span>Плагины</span>
         </button>
       </div>
       {agentMenu && (

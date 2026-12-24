@@ -306,8 +306,12 @@
 
 @media (max-width: 759.98px) {
   .nx-core-panel {
-    position: fixed;
+    /* Панель — ребёнок корня .nx: absolute (а не fixed к окну) держит её в видимой
+       области над клавиатурой, когда viewport.ts сжимает корень. */
+    position: absolute;
     inset: 0;
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
     z-index: 70;
     width: auto;
     border: 0;
@@ -317,6 +321,8 @@
   }
   .nx-core-panel[data-open] { width: auto; transform: none; visibility: visible; transition: transform var(--duration-base) var(--ease-out); }
   .nx-core-panel-inner { inset: 0; width: auto; padding-bottom: var(--nx-safe-bottom); }
+  /* iPhone-приложение: корень не сжимаем (страницу двигает Safari), поле ввода уходит к самому низу. */
+  .nx[data-kb-native][data-kb="open"] .nx-core-panel-inner { padding-bottom: 0; }
   .nx-core-sash { display: none; }
   /* На телефоне клавиатуры нет, а в капсуле места мало: агент — плиткой «Ядро» в «Ещё». */
   .nx-agent-btn { display: none; }

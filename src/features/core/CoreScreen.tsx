@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowDown, ArrowUpRight, ChevronDown, ChevronLeft, Hourglass, Lock, Maximize2, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react';
 import { SearchIcon } from '@/shared/ui/SearchIcon';
 import { CoreContour } from '@/shared/ui/CoreIcon';
-import { ForwardSheet, insertIntoOpenChat } from '@/features/chat';
+import { ForwardSheet, insertIntoOpenChat, useChatStore } from '@/features/chat';
 import { attachToAgent, isHiddenFromAgent, useAgentBridge } from '@/shared/core/agentBridge';
 import { realtime } from '@/shared/realtime/realtime';
 import { links, paths } from '@/shared/navigation/routes';
@@ -251,6 +251,11 @@ const HELP = [
 
 function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: { threadId: string | null; target: PanelTarget | null; onSelect: (id: string | null) => void; narrow: boolean; onList: () => void; onExpand?: () => void }) {
   const catalog = useCore((s) => s.catalog);
+  const meName = useChatStore((s) => (s.me?.name || s.me?.username || '').trim());
+  const firstName = meName.split(/\s+/)[0] || '';
+  const hour = new Date().getHours();
+  const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
+  const greeting = firstName ? `${hello}, ${firstName}` : hello;
   // Лимиты подписок обновляются сами, пока Ядро открыто: раз в 5 минут спрашиваем Claude, GPT и Kimi их же запросом
   // /usage (нода, без траты лимита). Ответ приходит событием core_account — шапка перерисуется сама.
   const limitAgentsKey = (catalog?.agents ?? []).filter((a) => a.online && LIMIT_PROVIDERS.includes(a.id as ProviderId)).map((a) => a.id).join(',');
@@ -632,16 +637,20 @@ function Conversation({ threadId, target, onSelect, narrow, onList, onExpand }: 
           {(!threadId || (log?.loaded && !messages.length)) && (
             <div className="ncore-empty">
               <span className="ncore-empty-mark" aria-hidden="true"><CoreContour size={34} /></span>
-              <h2>{threadId ? 'Начните разговор' : 'С чего начнём?'}</h2>
+              <h2 className="ncore-empty-title">{threadId ? 'Начните разговор' : 'С чего начнём?'}</h2>
+              <h2 className="ncore-mobile-greeting">
+                <span>{threadId ? 'Начните разговор' : greeting}</span>
+                {!threadId && <span>Чем я могу помочь?</span>}
+              </h2>
               {catalog?.agents.length ? (
                 <>
-                  <p>Агенты могут работать с вашими документами, таблицами, задачами и файлами. Выберите тему или напишите свой запрос.</p>
+                  <p className="ncore-empty-hint">Агенты могут работать с вашими документами, таблицами, задачами и файлами. Выберите тему или напишите свой запрос.</p>
                   <div className="ncore-starters">
                     {STARTERS.map((s) => <button key={s} type="button" className="ncore-starter" onClick={() => composer.current?.sendText(s)}><span>{s}</span><ArrowUpRight size={16} aria-hidden="true" /></button>)}
                   </div>
                 </>
               ) : (
-                <p>Подключите своего агента — Gemini по ключу Google или Claude и GPT вашей подпиской — в <a href={`${paths.settings}?section=core`}>Настройки → Ядро</a>. Пока сообщения сохраняются здесь.</p>
+                <p className="ncore-empty-connect">Подключите своего агента — Gemini по ключу Google или Claude и GPT вашей подпиской — в <a href={`${paths.settings}?section=core`}>Настройки → Ядро</a>. Пока сообщения сохраняются здесь.</p>
               )}
             </div>
           )}
