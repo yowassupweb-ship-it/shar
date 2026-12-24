@@ -102,6 +102,13 @@ docker compose -f /opt/shar-next/compose.live.yaml --project-directory /opt/shar
 
 ### Разовые шаги
 
+**Ограничения загрузки видео (24.12.2026).** В коде и шаблонах лимит размера снят (`client_max_body_size 0`,
+`SHAR_MAX_UPLOAD_BYTES=0`, потоковая загрузка `/api/upload/raw`). Системный nginx прода (`/etc/nginx/sites-enabled/default`)
+всё ещё ограничивает тело 2 ГБ и загрузку 10 минутами. При первом выпуске с этими изменениями заменить в блоке `server`
+на 443: `client_max_body_size 2048m;` → `client_max_body_size 0;`, а в `location /api/upload` —
+`proxy_read_timeout 600s;` и `proxy_send_timeout 600s;` → `86400s;`; затем `nginx -t && systemctl reload nginx`.
+Бэкап конфигурации — в `/root/backups`.
+
 После выкладки, где таблицам «Офиса» впервые стал считаться текст для поиска (27.10.2026), один раз пересчитать его
 у уже сохранённых таблиц, иначе старые таблицы по ячейкам не найдутся:
 
