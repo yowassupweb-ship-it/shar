@@ -229,10 +229,25 @@ export function applyOp(book: Book, styles: Styles, op: LiveOp): boolean {
           const ri = Number(r); const ci = Number(c);
           if (!next) { if (sheet.cellData[ri]) delete sheet.cellData[ri][ci]; continue; }
           const cell: Record<string, unknown> = { ...(sheet.cellData[ri]?.[ci] || {}) };
+          // sm — чужая частичная правка оформления (агент красит ячейку): сливаем свойства с текущим стилем,
+          // чтобы заливка не стирала шрифт, границы и формат. Свои правки (restyle) по-прежнему заменяют стиль целиком.
+          const stylePatch = Boolean((next as Record<string, unknown>).sm);
           for (const k of FIELDS) {
             if (!(k in next)) continue;
             let val = (next as Record<string, unknown>)[k];
-            if (k === 's' && val && typeof val === 'object') val = styles.ensure(val as Style);
+            if (k === 's' && val && typeof val === 'object') {
+              if (stylePatch) {
+                const merged: Record<string, unknown> = { ...(styleOf(book, cell as Cell) || {}) };
+                for (const [sk, sv] of Object.entries(val as Record<string, unknown>)) {
+                  if (sk === 'bg' || sk === 'cl') {
+                    const rgb = (sv as { rgb?: unknown } | null)?.rgb;
+                    if (rgb === null || rgb === undefined) delete merged[sk]; else merged[sk] = sv;
+                  } else if (sv === null || sv === undefined) delete merged[sk]; else merged[sk] = sv;
+                }
+                val = merged;
+              }
+              val = styles.ensure(val as Style);
+            }
             if (val === null || val === undefined) delete cell[k]; else cell[k] = val;
           }
           if (!Object.keys(cell).length) { if (sheet.cellData[ri]) delete sheet.cellData[ri][ci]; continue; }

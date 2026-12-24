@@ -230,6 +230,7 @@ SYSTEM = """Вы — личный агент сотрудника в Шаре (�
   (sheet, range, max_rows, max_cols, max_chars), у file_read — nextOffset/nextLine (offset, max_chars, from_line/to_line).
   Первая страница — не вся таблица: если hasMore=true, читайте следующую, пока не соберёте все нужные строки.
   Таблицу наполняйте пачками через update_table (operations, cells, append_rows до тысяч строк), файл-таблицу — file_edit.
+  Заливка ячеек цветом (настоящий фон, не эмодзи): bg у ячейки или fills:[{range, bg}] в update_table/create_table; файл xlsx — file_edit с bg/fills; read_item отдаёт заливку в fills.
   Работать можно долго: не бросайте задачу на середине из-за объёма — идите страницами и сохраняйте промежуточный результат.
 - Режим разрешений человека: {mode}. Где нужно его согласие, сервер не выполнит инструмент без approval_id — тогда
   вызовите request_permission с конкретным планом (tools — список, если нужно несколько инструментов), коротко скажите,

@@ -217,10 +217,23 @@ def docx_append(data: bytes, text: str) -> bytes:
 
 # ── xlsx ──────────────────────────────────────────────────────────────────────
 
-def xlsx_edit(data: bytes, cells: list[dict[str, Any]], append_rows: list[dict[str, Any]]) -> tuple[bytes, int]:
-    """Записать значения в ячейки и/или дописать строки. Формулы — строкой с «=». Диаграммы и картинки книги openpyxl не сохраняет."""
+def _last_value_row(sheet: Any) -> int:
+    """Последняя строка со значением (как в mcp/tools: оформленные пустые строки не считаются)."""
+    for row in range(sheet.max_row, 0, -1):
+        if any(cell.value not in (None, "") for cell in sheet[row]):
+            return row
+    return 0
+
+
+def xlsx_edit(data: bytes, cells: list[dict[str, Any]], append_rows: list[dict[str, Any]],
+              fills: list[dict[str, Any]] | None = None) -> tuple[bytes, int]:
+    """Записать значения и/или заливку в ячейки, дописать строки, покрасить диапазоны. Формулы — строкой с «=».
+    Ячейка без value (только bg) сохраняет текст. Диаграммы и картинки книги openpyxl не сохраняет."""
     import openpyxl
+    from openpyxl.utils import get_column_letter
     from openpyxl.utils.cell import coordinate_from_string
+
+    from app.modules.mcp import xlsxstyle
 
     book = openpyxl.load_workbook(io.BytesIO(data))
 
@@ -238,13 +251,54 @@ def xlsx_edit(data: bytes, cells: list[dict[str, Any]], append_rows: list[dict[s
             coordinate_from_string(ref)
         except Exception as exc:  # noqa: BLE001 — openpyxl бросает разные исключения на кривой адрес
             raise _err(f"Адрес ячейки «{ref}» не читается: нужен вид B2") from exc
-        sheet_of(cell.get("sheet"))[ref] = cell.get("value")
-        changed += 1
+        target = sheet_of(cell.get("sheet"))[ref]
+        touched = False
+        if "value" in cell:
+            target.value = cell.get("value")
+            touched = True
+        try:
+            has_bg, bg = xlsxstyle.cell_bg(cell)
+        except xlsxstyle.FillError as exc:
+            raise _err(str(exc)) from None
+        if has_bg:
+            xlsxstyle.paint(target, bg)
+            touched = True
+        if touched:
+            changed += 1
     for chunk in append_rows:
         sheet = sheet_of(chunk.get("sheet"))
+        start = _last_value_row(sheet)
         for row in chunk.get("rows") or []:
-            sheet.append(list(row))
+            if not isinstance(row, (list, tuple)):
+                raise _err("Строка append_rows — список значений ячеек")
+            for c, raw in enumerate(row, start=1):
+                ref = f"{get_column_letter(c)}{start + 1}"
+                if xlsxstyle.category(raw) == "cell":
+                    target = sheet[ref]
+                    if "value" in raw:
+                        target.value = raw.get("value")
+                    try:
+                        has_bg, bg = xlsxstyle.cell_bg(raw)
+                    except xlsxstyle.FillError as exc:
+                        raise _err(str(exc)) from None
+                    if has_bg:
+                        xlsxstyle.paint(target, bg)
+                else:
+                    sheet[ref] = raw
+            start += 1
             changed += 1
+    for item in fills or []:
+        if not isinstance(item, dict) or "range" not in item:
+            raise _err("Элемент fills — объект {sheet, range, bg}")
+        if not any(k in item for k in ("bg", "fill", "color")):
+            raise _err("В элементе fills укажите цвет заливки bg, например #FFF2CC")
+        raw = item["bg"] if "bg" in item else item["fill"] if "fill" in item else item["color"]
+        try:
+            ref = xlsxstyle.range_ref(item["range"])
+            bg = xlsxstyle.color(raw)
+            changed += xlsxstyle.apply_fills(sheet_of(item.get("sheet")), [(ref, bg)])
+        except xlsxstyle.FillError as exc:
+            raise _err(str(exc)) from None
     out = io.BytesIO()
     book.save(out)
     return out.getvalue(), changed

@@ -226,7 +226,7 @@ def _edit_way(name: str, data: bytes | None = None) -> dict[str, Any]:
     if ext == ".pptx":
         return {"editable": True, "editWith": "file_edit: replace (текст внутри блока слайда, оформление сохраняется)"}
     if ext == ".xlsx":
-        return {"editable": True, "editWith": "file_edit: mode=cells (cells: sheet, ref, value) и append_rows; диаграммы и картинки книги не сохраняются"}
+        return {"editable": True, "editWith": "file_edit: mode=cells (cells: sheet, ref, value, bg; fills: sheet, range, bg — настоящая заливка) и append_rows; диаграммы и картинки книги не сохраняются"}
     if ext == ".pdf" or ext in IMAGE_EXT or ext in {".zip", ".rar", ".7z", ".mp3", ".mp4", ".mov"}:
         return {"editable": False, "editWith": "правке на месте не поддаётся: соберите новый файл и положите file_write с id + base64"}
     if data is not None and not fileformats.looks_textual(name, data):
@@ -397,8 +397,9 @@ def _edited(row: dict[str, Any], data: bytes, args: dict[str, Any]) -> tuple[byt
     default_all = bool(args.get("replace_all"))
     if ext == ".xlsx":
         if mode != "cells":
-            raise _err("В xlsx правятся ячейки: mode=cells, cells=[{sheet, ref, value}] и/или append_rows=[{sheet, rows}]")
-        out, count = fileformats.xlsx_edit(data, list(args.get("cells") or []), list(args.get("append_rows") or []))
+            raise _err("В xlsx правятся ячейки: mode=cells, cells=[{sheet, ref, value, bg}] и/или append_rows=[{sheet, rows}], fills=[{sheet, range, bg}]")
+        out, count = fileformats.xlsx_edit(data, list(args.get("cells") or []), list(args.get("append_rows") or []),
+                                          list(args.get("fills") or []))
         return out, {"changed": count}
     if ext in (".docx", ".pptx"):
         if mode == "append" and ext == ".docx":
@@ -528,14 +529,15 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "file_edit", "app": "files", "handler": file_edit, "level": "edit",
      "description": "Править файл на месте, не трогая остальное. Текст и код: mode=replace (old_text/new_text или до 50 replacements; допускает переносы строк, "
                     "кодировка и CRLF сохраняются, пробелы/тире/кавычки-двойники учитываются), mode=lines (start_line, end_line, text; end_line=start_line-1 вставляет перед строкой), "
-                    f"mode=append (text). docx и pptx: replace внутри абзаца с сохранением оформления; docx ещё append (абзацы). xlsx: cells=[{{sheet, ref, value}}] (до {MAX_XLSX_CELLS} за вызов) и append_rows=[{{sheet, rows}}]. "
+                    f"mode=append (text). docx и pptx: replace внутри абзаца с сохранением оформления; docx ещё append (абзацы). xlsx: cells=[{{sheet, ref, value, bg}}] (до {MAX_XLSX_CELLS} за вызов; bg — настоящая заливка #RRGGBB или имя, без value меняет только заливку), append_rows=[{{sheet, rows}}] и/или fills=[{{sheet, range, bg}}] (диапазон, например A1:D1; none снимает заливку). "
                     "Нужен base_updated_at из file_read; dry_run покажет diff без записи. Права: владелец или редактор файла/папки. Откат — file_versions.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "base_updated_at": {"type": "string"},
                                                      "mode": {"type": "string", "enum": ["replace", "lines", "append", "cells"]}, "text": {"type": "string"},
                                                      "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"},
                                                      "replacements": {"type": "array", "maxItems": 50, "items": {"type": "object", "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}, "required": ["old_text", "new_text"]}},
                                                      "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 0},
-                                                     "cells": {"type": "array", "maxItems": MAX_XLSX_CELLS, "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "ref": {"type": "string"}, "value": {}}, "required": ["ref"]}},
+                                                     "cells": {"type": "array", "maxItems": MAX_XLSX_CELLS, "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "ref": {"type": "string"}, "value": {}, "bg": {"type": "string", "description": "настоящая заливка ячейки: #RRGGBB, имя цвета или none"}}, "required": ["ref"]}},
+                                                     "fills": {"type": "array", "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "range": {"type": "string", "description": "диапазон латиницей: A1:D1 или B2"}, "bg": {"type": "string", "description": "цвет заливки: #RRGGBB, имя или none"}}, "required": ["range", "bg"]}},
                                                      "append_rows": {"type": "array", "items": {"type": "object", "properties": {"sheet": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array"}}}, "required": ["rows"]}},
                                                      "dry_run": {"type": "boolean"}}, "required": ["id"]}},
     {"name": "file_versions", "app": "files", "handler": file_versions, "level": "read",

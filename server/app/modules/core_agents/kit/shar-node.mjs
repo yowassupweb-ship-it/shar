@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.6.0"; // 1.6.0 — большие таблицы и файлы: полные результаты инструментов, сжатие контекста, многочасовой лимит, продление ключа MCP; 1.5.9 — повтор при обрыве DeepSeek
+const VERSION = "1.6.1"; // 1.6.1 — настоящая заливка ячеек таблиц (bg/fills в update_table/create_table/file_edit), чтение заливки в read_item; 1.6.0 — большие таблицы и файлы: полные результаты инструментов, сжатие контекста, многочасовой лимит, продление ключа MCP; 1.5.9 — повтор при обрыве DeepSeek
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -266,7 +266,7 @@ function promptText(job, resumed) {
 // Возможности MCP меняются быстрее сессий CLI. Краткая памятка предотвращает повторение уже снятых ограничений.
 const OFFICE_GUIDE = `Актуальные возможности Шара: list_items даёт snippet; read_item читает документ по id и таблицу по sheet/range.
 Большие таблицы и файлы: read_item у таблицы отдаёт страницу (до 5000 строк, 200 колонок и 100 000 знаков JSON за вызов; max_rows/max_cols/max_chars поднимают предел) и поля hasMore/nextOffset/nextRange/nextColumnRange — листайте по ним, пока hasMore не станет false, первая страница не вся таблица. file_read у xlsx отдаёт ВСЕ строки листа (до 200 000) и листается по nextOffset/nextLine (offset, max_chars до 250 000, from_line/to_line до 5000 строк). update_table принимает до 100 операций и до 10 000 ячеек / 5 000 строк за операцию; create_table — до 50 000 строк. Работайте с большими объёмами страницами и сохраняйте промежуточный результат, не бросайте задачу из-за размера.
-Документ: update_document mode=insert с after_text вставляет в середину; edit_document replacements заменяет до 50 строк за одну запись, сохраняя оформление. Заметка: read_item показывает вкладки, tab читает одну; edit_note с tab правит только выбранную вкладку, replacements — несколько фрагментов. Таблица: update_table operations меняет несколько листов атомарно.
+Документ: update_document mode=insert с after_text вставляет в середину; edit_document replacements заменяет до 50 строк за одну запись, сохраняя оформление. Заметка: read_item показывает вкладки, tab читает одну; edit_note с tab правит только выбранную вкладку, replacements — несколько фрагментов. Таблица: update_table operations меняет несколько листов атомарно. Настоящая заливка ячеек цветом (фон, не эмодзи и не текст): в update_table/create_table у ячейки bg (value можно не указывать — только покрасить), у диапазона — fills:[{range, bg}] или range+bg в операции, цвет #RRGGBB или имя, none снимает заливку; в xlsx-файлах — file_edit mode=cells с bg у cells или fills:[{sheet, range, bg}]. read_item показывает существующую заливку в fills диапазонами.
 Для изменений с прошлого визита — changes_list(since=время прошлого визита), затем item_versions и diff_item; перед рискованной записью — dry_run (он показывает diff). Ответ записи содержит updatedAt.
 edit_note и edit_document сначала ищут точное совпадение, затем безопасно учитывают типографские пробелы, тире и кавычки; если совпадений несколько — уточните фрагмент.
 Задачи: tasks_list → task_read; task_edit меняет один точный фрагмент описания без замены всей задачи, task_update меняет поля или всё описание. Для старого HTML-описания используйте task_update.

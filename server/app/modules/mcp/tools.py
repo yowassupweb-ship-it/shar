@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import HTTPException
 
 from app.core.db import db
-from app.modules.mcp import docformat
+from app.modules.mcp import docformat, xlsxstyle
 from app.modules.mcp.keys import KeyContext
 from app.modules.workspace import comments as ws_comments
 from app.modules.workspace import folders as ws_folders
@@ -42,7 +42,7 @@ log = logging.getLogger("shar.mcp")
 
 KIND_NAMES = {"note": "заметка", "document": "документ", "table": "таблица", "presentation": "презентация"}
 LEVELS = {"read": 0, "edit": 1, "create": 2}
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
@@ -547,6 +547,7 @@ def _table_rows(content: str, args: dict[str, Any] | None = None) -> list[dict[s
             window_last = first_row + max_rows - 1
         rows: list[list[Any]] = []
         links: dict[str, str] = {}
+        filled: dict[tuple[int, int], str] = {}
         scanned_last = first_row - 1  # последняя просмотренная строка окна (включая пустые, чтобы не застрять на них)
         stopped_row = 0  # строка, не влезшая в бюджет знаков: с неё начнётся следующая страница
         hard_last = min(window_last, total_rows) if total_rows else window_last
@@ -559,6 +560,9 @@ def _table_rows(content: str, args: dict[str, Any] | None = None) -> list[dict[s
                     link = cell.hyperlink
                     if link is not None and (link.target or link.location):
                         row_links[cell.coordinate] = str(link.target or f"#{link.location}")
+                    bg = xlsxstyle.fill_of(cell)
+                    if bg:
+                        filled[(row_index - 1, cell.column - 1)] = bg
                 size = len(json.dumps(values, ensure_ascii=False, default=str)) + 2
                 if rows and used + size > budget:
                     stopped_row = row_index
@@ -607,6 +611,14 @@ def _table_rows(content: str, args: dict[str, Any] | None = None) -> list[dict[s
                 entry["nextRange"] = column_range
         if links:
             entry["links"] = links
+        # Настоящая заливка ячеек (цвет фона) — компактно прямоугольниками, чтобы агент видел, что уже покрашено.
+        visible_fills = {pos: bg for pos, bg in filled.items() if pos[0] + 1 <= shown_last}
+        if visible_fills:
+            rects, cut = xlsxstyle.fill_rects(visible_fills)
+            if rects:
+                entry["fills"] = rects
+                if cut:
+                    entry["fillsTruncated"] = True
         result.append(entry)
     return result
 
@@ -631,22 +643,88 @@ def _value_and_link(cell: dict[str, Any]) -> tuple[Any, str]:
     return _cell_value(value), link
 
 
+def _cell_bg(cell: dict[str, Any]) -> tuple[bool, str | None]:
+    """Заливка ячейки из вызова агента (bg/fill/background) → (задана ли, #RRGGBB | None)."""
+    try:
+        return xlsxstyle.cell_bg(cell)
+    except xlsxstyle.FillError as exc:
+        raise ToolError(str(exc)) from None
+
+
+def _fill_entries(operation: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Диапазоны заливки операции update_table/create_table: fills=[{range, bg}] и/или range+bg."""
+    try:
+        return xlsxstyle.fill_entries(operation)
+    except xlsxstyle.FillError as exc:
+        raise ToolError(str(exc)) from None
+
+
+def _apply_fills(sheet: Any, entries: list[tuple[str, str | None]]) -> int:
+    """Покрасить диапазоны на листе openpyxl; вернуть число ячеек."""
+    try:
+        return xlsxstyle.apply_fills(sheet, entries)
+    except xlsxstyle.FillError as exc:
+        raise ToolError(str(exc)) from None
+
+
 def _write_cell(sheet: Any, ref: str, cell: dict[str, Any]) -> None:
-    """Записать значение (и ссылку) в ячейку листа openpyxl."""
-    value, link = _value_and_link(cell)
+    """Записать значение (и ссылку) и/или заливку в ячейку листа openpyxl. Без value/link меняется только заливка."""
     target = sheet[ref]
-    # Старая ссылка не должна пережить смену значения: в xlsx она хранится отдельно от текста ячейки, и без явного
-    # сброса ячейка показывала новый текст, а вела по прежнему адресу.
-    target.hyperlink = None
-    target.value = value
-    if link:
-        target.hyperlink = link
-        if target.value in (None, ""):
-            target.value = link
+    has_bg, bg = _cell_bg(cell)
+    has_value = "value" in cell or bool(str(cell.get("link") or "").strip())
+    if has_value:
+        value, link = _value_and_link(cell)
+        # Старая ссылка не должна пережить смену значения: в xlsx она хранится отдельно от текста ячейки, и без явного
+        # сброса ячейка показывала новый текст, а вела по прежнему адресу.
+        target.hyperlink = None
+        target.value = value
+        if link:
+            target.hyperlink = link
+            if target.value in (None, ""):
+                target.value = link
+    if has_bg:
+        xlsxstyle.paint(target, bg)
+
+
+def _last_data_row(sheet: Any) -> int:
+    """Номер последней строки листа со значением (1…), 0 — пустой лист. max_row openpyxl считает и пустые
+    оформленные строки — добавленные строки встали бы далеко внизу."""
+    for row in range(sheet.max_row, 0, -1):
+        if any(cell.value not in (None, "") for cell in sheet[row]):
+            return row
+    return 0
+
+
+def _row_cells(row: Any) -> list[tuple[dict[str, Any] | None, Any]]:
+    """Ячейки строки append_rows: обычное значение или объект {value, link, bg}."""
+    if not isinstance(row, (list, tuple)):
+        raise ToolError("Строка append_rows — список значений ячеек")
+    out: list[tuple[dict[str, Any] | None, Any]] = []
+    for raw in row:
+        if xlsxstyle.category(raw) == "cell":
+            out.append((raw, None))
+        else:
+            out.append((None, _cell_value(raw)))
+    return out
+
+
+def _append_rows_file(sheet: Any, rows: list[Any]) -> None:
+    """Дописать строки в лист openpyxl после последней строки со значениями (а не после пустых оформленных)."""
+    from openpyxl.utils import get_column_letter
+
+    start = _last_data_row(sheet)
+    for i, row in enumerate(rows):
+        for c, (obj, value) in enumerate(_row_cells(row), start=1):
+            ref = f"{get_column_letter(c)}{start + i + 1}"
+            if obj is not None:
+                _write_cell(sheet, ref, obj)
+            else:
+                sheet[ref] = value
 
 
 def _new_table(sheets: list[dict[str, Any]]) -> str:
     from openpyxl import Workbook
+    from openpyxl.utils import get_column_letter
 
     book = Workbook()
     book.remove(book.active)
@@ -663,10 +741,18 @@ def _new_table(sheets: list[dict[str, Any]]) -> str:
         if width > MAX_CREATE_COLS:
             raise ToolError(f"Слишком много колонок: {width} (до {MAX_CREATE_COLS})")
         target = book.create_sheet(title=(str(sheet.get("name") or f"Лист{index + 1}"))[:31])
-        for row in rows:
+        for r_index, row in enumerate(rows, start=1):
             if not isinstance(row, (list, tuple)):
                 raise ToolError("Строка таблицы — список значений ячеек")
-            target.append([_cell_value(cell) for cell in row])
+            for c_index, raw in enumerate(row, start=1):
+                ref = f"{get_column_letter(c_index)}{r_index}"
+                if xlsxstyle.category(raw) == "cell":
+                    _write_cell(target, ref, raw)
+                else:
+                    target[ref] = _cell_value(raw)
+        entries = _fill_entries({"fills": sheet.get("fills")}) if sheet.get("fills") is not None else []
+        if entries:
+            _apply_fills(target, entries)
     out = io.BytesIO()
     book.save(out)
     return base64.b64encode(out.getvalue()).decode("ascii")
@@ -1017,9 +1103,9 @@ def edit_document(access: Access, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def create_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
-    sheets = args.get("sheets") or [{"name": "Лист1", "rows": args.get("rows") or []}]
+    sheets = args.get("sheets") or [{"name": "Лист1", "rows": args.get("rows") or [], "fills": args.get("fills")}]
     if not isinstance(sheets, list):
-        raise ToolError("sheets — список листов {name, rows}")
+        raise ToolError("sheets — список листов {name, rows, fills}")
     return _create(access, "table", str(args.get("title") or ""), _new_table(sheets), args.get("folder_id"))
 
 
@@ -1034,7 +1120,7 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
     if operations is None:
         operations = [args]
     if not isinstance(operations, list) or not operations or len(operations) > MAX_TABLE_OPERATIONS:
-        raise ToolError(f"operations — от 1 до {MAX_TABLE_OPERATIONS} операций {{sheet, cells, append_rows, delete_rows, create_sheet}}")
+        raise ToolError(f"operations — от 1 до {MAX_TABLE_OPERATIONS} операций {{sheet, cells, append_rows, delete_rows, fills, create_sheet}}")
     book = load_workbook(io.BytesIO(base64.b64decode(item.get("content") or "")))
     # Таблица открыта у кого-то — правим «на глазах» через совместную правку (agent_stream), без перезаписи файла.
     if not args.get("dry_run"):
@@ -1046,8 +1132,9 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(operation, dict):
             raise ToolError("Каждая операция таблицы — объект")
         cells, rows, drop = operation.get("cells") or [], operation.get("append_rows") or [], operation.get("delete_rows") or []
-        if not cells and not rows and not drop and not operation.get("create_sheet"):
-            raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows и/или create_sheet")
+        entries = _fill_entries(operation)
+        if not cells and not rows and not drop and not entries and not operation.get("create_sheet"):
+            raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows, fills (заливку) и/или create_sheet")
         if len(cells) > MAX_TABLE_CELLS or len(rows) > MAX_TABLE_APPEND_ROWS or len(drop) > MAX_TABLE_APPEND_ROWS:
             raise ToolError(f"В одной операции — не больше {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк (разделите на несколько операций)")
         if not all(isinstance(n, int) and n >= 1 for n in drop):
@@ -1060,21 +1147,24 @@ def update_table(access: Access, args: dict[str, Any]) -> dict[str, Any]:
             book.create_sheet(str(name)[:31])
         sheet = book[name] if name else book.worksheets[0]
         refs = []
+        styled = 0
         for cell in cells:
             ref = str((cell or {}).get("ref") or "").upper()
             if not _CELL.fullmatch(ref):
                 raise ToolError(f"Неверный адрес ячейки «{ref}»: нужен вид B2 латиницей")
+            has_bg, _bg = _cell_bg(cell)
+            if has_bg:
+                styled += 1
             _write_cell(sheet, ref, cell)
             refs.append(ref)
-        for row in rows:
-            if not isinstance(row, (list, tuple)):
-                raise ToolError("Строка append_rows — список значений ячеек")
-            sheet.append([_cell_value(v) for v in row])
+        _append_rows_file(sheet, rows)
         # Удаляем с конца, чтобы номера оставшихся строк не съезжали; номера — как в read_item (шапка = 1).
         for n in sorted(set(drop), reverse=True):
             sheet.delete_rows(n)
+        # Заливка — после строк и удаления: диапазон ложится на итоговое место ячеек.
+        styled += _apply_fills(sheet, entries) if entries else 0
         results.append({"sheet": sheet.title, "cells": len(cells), "cellRefs": refs,
-                        "appendedRows": len(rows), "deletedRows": len(set(drop))})
+                        "appendedRows": len(rows), "deletedRows": len(set(drop)), "filledCells": styled})
     out = io.BytesIO()
     book.save(out)
     content = base64.b64encode(_keep_editor_parts(item.get("content") or "", out.getvalue())).decode("ascii")
@@ -1123,19 +1213,53 @@ def _keep_editor_parts(original_b64: str, saved: bytes) -> bytes:
         return saved
 
 
-def _last_data_row(sheet: Any) -> int:
-    """Номер последней строки листа со значением (1…), 0 — пустой лист. max_row openpyxl считает и пустые
-    оформленные строки — добавленные строки встали бы далеко внизу."""
-    for row in range(sheet.max_row, 0, -1):
-        if any(cell.value not in (None, "") for cell in sheet[row]):
-            return row
-    return 0
+def _stream_style(bg: str | None) -> dict[str, Any]:
+    """Частичная правка оформления для журнала совместной правки: sm — слить с текущим стилем ячейки, а не заменить
+    его целиком (так заливка не стирает шрифт, границы и формат числа)."""
+    return {"s": {"bg": {"rgb": bg}}, "sm": 1}
+
+
+def _stream_cell(cell: dict[str, Any], agent_stream: Any) -> dict[str, Any] | None:
+    """Ячейка из вызова агента → запись для set-range-values (значение/ссылка и/или заливка)."""
+    has_bg, bg = _cell_bg(cell)
+    has_value = "value" in cell or bool(str(cell.get("link") or "").strip())
+    payload: dict[str, Any] | None = None
+    if has_value:
+        value, link = _value_and_link(cell)
+        payload = agent_stream.cell_payload(value, link)
+        if payload is None:
+            # Явно очищаем значение, но оставляем оформление (заливку): пустая запись не должна удалить ячейку целиком.
+            payload = {"v": None, "f": None, "p": None}
+    if has_bg:
+        payload = {**(payload or {}), **_stream_style(bg)}
+    return payload
+
+
+def _merge_stream_payload(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Слить две записи одной ячейки в одной операции: значение и частичный стиль не затирают друг друга."""
+    if not old:
+        return new
+    if not new:
+        return old
+    style: dict[str, Any] | None = None
+    if old.get("sm") and new.get("sm"):
+        style = {**(old.get("s") or {}), **(new.get("s") or {})}
+    elif new.get("sm"):
+        style = new.get("s")
+    elif old.get("sm"):
+        style = old.get("s")
+    merged = {k: v for k, v in old.items() if k not in ("s", "sm")}
+    merged.update({k: v for k, v in new.items() if k not in ("s", "sm")})
+    if style is not None:
+        merged["s"] = style
+        merged["sm"] = 1
+    return merged
 
 
 def _stream_table(access: Access, item: dict[str, Any], book: Any, operations: list[Any]) -> dict[str, Any] | None:
-    """update_table для открытой таблицы: ячейки и новые строки — потоком через совместную правку (видно, как агент
-    заполняет таблицу; правки людей не сбрасываются). None — путь не подходит (таблица закрыта, удаление строк или
-    новый лист), тогда пишем файл как раньше."""
+    """update_table для открытой таблицы: ячейки, новые строки и заливка — потоком через совместную правку (видно, как
+    агент заполняет таблицу; правки людей не сбрасываются). None — путь не подходит (таблица закрыта, удаление строк
+    или новый лист), тогда пишем файл как раньше."""
     from app.modules.workspace import agent_stream
 
     if not item.get("canEdit"):
@@ -1149,38 +1273,59 @@ def _stream_table(access: Access, item: dict[str, Any], book: Any, operations: l
         name = operation.get("sheet")
         if name and name not in book.sheetnames:
             return None
-        if not operation.get("cells") and not operation.get("append_rows"):
-            raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows и/или create_sheet")
+        entries = _fill_entries(operation)
+        if not operation.get("cells") and not operation.get("append_rows") and not entries:
+            raise ToolError("Нечего менять: передайте cells, append_rows, delete_rows, fills (заливку) и/или create_sheet")
         if len(operation.get("cells") or []) > MAX_TABLE_CELLS or len(operation.get("append_rows") or []) > MAX_TABLE_APPEND_ROWS:
             raise ToolError(f"В одной операции — не больше {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк (разделите на несколько операций)")
+        try:
+            xlsxstyle.fill_count(entries)
+        except xlsxstyle.FillError as exc:
+            raise ToolError(str(exc)) from None
     ids = agent_stream.sheet_ids(item.get("content") or "", list(book.sheetnames))
     batches: list[tuple[str, list[tuple[int, int, Any]]]] = []
     results = []
     appended_at: dict[str, int] = {}
     for operation in operations:
         sheet = book[operation["sheet"]] if operation.get("sheet") else book.worksheets[0]
-        writes: list[tuple[int, int, Any]] = []
+        writes: dict[tuple[int, int], dict[str, Any] | None] = {}
         refs = []
+        styled = 0
         for cell in operation.get("cells") or []:
             ref = str((cell or {}).get("ref") or "").upper()
             if not _CELL.fullmatch(ref):
                 raise ToolError(f"Неверный адрес ячейки «{ref}»: нужен вид B2 латиницей")
-            value, link = _value_and_link(cell)
+            has_bg, _bg = _cell_bg(cell)
+            if has_bg:
+                styled += 1
             r, c = agent_stream.parse_ref(ref)
-            writes.append((r, c, agent_stream.cell_payload(value, link)))
+            payload = _stream_cell(cell, agent_stream)
+            if payload is not None:
+                writes[(r, c)] = _merge_stream_payload(writes.get((r, c)), payload)
             refs.append(ref)
         rows = operation.get("append_rows") or []
         if rows:
             start = appended_at.get(sheet.title, _last_data_row(sheet))
             for i, row in enumerate(rows):
-                for c, value in enumerate(list(row)):
-                    cell = agent_stream.cell_payload(_cell_value(value))
-                    if cell is not None:
-                        writes.append((start + i, c, cell))
+                for c, (obj, value) in enumerate(_row_cells(row)):
+                    payload = _stream_cell(obj, agent_stream) if obj is not None else agent_stream.cell_payload(value)
+                    if payload is not None:
+                        writes[(start + i, c)] = _merge_stream_payload(writes.get((start + i, c)), payload)
             appended_at[sheet.title] = start + len(rows)
-        batches.append((ids[sheet.title], writes))
+        entries = _fill_entries(operation)
+        for ref, bg in entries:
+            try:
+                c1, r1, c2, r2 = xlsxstyle.range_bounds(ref)
+            except xlsxstyle.FillError as exc:
+                raise ToolError(str(exc)) from None
+            style = _stream_style(bg)
+            for rr in range(r1 - 1, r2):
+                for cc in range(c1 - 1, c2):
+                    writes[(rr, cc)] = _merge_stream_payload(writes.get((rr, cc)), style)
+            styled += (c2 - c1 + 1) * (r2 - r1 + 1)
+        batches.append((ids[sheet.title], [(r, c, writes[(r, c)]) for r, c in sorted(writes)]))
         results.append({"sheet": sheet.title, "cells": len(operation.get("cells") or []), "cellRefs": refs,
-                        "appendedRows": len(rows), "deletedRows": 0})
+                        "appendedRows": len(rows), "deletedRows": 0, "filledCells": styled})
     # Версия «До правки агента» — как при записи файла (_write): серия правок одного агента — одна версия.
     via = _via(access)
     row = store.get_row(item["id"])
@@ -1557,14 +1702,25 @@ _READ_ITEM_DESC = (
     "У разделов есть стабильный id (путь заголовков и номер): section принимает id, путь или название, одноимённые без уточнения — ошибка. "
     f"Таблица: страница до {MAX_TABLE_ROWS} строк, {MAX_TABLE_COLS} колонок и {DEFAULT_TABLE_CHARS} знаков JSON. Если hasMore=true — это не конец: "
     "листайте по nextOffset/nextRange (строки), а после них по nextColumnRange (следующие колонки), пока hasMore не станет false. "
-    "Строка в rows — значения ячеек подряд, формулы возвращаются строкой с =; первая строка листа — строка 1, как в Excel."
+    "Строка в rows — значения ячеек подряд, формулы возвращаются строкой с =; первая строка листа — строка 1, как в Excel. "
+    "Настоящая заливка ячеек (цвет фона) возвращается в fills — списком {range, bg}; пустые ячейки с заливкой тоже видны."
 )
+_BG_DESC = ("настоящая заливка ячейки (цвет фона): #RRGGBB (например #FFF2CC), #RGB, простое имя (yellow, green, красный) "
+            "или none — снять заливку. Это не текст и не эмодзи, а заливка Excel")
 _CELLS = {"type": "array", "items": {"type": "object", "properties": {
-    "ref": {"type": "string", "description": "адрес латиницей, например B2"}, "value": {},
-    "link": {"type": "string", "description": "адрес ссылки ячейки"}}, "required": ["ref"]}}
+    "ref": {"type": "string", "description": "адрес латиницей, например B2"},
+    "value": {"description": "новое значение; не указывайте вовсе, чтобы только покрасить ячейку и не менять текст"},
+    "link": {"type": "string", "description": "адрес ссылки ячейки"},
+    "bg": {"type": "string", "description": _BG_DESC}}, "required": ["ref"]}}
+_FILLS = {"type": "array", "items": {"type": "object", "properties": {
+    "range": {"type": "string", "description": "диапазон латиницей: A1:D1, столбец A1:A100 или одна ячейка B2"},
+    "bg": {"type": "string", "description": _BG_DESC}}, "required": ["range", "bg"]}}
 _TABLE_OPERATION = {"type": "object", "properties": {
     "sheet": {"type": "string"}, "cells": _CELLS,
     "append_rows": {"type": "array", "items": {"type": "array", "items": {}}},
+    "fills": _FILLS,
+    "range": {"type": "string", "description": "диапазон для заливки вместе с bg (например A1:D1 и bg #FFF2CC)"},
+    "bg": {"type": "string", "description": _BG_DESC},
     "delete_rows": {"type": "array", "items": {"type": "integer", "minimum": 1}},
     "create_sheet": {"type": "boolean"}}}
 
@@ -1651,12 +1807,17 @@ TOOLS: list[dict[str, Any]] = [
                                                      "after_text": {"type": "string", "description": "для insert — уникальный фрагмент одного абзаца из format=text"},
                                                      **_DRY_RUN}, "required": ["id"]}},
     {"name": "update_table", "handler": update_table, "level": "edit",
-     "description": "Изменить ячейки, строки и листы. operations — несколько листов и пачек атомарно одной записью "
+     "description": "Изменить ячейки, строки, оформление и листы. operations — несколько листов и пачек атомарно одной записью "
                     f"(до {MAX_TABLE_OPERATIONS} операций; в операции — до {MAX_TABLE_CELLS} ячеек и {MAX_TABLE_APPEND_ROWS} строк, так что большие таблицы "
-                    "заполняются крупными пачками). value заменяет прежнюю ссылку; формулы передаются строками с =. Если таблица открыта у людей, ячейки и новые строки появляются у них на глазах (совместная правка, ответ live: true), их правки не сбрасываются; удаление строк и новый лист перезаписывают файл.",
+                    "заполняются крупными пачками). value заменяет прежнюю ссылку; формулы передаются строками с =. "
+                    "Настоящая заливка (цвет фона): у ячейки bg (value можно не указывать — тогда меняется только заливка), у диапазона — fills:[{range, bg}] или range+bg в операции; цвет #RRGGBB или имя, none снимает заливку. "
+                    "В append_rows можно обычные значения или объекты {value, link, bg}. Если таблица открыта у людей, ячейки, новые строки и заливка появляются у них на глазах (совместная правка, ответ live: true), их правки не сбрасываются; удаление строк и новый лист перезаписывают файл.",
      "inputSchema": {"type": "object", "properties": {
          "id": _ID, "sheet": {"type": "string"}, "cells": _CELLS,
          "append_rows": {"type": "array", "items": {"type": "array", "items": {}}},
+         "fills": _FILLS,
+         "range": {"type": "string", "description": "диапазон для заливки вместе с bg (например A1:D1 и bg #FFF2CC)"},
+         "bg": {"type": "string", "description": _BG_DESC},
          "delete_rows": {"type": "array", "items": {"type": "integer", "minimum": 1}},
          "create_sheet": {"type": "boolean"},
          "operations": {"type": "array", "maxItems": MAX_TABLE_OPERATIONS, "items": _TABLE_OPERATION}, **_DRY_RUN}, "required": ["id"]}},
@@ -1694,12 +1855,14 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "markdown": {"type": "string"}, "folder_id": _FOLDER},
                      "required": ["title", "markdown"]}},
     {"name": "create_table", "handler": create_table, "level": "create",
-     "description": f"Создать таблицу: rows — строки ячеек одного листа или sheets — несколько листов {{name, rows}}. Первая строка обычно — заголовки. "
+     "description": f"Создать таблицу: rows — строки ячеек одного листа или sheets — несколько листов {{name, rows, fills}}. Первая строка обычно — заголовки. "
+                    "Ячейка строки — обычное значение или объект {value, link, bg}; заливка листа — fills:[{range, bg}] (цвет #RRGGBB или имя; none — без заливки). "
                     f"За раз — до {MAX_CREATE_ROWS} строк и {MAX_CREATE_COLS} колонок на лист; больше — частями через update_table append_rows.",
      "inputSchema": {"type": "object", "properties": {
          "title": {"type": "string"}, "folder_id": _FOLDER,
          "rows": {"type": "array", "items": {"type": "array", "items": {}}},
-         "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {}}}}}}},
+         "fills": _FILLS,
+         "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {}}}, "fills": _FILLS}}}},
          "required": ["title"]}},
     {"name": "delete_item", "handler": delete_item, "level": "create",
      "description": "Удалить СВОЙ материал: он уходит в корзину «Офиса» на 30 дней (вернуть может человек), потом стирается вместе с версиями. Нужен confirm: true. Чужие материалы удалять нельзя.",
@@ -1760,6 +1923,9 @@ FEATURES: list[dict[str, Any]] = [
      "check": "capabilities → openNow"},
     {"id": "table_ops", "title": "Несколько листов одной записью", "tools": ["update_table"], "since": "1.0", "date": "2026-11-02",
      "check": 'update_table {"id": "…", "operations": [{"sheet": "…", "cells": […]}]}'},
+    {"id": "table_fill", "title": "Настоящая заливка ячеек цветом (фон) и чтение заливки", "tools": ["create_table", "update_table", "read_item"],
+     "since": "1.4.0", "date": "2026-12-24",
+     "check": 'update_table {"id": "…", "fills": [{"range": "A1:C1", "bg": "#FFF2CC"}]} → read_item: fills'},
     {"id": "comments", "title": "Комментарии и ветки", "tools": ["list_comments", "add_comment", "resolve_comment"], "since": "1.0", "date": "2026-11-02",
      "check": "list_comments → add_comment → resolve_comment"},
 ]

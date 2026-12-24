@@ -94,6 +94,36 @@ def test_stream_returns_none_without_journal(journal):
     assert agent_stream.stream("77", "u1", "Claude", [("sheet-1", [(0, 0, {"v": 1})])]) is None
 
 
+def test_update_table_streams_fill_into_open_table(anna, client, monkeypatch):
+    """Заливка открытой таблицы тоже идёт потоком: частичный стиль (sm) с bg, значение ячейки не затирается."""
+    from tests.test_mcp import _key, _ok
+
+    token, _ = _key(anna)
+    table = _ok(client, token, "create_table", title="Заливка в потоке", rows=[["Город", "Туры"], ["Казань", 12]])
+    anna.get(f"/api/workspace/items/{table['id']}")
+    pushed: list[dict] = []
+    monkeypatch.setattr(live, "_subscribers", lambda item_id: {"someone"})
+    monkeypatch.setattr(live, "_push", lambda item_id, payload, *, extra: pushed.append(payload))
+    monkeypatch.setattr(agent_stream.time, "sleep", lambda s: None)
+    monkeypatch.setattr(agent_stream, "SAVE_WAIT_S", 0.05)
+
+    res = _ok(client, token, "update_table", id=table["id"], cells=[{"ref": "B2", "bg": "#C6EFCE"}],
+              fills=[{"range": "A1:B1", "bg": "#DDEBF7"}])
+    assert res["live"] is True and res["filledCells"] == 3
+    cells = {}
+    for p in pushed:
+        if p["type"] != "workspace_ops":
+            continue
+        for op in p["ops"]:
+            for r, row in op["params"]["cellValue"].items():
+                for c, cell in row.items():
+                    cells[(int(r), int(c))] = cell
+    # B2: только заливка, без v — текст 12 в редакторе остаётся; стиль помечен как частичный.
+    assert "v" not in cells[(1, 1)] and cells[(1, 1)]["sm"] == 1
+    assert cells[(1, 1)]["s"]["bg"]["rgb"] == "#C6EFCE"
+    assert cells[(0, 0)]["s"]["bg"]["rgb"] == "#DDEBF7" and cells[(0, 1)]["s"]["bg"]["rgb"] == "#DDEBF7"
+
+
 def test_update_table_streams_into_open_table_without_rewriting_file(anna, client, monkeypatch):
     """Таблица открыта — правка агента идёт в журнал совместной правки (у открывших — на глазах), файл не
     перезаписывается и открытые редакторы не перечитываются (поколение журнала то же)."""

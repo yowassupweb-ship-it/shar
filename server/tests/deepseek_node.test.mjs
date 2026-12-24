@@ -152,9 +152,10 @@ test("DeepSeek gets full large tool results and compacts old context instead of 
   const seen = [];
   const bigServer = createServer(async (req, res) => {
     const body = await new Promise((resolve) => {
-      let raw = "";
-      req.on("data", (part) => { raw += part; });
-      req.on("end", () => resolve(JSON.parse(raw)));
+      // Копим байты, а не строки: иначе многобайтовая кириллица на стыке кусков портится (U+FFFD) и длина запроса влияет на тест.
+      const parts = [];
+      req.on("data", (part) => { parts.push(part); });
+      req.on("end", () => resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))));
     });
     if (req.url === "/api/mcp") {
       const result = body.method === "tools/list"
