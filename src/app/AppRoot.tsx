@@ -277,7 +277,7 @@ function Workspace({ me }: { me: User }) {
         visibleTabs={meFull?.visibleTabs}
         side={coreAvailable ? <CorePanel /> : null}
         agent={coreAvailable ? { open: coreOpen, onToggle: toggleCorePanel, controls: CORE_PANEL_ID } : undefined}
-        navHidden={opts.navHidden || (coreOpen && compact)}
+        navHidden={opts.navHidden || (coreOpen && compact) || (pathname === paths.core && compact)}
         onReselect={opts.onReselect}
         account={{
           id: String(me.id),

@@ -2,8 +2,6 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import { ArrowUp, CalendarDays, Check, MoreHorizontal, Plus, CheckSquare, CornerDownRight, FileSpreadsheet, FileText, Folder, Forward, LayoutGrid, Mail, MessageCircle, Eye,
   ListChecks, Paperclip, Plug, Presentation, Slash, StickyNote, User, X } from 'lucide-react';
 import { KindIcon, KINDS } from '@/features/workspace';
-import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
-import { McpIcon } from '@/shared/ui/McpIcon';
 import { useCompactLayout } from '@/shared/layout/policy';
 import { clearAgentAttached, clearAgentForward, detachFromAgent, useAgentBridge, type AgentAttach, type AgentForward } from '@/shared/core/agentBridge';
 import { navigate } from '@/shared/navigation/navigate';
@@ -425,7 +423,7 @@ export const Composer = forwardRef<ComposerHandle, {
         />
         <div className="ncore-bar">
           <button type="button" className="ncore-plus" onClick={() => fileInput.current?.click()} aria-label="Приложить файл" title="Приложить файл — или вставьте из буфера, перетащите в переписку">
-            <Plus size={19} />
+            <Plus size={20} strokeWidth={2} />
           </button>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
           {!!agents.length && (
@@ -483,14 +481,11 @@ export const Composer = forwardRef<ComposerHandle, {
               </>)}
               <div className="nx-menu-sep" />
               <MenuItem icon={<Plug size={15} />} onSelect={() => { setMore(null); navigate(`${paths.settings}?section=core`); }}>Подключить агента</MenuItem>
-              <div className="nx-menu-sep" />
-              <MenuItem icon={<SectionGlyph id="files" size={15} />} onSelect={() => { setMore(null); navigate(paths.files); }}>Файлы</MenuItem>
-              <MenuItem icon={<McpIcon size={15} />} onSelect={() => { setMore(null); navigate(`${paths.settings}?section=mcp`); }}>Плагины</MenuItem>
             </Menu>
           )}
           <button type="submit" className="ncore-send" disabled={!canSend} onMouseDown={(e) => e.preventDefault()}
             aria-label="Отправить" title={uploading ? 'Дождитесь загрузки файлов' : 'Отправить (Enter) · Shift+Enter — новая строка · / — команды'}>
-            <ArrowUp size={17} strokeWidth={2.4} />
+            <ArrowUp size={18} strokeWidth={2.2} />
           </button>
         </div>
       </form>
@@ -524,13 +519,6 @@ export const Composer = forwardRef<ComposerHandle, {
             ))}
           </span>
         )}
-        <span className="ncore-under-space" />
-        <button type="button" className="ncore-under-btn" onClick={() => navigate(paths.files)} title="Открыть «Файлы»">
-          <SectionGlyph id="files" size={14} className="ncore-under-svg" /><span>Файлы</span>
-        </button>
-        <button type="button" className="ncore-under-btn" onClick={() => navigate(`${paths.settings}?section=mcp`)} title="Плагины: MCP-серверы и подключения агента">
-          <McpIcon size={14} /><span>Плагины</span>
-        </button>
       </div>
       {agentMenu && (
         <Menu anchor={agentMenu.anchor} label="Агент" onClose={() => setAgentMenu(null)} compact>
