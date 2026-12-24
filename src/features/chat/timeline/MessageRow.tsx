@@ -303,7 +303,8 @@ export const MessageRow = memo(function MessageRow({
   const avatarCol = !mine && !notification && (ctx.isGroup || integration);
   const showName = ctx.isGroup && !mine && !notification && !groupedPrev && !card;
 
-  const forwardedFrom = String(md.source || '') === 'manager'
+  // У уведомлений fromUserName — автор события (его показывает сама карточка), а не пересылка.
+  const forwardedFrom = notification ? '' : String(md.source || '') === 'manager'
     ? 'Менеджерская программа'
     : String(m.forwardedFromUsername || md.forwardedFromUsername || md.fromUserName
       || readerName(ctx.users[String(m.forwardedFromUserId || md.forwardedFromUserId || '')]) || '').trim();

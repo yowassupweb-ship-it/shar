@@ -676,20 +676,22 @@ export function MeetingInviteCard({ meeting, time, createdAt, edited }: {
           </span>
         )}
       </div>
-      <div className="cxm-meeting-link" title={link}>{link}</div>
-      <div className="cxm-meeting-actions">
-        <button type="button" className="cxm-meeting-join" onClick={(e) => { e.stopPropagation(); join(); }}>
-          Присоединиться
-        </button>
-        <button
-          type="button"
-          className="cxm-meeting-copy"
-          onClick={(e) => void copy(e)}
-          aria-label="Скопировать ссылку"
-          title="Скопировать ссылку"
-        >
-          {copied ? <Check size={15} /> : <Link2 size={15} />}
-        </button>
+      <div className="cxm-meeting-bottom">
+        <div className="cxm-meeting-link" title={link}>{link}</div>
+        <div className="cxm-meeting-actions">
+          <button type="button" className="cxm-meeting-join" onClick={(e) => { e.stopPropagation(); join(); }}>
+            Присоединиться
+          </button>
+          <button
+            type="button"
+            className="cxm-meeting-copy"
+            onClick={(e) => void copy(e)}
+            aria-label="Скопировать ссылку"
+            title="Скопировать ссылку"
+          >
+            {copied ? <Check size={15} /> : <Link2 size={15} />}
+          </button>
+        </div>
       </div>
     </div>
   );
