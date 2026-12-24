@@ -337,7 +337,7 @@ export function MenuItem({ icon, children, onSelect, tone, disabled, checked }: 
 }) {
   return (
     <button type="button" role={checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={checked}
-      className="nx-menu-item" data-tone={tone} disabled={disabled} onClick={onSelect}>
+      className="nx-menu-item" data-tone={tone} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onSelect}>
       {icon}
       <span>{children}</span>
     </button>

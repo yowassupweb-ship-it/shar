@@ -515,8 +515,9 @@ button.ncore-where-chip span { text-decoration: line-through transparent; transi
   }
   .ncore-input { min-height: 0; padding: 10px 6px; font-size: var(--msg-font); line-height: 24px; }
 
-  /* Покой: ровная пилюля «+ · подсказка · отправить» — кнопки по краям одинаковые, текст строго по центру. */
-  .ncore-box[data-idle]:not(:focus-within) {
+  /* Покой: ровная пилюля «+ · подсказка · отправить» — кнопки по краям одинаковые, текст строго по центру.
+     Пока открыт выбор агента, поле не схлопывается даже без фокуса (меню в портале, фокус может уйти). */
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) {
     display: flex;
     align-items: center;
     gap: 0;
@@ -524,13 +525,13 @@ button.ncore-where-chip span { text-decoration: line-through transparent; transi
     border-radius: var(--radius-pill);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-main) 8%, transparent), 0 6px 18px rgb(0 0 0 / .16);
   }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-bar { display: contents; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-input { order: 2; flex: 1 1 0; min-width: 0; padding: 10px 2px; text-align: center; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-plus { order: 1; width: 40px; height: 40px; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-send { order: 3; width: 40px; height: 40px; margin: 0; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-send:disabled { background: transparent; color: var(--text-main); opacity: .72; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-send svg { width: 20px; height: 20px; }
-  .ncore-box[data-idle]:not(:focus-within) .ncore-bar > :not(.ncore-plus):not(.ncore-send) { display: none; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-bar { display: contents; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-input { order: 2; flex: 1 1 0; min-width: 0; padding: 10px 2px; text-align: center; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-plus { order: 1; width: 40px; height: 40px; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-send { order: 3; width: 40px; height: 40px; margin: 0; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-send:disabled { background: transparent; color: var(--text-main); opacity: .72; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-send svg { width: 20px; height: 20px; }
+  .ncore-box[data-idle]:not(:focus-within):not([data-picker-open]) .ncore-bar > :not(.ncore-plus):not(.ncore-send) { display: none; }
 
   /* Развёрнутое поле: «+», агент/модель одной пилюлей, «⋯» и отправка. */
   .ncore-bar { min-height: 36px; gap: 2px; padding: 0 2px; }
@@ -555,4 +556,6 @@ button.ncore-where-chip span { text-decoration: line-through transparent; transi
 
   /* Нижняя панель с переключалкой агентов на телефоне не нужна: агент выбирается пилюлей в поле ввода. */
   .ncore-under { display: none; }
+  /* На весь экран на телефоне не нужен: панель и так занимает экран. */
+  .ncore-expand { display: none !important; }
 }

@@ -79,16 +79,15 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
   const [pip, setPip] = useState(false);
   const [idle, setIdle] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
-  const [scrub, setScrub] = useState<number | null>(null);
   const [feedback, setFeedback] = useState('');
-  const hidden = playing && idle && !menu && preview === null && scrub === null && !waiting && !pip;
+  const hidden = playing && idle && !menu && preview === null && !waiting && !pip;
   const action = ended ? 'Смотреть снова' : playing ? 'Пауза' : 'Воспроизвести';
   const sound = volume ? 'Выключить звук' : 'Включить звук';
   const expand = full ? 'Выйти из полноэкранного режима' : 'На весь экран';
 
   // timeupdate нужен для текста. Шкала следует за часами видео каждый кадр
   // без рендеров React. На паузе цикл заканчивается, как только точка доехала.
-  const fixedTime = scrub ?? (playing && !waiting ? null : position);
+  const fixedTime = playing && !waiting ? null : position;
   useLayoutEffect(() => {
     const el = track.current;
     const v = media.current;
@@ -181,17 +180,14 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
   };
   const previewAt = (e: ReactPointerEvent<HTMLInputElement>) => {
     const { left, width } = e.currentTarget.getBoundingClientRect();
-    const ratio = clamp((e.clientX - left) / width);
-    setPreview(ratio);
-    if (drag.current?.pointer === e.pointerId) setScrub(ratio * duration);
-    return ratio;
+    setPreview(clamp((e.clientX - left) / width));
   };
-  const finishScrub = (e: ReactPointerEvent<HTMLInputElement>) => {
+  /** Закончить перетаскивание ползунка: сам seek уже сделал нативный range через onChange;
+   *  здесь только возвращаем воспроизведение, если оно шло до перемотки. */
+  const finishDrag = (e: ReactPointerEvent<HTMLInputElement>) => {
     if (drag.current?.pointer !== e.pointerId) return;
     const { resume } = drag.current;
     drag.current = null;
-    if (e.type === 'pointerup') seek(previewAt(e) * duration);
-    setScrub(null);
     setPreview(null);
     if (resume && media.current!.paused && !media.current!.ended) toggle();
   };
@@ -313,22 +309,18 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
           <div className="shv-controls">
             <div className="shv-seek" style={{ '--loaded': metric(buffer) } as CSSProperties}>
               <div ref={track} className="shv-track"><i /><b /><span /></div>
-              <input aria-label="Позиция видео" aria-valuetext={time(scrub ?? position) + ' из ' + time(duration)} type="range"
-                min={0} max={duration || 1} step={0.1} value={scrub ?? position} disabled={!duration}
+              <input aria-label="Позиция видео" aria-valuetext={time(position) + ' из ' + time(duration)} type="range"
+                min={0} max={duration || 1} step={0.1} value={position} disabled={!duration}
                 onChange={(e) => seek(e.target.valueAsNumber)}
                 onPointerDown={(e) => {
                   if (!duration || e.button !== 0 || !e.isPrimary) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  e.currentTarget.focus({ preventScroll: true });
                   const v = media.current!;
-                  drag.current = { pointer: e.pointerId, resume: !v.paused };
-                  v.pause();
+                  drag.current = { pointer: e.pointerId, resume: !v.paused && !v.ended };
+                  if (!v.paused) v.pause();
                   previewAt(e);
                 }}
                 onPointerMove={previewAt} onPointerLeave={() => { if (!drag.current) setPreview(null); }}
-                onPointerUp={finishScrub} onPointerCancel={finishScrub} onLostPointerCapture={finishScrub} />
+                onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag} />
               {preview !== null && !!duration && <FramePreview src={src} ratio={preview} duration={duration} />}
             </div>
             <div className="shv-row">
@@ -343,7 +335,7 @@ function Player({ src, name = 'Видео', className = '', width, height }: Vid
                   onChange={(e) => changeVolume(e.target.valueAsNumber)} />
               </div>
               <span className="shv-time" data-long={duration >= 3600 || undefined}>
-                {time(scrub ?? position)}<span> / {time(duration)}</span>
+                {time(position)}<span> / {time(duration)}</span>
               </span>
               <div className="shv-speed">
                 <button ref={speedButton} type="button" data-no-press aria-label={`Скорость ${rate}×`} aria-expanded={menu}

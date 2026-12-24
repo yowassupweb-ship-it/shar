@@ -10,7 +10,7 @@ export interface SelectGroup { label?: string; options: SelectOption[] }
  * заголовки групп, управление с клавиатуры (↑ ↓ Enter Esc). Список не уже своей кнопки.
  * `placeholder` показывается, пока значение не выбрано (пустая строка).
  */
-export function Select({ value, onChange, groups, label, placeholder, leadingIcon, className, disabled, searchLabel, preferBelow, compactMenu }: {
+export function Select({ value, onChange, groups, label, placeholder, leadingIcon, className, disabled, searchLabel, preferBelow, compactMenu, keepFocus, onOpenChange }: {
   value: string;
   onChange: (value: string) => void;
   groups: SelectGroup[];
@@ -24,6 +24,10 @@ export function Select({ value, onChange, groups, label, placeholder, leadingIco
   preferBelow?: boolean;
   /** Короткий список — ширина по подписи самого длинного пункта. */
   compactMenu?: boolean;
+  /** Не забирать фокус у поля ввода при открытии/закрытии (мобильное Ядро: клавиатура остаётся открытой). */
+  keepFocus?: boolean;
+  /** Открылось/закрылось меню — родителю нужно не схлопывать поле, пока меню открыто. */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [anchor, setAnchor] = useState<(MenuAnchor & { element: HTMLElement }) | null>(null);
   const [query, setQuery] = useState('');
@@ -35,7 +39,8 @@ export function Select({ value, onChange, groups, label, placeholder, leadingIco
   ) })).filter((group) => group.options.length) : groups;
 
   function close() {
-    anchor?.element.focus({ preventScroll: true });
+    if (!keepFocus) anchor?.element.focus({ preventScroll: true });
+    onOpenChange?.(false);
     setAnchor(null);
     setQuery('');
   }
@@ -51,7 +56,14 @@ export function Select({ value, onChange, groups, label, placeholder, leadingIco
         aria-haspopup={searchLabel ? 'dialog' : 'menu'}
         aria-expanded={Boolean(anchor)}
         disabled={disabled}
-        onClick={(e) => { if (anchor) close(); else setAnchor({ element: e.currentTarget, align: 'start', compactBelow: preferBelow }); }}
+        onMouseDown={(e) => { if (keepFocus) e.preventDefault(); }}
+        onClick={(e) => {
+          if (anchor) close();
+          else {
+            onOpenChange?.(true);
+            setAnchor({ element: e.currentTarget, align: 'start', compactBelow: preferBelow });
+          }
+        }}
       >
         <span className="nx-select-display">{leadingIcon ?? current?.icon}<span className="nx-select-value">{current?.label ?? placeholder ?? ''}</span></span>
         <ChevronDown size={15} aria-hidden="true" />

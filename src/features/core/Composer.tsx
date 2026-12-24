@@ -144,6 +144,8 @@ export const Composer = forwardRef<ComposerHandle, {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [effort, setEffort] = useState('');
   const [plan, setPlan] = useState(false);
+  /** Открыт список выбора агента на телефоне: поле не схлопывается, пока меню открыто. */
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [picked, setPicked] = useState('');
   // Модели, которых нет в каталоге аккаунта (например, из режима «Работа» ChatGPT, если Codex их не отдал): имя вводит человек,
   // список помнится на этом устройстве. Недоступную аккаунту модель провайдер отклонит — ошибка придёт в ответ.
@@ -360,7 +362,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const noAgents = !agents.length;
   const toggleWhere = (key: string) => setStruck((cur) => { const next = new Set(cur); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   return (
-    <div className="ncore-composer" data-idle={idle || undefined}>
+    <div className="ncore-composer" data-idle={idle && !pickerOpen || undefined}>
       <WhereChips items={where} attached={attached} struck={struck} onToggle={toggleWhere} />
       {forwarded.length > 0 && <ForwardCard items={forwarded} />}
       {suggestions.length > 0 && (
@@ -377,7 +379,8 @@ export const Composer = forwardRef<ComposerHandle, {
         </div>
       )}
       {/* Одна рамка: что прикладываем, текст и панель — скрепка, кто отвечает, модель, усилие, отправка. */}
-      <form className="ncore-box" data-ready={Boolean(canSend) || undefined} data-idle={idle || undefined} aria-busy={uploading}
+      <form className="ncore-box" data-ready={Boolean(canSend) || undefined} data-idle={idle || undefined}
+        data-picker-open={pickerOpen || undefined} aria-busy={uploading}
         onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {replyTo && (
           <div className="ncore-reply-bar">
@@ -427,9 +430,12 @@ export const Composer = forwardRef<ComposerHandle, {
           </button>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
           {!!agents.length && (
-            <span className="ncore-mobile-agent">
+            <span className="ncore-mobile-agent" onMouseDown={(e) => e.preventDefault()}>
               <Select className="ncore-picker ncore-mobile-picker" leadingIcon={agent ? <BrandMark id={agent.id} size={15} /> : undefined}
-                label="Кто отвечает" value={mobileAgentValue} compactMenu onChange={(v) => setPicked(v)} groups={mobileGroups} />
+                label="Кто отвечает" value={mobileAgentValue} compactMenu keepFocus
+                onOpenChange={setPickerOpen}
+                onChange={(v) => { setPicked(v); area.current?.focus({ preventScroll: true }); }}
+                groups={mobileGroups} />
             </span>
           )}
           {agent?.id === 'kimi' && (
