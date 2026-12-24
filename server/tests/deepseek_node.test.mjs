@@ -127,6 +127,8 @@ test("DeepSeek gets full large tool results and compacts old context instead of 
   const tools = deepseekFirstTools({ workKinds: ["table", "file"] });
   assert.ok(tools.has("update_table") && tools.has("create_table"));
   assert.ok(tools.has("file_read") && tools.has("file_edit"));
+  // Поиск туров по vs-travel.ru доступен сразу, как и остальным моделям.
+  assert.ok(tools.has("tours_search") && tools.has("tours_overview") && tools.has("tour_get") && tools.has("tours_directions"));
   // 1) Компакт: старые результаты сворачиваются, свежие целы, пары tool_call_id → tool не разорваны.
   const messages = [
     { role: "system", content: "sys" },

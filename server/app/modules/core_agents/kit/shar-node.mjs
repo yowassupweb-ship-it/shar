@@ -1620,7 +1620,9 @@ const DEEPSEEK_TOOLS = {
 // чтения хватает этих, остальные появляются после tool_search. Каталог Шара у запусков «Ядра» одинаковый и меняется
 // вместе с версией ноды, поэтому повторное получение по трём HTTP-запросам на каждом ходе не нужно.
 const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item",
-  "tasks_list", "files_list", "calendar_list"]);
+  "tasks_list", "files_list", "calendar_list",
+  // Поиск туров по каталогу vs-travel.ru — сразу у всех моделей, без отдельного tool_search.
+  "tours_overview", "tours_search", "tour_get", "tours_directions"]);
 const DEEPSEEK_WORK_TOOLS = {
   document: ["edit_document", "update_document", "create_document"],
   note: ["edit_note", "update_note", "create_note"],
