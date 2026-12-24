@@ -196,3 +196,54 @@ test("DeepSeek gets full large tool results and compacts old context instead of 
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 });
+
+test("DeepSeek keeps going after identical repeated tool calls", async () => {
+  const seen = [], calls = [];
+  const server = createServer(async (req, res) => {
+    const body = await new Promise((resolve) => {
+      let raw = "";
+      req.on("data", (part) => { raw += part; });
+      req.on("end", () => resolve(JSON.parse(raw)));
+    });
+    if (req.url === "/api/mcp") {
+      if (body.method === "tools/call") calls.push(body.params);
+      const result = body.method === "tools/list"
+        ? { tools: [{ name: "read_item", description: "read", inputSchema: { type: "object", properties: {} },
+          annotations: { readOnlyHint: true } }] }
+        : body.method === "tools/call" ? { content: [{ type: "text", text: "один и тот же документ" }] } : {};
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
+      return;
+    }
+    seen.push(body);
+    const turn = seen.length;
+    const delta = turn <= 5
+      ? { tool_calls: [{ index: 0, id: `same-${turn}`, function: { name: "read_item", arguments: '{"id":"doc1"}' } }] }
+      : { content: "Готово" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: turn <= 5 ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const temp = mkdtempSync(path.join(os.tmpdir(), "shar-deepseek-repeat-"));
+  const env = { SHAR_URL: process.env.SHAR_URL, SHAR_DEEPSEEK_API: process.env.SHAR_DEEPSEEK_API };
+  process.env.SHAR_NODE_TEST = "1";
+  process.env.SHAR_URL = url;
+  process.env.SHAR_NODE_TOKEN = "test";
+  process.env.SHAR_DEEPSEEK_API = url;
+  try {
+    const { runDeepSeek } = await import("../app/modules/core_agents/kit/shar-node.mjs");
+    const job = { id: "rep1", userId: "u", threadId: "rep-t1", model: "deepseek-chat", apiKey: "test", prompt: "прочитай документ",
+      mcp: { url: `${url}/api/mcp`, token: "test" } };
+    const state = await runDeepSeek(job, { base: temp }, "", { send: () => undefined }, { stopped: false, child: null });
+    assert.equal(state.text, "Готово");
+    assert.equal(state.failure, "");
+    assert.equal(seen.length, 6, "пять одинаковых вызовов и финальный ответ — без остановки на четвёртом");
+    assert.equal(calls.length, 5);
+    assert.equal(state.steps.filter((s) => s.kind === "tool" && s.name === "read_item").length, 5);
+  } finally {
+    server.close();
+    rmSync(temp, { recursive: true, force: true });
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});

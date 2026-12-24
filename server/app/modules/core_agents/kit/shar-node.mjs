@@ -497,44 +497,9 @@ function streamCli(command, args, opts, entry, handle, state) {
   });
 }
 
-function stableValue(value) {
-  if (Array.isArray(value)) return value.map(stableValue);
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableValue(value[key])]));
-  return value;
-}
-
-/**
- * Страж зацикливания: четвёртый одинаковый вызов (то же имя и те же параметры) останавливает ответ. true — остановили.
- * Считается по параметрам, поэтому звать его можно, только когда они известны: Kimi (ACP) присылает вызов БЕЗ параметров —
- * они стримятся следующими событиями, — и подсчёт по пустым параметрам принимал разные вызовы одного инструмента
- * (tool_search, edit_document) за «одинаковые» и обрывал рабочий ответ.
- */
-function trackRepeat(state, step, report, entry = null) {
-  state.toolCalls ||= new Map();
-  let signature = `${step.name}:${step.input || ""}`;
-  try { signature = `${step.name}:${JSON.stringify(stableValue(JSON.parse(step.input || "{}")))}`; } catch { /* текст команды уже однозначен */ }
-  const count = (state.toolCalls.get(signature) || 0) + 1;
-  state.toolCalls.set(signature, count);
-  if (count > 1) step.repeat = count;
-  if (count === 3) report.send({ type: "progress", reasoning: `Третий одинаковый вызов ${step.name}; ещё один остановит ответ` });
-  if (count < 4) return false;
-  state.failure = `Остановлено: агент четыре раза повторил одинаковый вызов ${step.name} с теми же параметрами`;
-  step.is_error = true;
-  step.output = state.failure;
-  report.send({ type: "progress", steps: state.steps, reasoning: state.failure });
-  try { entry?.child?.kill(); } catch { /* процесс уже завершился */ }
-  return true;
-}
-
-function addStep(state, step, report, entry = null) {
-  // deferRepeat — параметры вызова ещё не пришли: страж сработает позже (trackRepeat), когда они будут известны.
-  // Пустая заглушка (ACP объявляет вызов до параметров) не опознаёт повтор и не должна задеть страж зацикливания.
-  if (step.kind === "tool" && !step.deferRepeat && step.input && step.input !== "{}") {
-    state.toolCalls ||= new Map();
-    const stop = trackRepeat(state, step, report, entry);
-    if (stop) { state.steps.push(step); return step; }
-  }
-  // В ленте держим последние 400 шагов: при многочасовой работе новые шаги не пропадают из-за старого предела.
+function addStep(state, step, report) {
+  // Повторные одинаковые вызовы инструмента не останавливают ответ: агент может перечитывать один и тот же
+  // материал, пока ищет решение. В ленте держим последние 400 шагов, чтобы длинная работа не пропадала из-за предела.
   if (state.steps.length >= 400) state.steps.shift();
   state.steps.push(step);
   report.send({ type: "progress", steps: state.steps });
@@ -1306,7 +1271,7 @@ async function runKimi(job, dirs, resumeId, report, entry) {
     if (kind === "tool_call") {
       const id = String(u.toolCallId || u.id || "");
       // ACP может прислать тот же tool_call повторно по мере обновления состояния. Это один вызов,
-      // а не новая задача в ленте; счётчик повторов должен видеть только разные toolCallId.
+      // а не новая задача в ленте.
       if (id && toolSteps.has(id)) return;
       if (answering && state.text) addStep(state, { kind: "text", text: clip(state.text, MAX_STEP_TEXT) }, report);
       answering = false;
@@ -1315,7 +1280,7 @@ async function runKimi(job, dirs, resumeId, report, entry) {
       if (/ExitPlanMode/i.test(name) && typeof input === "object" && input && typeof input.plan === "string") state.planText = input.plan;
       // Параметры вызова Kimi присылает не сразу (tool_call приходит с пустыми): их собирают промежуточные обновления.
       const known = input && typeof input === "object" ? Object.keys(input).length > 0 : Boolean(input);
-      const step = addStep(state, { kind: "tool", name, hint: hintOf(name, input), input: known ? clip(stringify(input), MAX_STEP_INPUT) : "", at: Date.now(), deferRepeat: !known }, report, entry);
+      const step = addStep(state, { kind: "tool", name, hint: hintOf(name, input), input: known ? clip(stringify(input), MAX_STEP_INPUT) : "", at: Date.now() }, report);
       if (step && id) toolSteps.set(id, step);
       report.send({ type: "progress", phase: HINTS[name]?.toLowerCase() || "работает", body: "" });
       return;
@@ -1347,11 +1312,6 @@ async function runKimi(job, dirs, resumeId, report, entry) {
       step.is_error = u.status === "failed";
       step.ms = Date.now() - step.at;
       delete step.at;
-      // Теперь параметры известны — страж зацикливания считает по ним.
-      if (step.deferRepeat) {
-        delete step.deferRepeat;
-        if (trackRepeat(state, step, report, entry)) { report.send({ type: "progress", steps: state.steps, reasoning: state.failure }); return; }
-      }
       report.send({ type: "progress", steps: state.steps, phase: "думает" });
       return;
     }
@@ -1362,7 +1322,7 @@ async function runKimi(job, dirs, resumeId, report, entry) {
         const mark = { completed: "✓", in_progress: "▶", pending: "○" };
         const lines = entries.map((e) => `${mark[e.status] || "○"} ${kimiText(e.content)}`).join("\n");
         if (todoStep) todoStep.output = clip(lines, MAX_STEP_OUTPUT);
-        else todoStep = addStep(state, { kind: "tool", name: "Список дел", hint: "План работы", input: "", output: clip(lines, MAX_STEP_OUTPUT), deferRepeat: true }, report, entry);
+        else todoStep = addStep(state, { kind: "tool", name: "Список дел", hint: "План работы", input: "", output: clip(lines, MAX_STEP_OUTPUT) }, report);
         report.send({ type: "progress", steps: state.steps, phase: "планирует" });
       } else report.send({ type: "progress", phase: "планирует" });
       return;
@@ -1575,9 +1535,9 @@ function runGemini(job, dirs, resumeId, report, entry) {
 
 // Адрес API читаем на каждый запрос: тесты и локальные прокси меняют SHAR_DEEPSEEK_API без перезапуска модуля.
 const deepseekApi = () => process.env.SHAR_DEEPSEEK_API || "https://api.deepseek.com";
-// Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. От зацикливания
-// стоят страж одинаковых вызовов (trackRepeat) и общий таймаут задачи; отдельного предела числа раундов нет, чтобы
-// долгие задачи вроде разбора таблиц и подготовки документов не обрывались посередине.
+// Раунд — один ответ модели: либо финальный текст, либо пачка вызовов инструментов и продолжение. Повторные
+// одинаковые вызовы не останавливают ответ — агент может перечитывать материал, пока ищет решение; есть только
+// общий таймаут задачи. Отдельного предела числа раундов нет, чтобы долгие задачи вроде разбора таблиц не обрывались.
 // Рассуждающие модели DeepSeek делят max_tokens между рассуждением и ответом. 8192 — предел ответа deepseek-chat;
 // flash/reasoner/v4 на длинной задаче тратят больше на «ход мысли», и при 8192 ответ обрывался пустым.
 const DEEPSEEK_CHAT_MAX_TOKENS = 8192;
@@ -2142,7 +2102,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
         totals.thinking += Number(u.completion_tokens_details?.reasoning_tokens) || 0;
         totals.context = Number(u.prompt_tokens) || totals.context; // контекст — размер последнего запроса
       }
-      if (state.failure) break; // страж зацикливания остановил ответ во время вызова инструмента
+      if (state.failure) break; // ошибка остановила ответ во время вызова инструмента
       if (!turn.toolCalls.length) {
         const chunk = String(turn.text || "");
         const combined = answerPrefix + chunk;
@@ -2255,7 +2215,7 @@ async function runDeepSeek(job, dirs, resumeId, report, entry) {
     return state;
   } catch (error) {
     const stopped = entry.stopped || error?.name === "AbortError";
-    // Отмена, таймаут и страж зацикливания уже объяснены в state — причину не подменяем, но ход в историю пишем.
+    // Отмена и таймаут уже объяснены в state — причину не подменяем, но ход в историю пишем.
     if (state.failure || stopped) {
       saveDeepseekTurn(dirs, job.threadId, history, prompt, state.failure || state.text || (stopped ? "Остановлено человеком." : "Запрос прерван."));
       return state;
