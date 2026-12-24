@@ -45,11 +45,16 @@ export function prepareReaction(row: HTMLElement, emoji: string, source: HTMLEle
 }
 
 const resizes = new WeakMap<HTMLElement, Animation[]>();
+const heightAnimations = new WeakMap<HTMLElement, Animation>();
 const shrinkTiming = { duration: 265, easing: 'cubic-bezier(.42,0,.24,1)' };
 
 export type ReactionLayout = {
   bubble?: DOMRect;
   line: HTMLElement;
+  /** Высота строки до обновления — чтобы плавно менять её и при появлении реакций под фото. */
+  lineHeight?: number;
+  hadDirect?: boolean;
+  scrollTop?: number;
   outerHeight?: number;
   positions: Map<string, DOMRect>;
   leaving: HTMLElement[];
@@ -61,14 +66,18 @@ export function measureReactions(line: HTMLElement, before: MessageReactions = {
   const keys = Object.keys(before);
   const changed = keys.some((emoji) => (before[emoji]?.length ?? 0) !== (after[emoji]?.length ?? 0));
   if (!changed && keys.length === Object.keys(after).length) return null;
+  const lineRect = line.getBoundingClientRect();
   const layout: ReactionLayout = {
     line,
+    lineHeight: lineRect.height,
+    hadDirect: Boolean(line.querySelector(':scope > .cxm-reactions')),
+    scrollTop: line.closest<HTMLElement>('.cxm-scroll')?.scrollTop ?? 0,
     bubble: line.querySelector('.cxm-bubble')?.getBoundingClientRect(),
     positions: new Map(),
     leaving: [],
   };
   if (!keys.length || !line.parentElement) return layout;
-  if (line.querySelector(':scope > .cxm-reactions')) layout.outerHeight = line.getBoundingClientRect().height;
+  if (layout.hadDirect) layout.outerHeight = lineRect.height;
   const row = line.parentElement.getBoundingClientRect();
   const visible = Object.keys(after).filter((emoji) => after[emoji]?.length);
   const kept = new Set(visible.slice(0, 3));
@@ -99,10 +108,45 @@ export function measureReactions(line: HTMLElement, before: MessageReactions = {
 function settleReactions(row: HTMLElement, layout: ReactionLayout) {
   // У фото реакции лежат отдельной строкой под снимком. Сам снимок остаётся неподвижен.
   const line = layout.line;
-  line.getAnimations().find((a) => a.id === 'cxm-height')?.cancel();
-  if (layout.outerHeight) {
-    const gap = layout.outerHeight - line.getBoundingClientRect().height;
-    if (gap > 1) line.animate([{ paddingBottom: `${gap}px` }, { paddingBottom: '0px' }], { ...shrinkTiming, id: 'cxm-height' });
+  const prevHeight = heightAnimations.get(line);
+  if (prevHeight) { prevHeight.cancel(); heightAnimations.delete(line); }
+  for (const animation of line.getAnimations()) if (animation.id === 'cxm-height') animation.cancel();
+  line.style.paddingBottom = '';
+  line.style.marginBottom = '';
+  const directAfter = Boolean(line.querySelector(':scope > .cxm-reactions'));
+  const oldHeight = layout.lineHeight ?? layout.outerHeight;
+  if (oldHeight !== undefined && (layout.hadDirect || directAfter)) {
+    // Плавно меняем высоту строки в обе стороны: рост — через отрицательный margin-bottom (сразу
+    // компенсирует новый ряд под фото), сжатие — через padding-bottom. Стартовый размер сразу кладём
+    // в inline-стиль: до первого кадра анимации список не успевает схлопнуться и не дёргает прокрутку.
+    // Замер после удаления реакции на миг уменьшает список — браузер успевает поджать scrollTop;
+    // возвращаем его на место до отрисовки, пока не выставлен стартовый padding/margin.
+    const scroller = line.closest<HTMLElement>('.cxm-scroll');
+    const savedTop = layout.scrollTop ?? scroller?.scrollTop ?? 0;
+    const delta = line.getBoundingClientRect().height - oldHeight;
+    if (delta > 1) {
+      line.style.marginBottom = `${-delta}px`;
+      if (scroller && Math.abs(scroller.scrollTop - savedTop) > 0.5) scroller.scrollTop = savedTop;
+      const animation = line.animate([{ marginBottom: `${-delta}px` }, { marginBottom: '0px' }],
+        { duration: 210, easing: 'cubic-bezier(.28,.04,.18,1)', id: 'cxm-height', fill: 'backwards' });
+      heightAnimations.set(line, animation);
+      animation.onfinish = () => {
+        if (heightAnimations.get(line) !== animation) return;
+        heightAnimations.delete(line);
+        line.style.marginBottom = '';
+      };
+    } else if (delta < -1) {
+      line.style.paddingBottom = `${-delta}px`;
+      if (scroller && Math.abs(scroller.scrollTop - savedTop) > 0.5) scroller.scrollTop = savedTop;
+      const animation = line.animate([{ paddingBottom: `${-delta}px` }, { paddingBottom: '0px' }],
+        { ...shrinkTiming, id: 'cxm-height', fill: 'backwards' });
+      heightAnimations.set(line, animation);
+      animation.onfinish = () => {
+        if (heightAnimations.get(line) !== animation) return;
+        heightAnimations.delete(line);
+        line.style.paddingBottom = '';
+      };
+    }
   }
   for (const ghost of layout.leaving) {
     row.append(ghost);
@@ -128,16 +172,22 @@ function settleReactions(row: HTMLElement, layout: ReactionLayout) {
 
 /** Меняем размер самой подложки, не масштабируя текст. Лента получает
  * промежуточную высоту, поэтому соседние сообщения тоже смещаются плавно. */
-function resizeReactionBubble(row: HTMLElement, from: DOMRect): void {
+function resizeReactionBubble(row: HTMLElement, from: DOMRect, savedTop = 0): void {
   const bubble = row.querySelector<HTMLElement>('.cxm-bubble');
   if (!bubble?.animate || !from.height || !motion.canMove()) return;
   resizes.get(bubble)?.forEach((a) => a.cancel());
   resizes.delete(bubble);
+  const scroller = bubble.closest<HTMLElement>('.cxm-scroll');
   const to = bubble.getBoundingClientRect();
   const delta = from.height - to.height;
   if (!to.height || (Math.abs(delta) < 1 && Math.abs(from.width - to.width) < 1)) return;
   const shrinking = delta > 0;
-  const timing = shrinking ? shrinkTiming : { duration: 210, easing: 'cubic-bezier(.28,.04,.18,1)' };
+  // Стартовый размер держим inline-стилем: иначе до первого кадра анимации лента видит итоговую
+  // высоту, прокрутка успевает прыгнуть вниз, и только потом анимация возвращает её обратно.
+  bubble.style.width = `${from.width}px`;
+  bubble.style.height = `${from.height}px`;
+  if (scroller && Math.abs(scroller.scrollTop - savedTop) > 0.5) scroller.scrollTop = savedTop;
+  const timing = { ...(shrinking ? shrinkTiming : { duration: 210, easing: 'cubic-bezier(.28,.04,.18,1)' }), fill: 'backwards' as const };
   const dimensions = (b: DOMRect) => ({ width: b.width + 'px', height: b.height + 'px' });
   const text = bubble.querySelector<HTMLElement>(':scope > .cxm-text');
   const animations: Animation[] = [];
@@ -151,7 +201,12 @@ function resizeReactionBubble(row: HTMLElement, from: DOMRect): void {
   const resize = bubble.animate([dimensions(from), dimensions(to)], timing);
   animations.push(resize);
   resizes.set(bubble, animations);
-  resize.onfinish = () => { if (resizes.get(bubble) === animations) resizes.delete(bubble); };
+  resize.onfinish = () => {
+    if (resizes.get(bubble) !== animations) return;
+    resizes.delete(bubble);
+    bubble.style.width = '';
+    bubble.style.height = '';
+  };
 }
 
 /** Вызывается до отрисовки кадра, когда React уже расставил капсулы в строке. */
@@ -168,7 +223,7 @@ export function animateReactions(row: HTMLElement, before: MessageReactions = {}
   for (const ghost of row.querySelectorAll<HTMLElement>(':scope > .cxm-reaction-leaving')) {
     if (after[ghost.dataset.leaving!]?.length || (!ghost.dataset.leaving && Object.keys(after).length > 3)) ghost.remove();
   }
-  if (layout?.bubble) resizeReactionBubble(row, layout.bubble);
+  if (layout?.bubble) resizeReactionBubble(row, layout.bubble, layout.scrollTop ?? 0);
   if (layout && typeof row.animate === 'function') settleReactions(row, layout);
   for (const chip of row.querySelectorAll<HTMLElement>('.cxm-reaction[data-reaction]')) {
     const emoji = chip.dataset.reaction!;
