@@ -252,7 +252,8 @@
   font-weight: var(--weight-semibold);
   pointer-events: none;
 }
-.cxm-video { display: block; width: 100%; max-height: 300px; background: #000; }
+.cxm-video.shv:not(:fullscreen) { width: min(390px, 72vw); max-width: 100%; max-height: 300px; }
+.cxm-video + .cxm-video { margin-top: 4px; }
 .cxm-media-only { position: relative; }
 .cxm-overlay-pill,
 .cxm-overlay-time {

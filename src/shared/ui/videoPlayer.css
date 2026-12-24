@@ -1,0 +1,107 @@
+/* Локальная палитра нужна и в полном экране, где фон сообщения уже не виден. */
+.shv {
+  --ink: #fff;
+  --blue: #5dafff;
+  position: relative; isolation: isolate; container: player / size;
+  width: 100%; min-width: 0; aspect-ratio: var(--ratio, 1.7778); min-height: 150px; max-height: 66dvh;
+  overflow: hidden; border-radius: 16px; background: #101216; color: var(--ink);
+  font-family: var(--font-sans, system-ui); font-variant-numeric: tabular-nums;
+  user-select: none; -webkit-user-select: none; line-height: 1;
+}
+.shv:fullscreen, .shv[data-full] { width: 100%; height: 100%; max-height: none; border-radius: 0; }
+.shv > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+.shv button {
+  display: inline-grid; place-items: center; flex: none; cursor: pointer; color: inherit;
+  background: transparent; padding: 0; margin: 0; border: 0; box-shadow: none; border-radius: 9px;
+  font: inherit; touch-action: manipulation;
+}
+.shv button:focus-visible, .shv input:focus-visible, .shv a:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; box-shadow: none; }
+.shv .shv-surface { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+.shv-center, .shv-spin { position: absolute; top: calc(50% - 13px); translate: 0 -50%; }
+.shv[data-menu] .shv-center { opacity: 0; }
+.shv-center {
+  display: grid; place-items: center; width: clamp(46px, 14cqw, 70px); aspect-ratio: 1; border-radius: 50%;
+  background: rgb(16 26 42 / .64); backdrop-filter: blur(16px); border: 1px solid #ffffff50;
+  box-shadow: 0 5px 24px #0003, inset 0 1px 0 #ffffff17;
+}
+.shv-center .lucide-play { margin-left: 3px; }
+.shv-spin { width: 32px; height: 32px; border: 3px solid #ffffff45; border-top-color: var(--blue); border-radius: 50%; }
+.shv-heading, .shv-feedback, .shv-tip { position: absolute; display: flex; align-items: center; pointer-events: none; }
+.shv-heading { inset: 0 0 auto; gap: 12px; padding: 22px 24px 48px; background: linear-gradient(#05070bcc, transparent); font-size: 15px; }
+.shv-heading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shv-feedback, .shv-tip {
+  left: 50%; translate: -50% 0; white-space: nowrap; padding: 7px 10px; font-size: 12px;
+  background: #101419ee; color: #fff; border-radius: 9px; box-shadow: 0 3px 14px #0003;
+}
+.shv-feedback { top: 12%; }
+.shv-controls {
+  position: absolute; inset: auto 0 0; padding: 0 13px 7px; color: #fff;
+  background: linear-gradient(transparent, rgb(5 8 13 / .83));
+}
+.shv-controls::before { content: ""; position: absolute; inset: -42px 0 0; z-index: -1; pointer-events: none; background: linear-gradient(transparent, #090d1680); }
+.shv-row, .shv-volume { display: flex; align-items: center; gap: 3px; }
+.shv-row { margin-inline: -5px; font-size: 12px; font-weight: 550; }
+.shv-row button { min-width: 32px; min-height: 32px; }
+.shv-row svg { width: 18px; height: 18px; stroke-width: 2; }
+.shv-row > button:first-child svg { width: 16px; height: 16px; }
+.shv-time { margin: 0 auto 0 5px; white-space: nowrap; text-shadow: 0 1px 3px #0008; }
+.shv-time span { color: #ffffffbd; }
+.shv-volume input { width: 68px; height: 26px; padding: 0; margin: 0 6px 0 0; accent-color: var(--ink); cursor: pointer; }
+.shv-speed > button { padding: 0 7px; min-width: 43px; }
+.shv-row button:is([aria-expanded="true"], [aria-pressed="true"]) { color: var(--blue); background: #70afff2e; }
+.shv-rates {
+  position: absolute; bottom: 100%; right: 10px; display: flex;
+  width: min(346px, calc(100% - 20px));
+  border-radius: 13px; padding: 4px; background: #131820f2; border: 1px solid #ffffff26; box-shadow: 0 5px 22px #0005;
+}
+.shv-row .shv-rates button { min-width: 0; flex: 1; white-space: nowrap; }
+.shv-seek { height: 22px; display: flex; align-items: center; position: relative; }
+.shv-track, .shv-track i, .shv-track b {
+  position: absolute; height: 4px; width: 100%; border-radius: 6px; background: #ffffff40; pointer-events: none;
+}
+.shv-track i { left: 0; width: var(--loaded); background: #ffffff55; }
+.shv-track b { left: 0; width: var(--played); background: var(--blue); }
+.shv-track b::after {
+  content: ""; position: absolute; right: 0; top: 50%; translate: 50% -50%; width: 10px; height: 10px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 5px #0006;
+}
+.shv-seek input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0;
+  padding: 0; border: 0; cursor: pointer; touch-action: none;
+}
+.shv-seek:focus-within .shv-track { outline: 2px solid white; outline-offset: 3px; }
+.shv-tip { bottom: 100%; }
+.shv[data-idle] :is(.shv-controls, .shv-heading) { opacity: 0; pointer-events: none; }
+.shv[data-idle] .shv-surface { cursor: none; }
+.shv-error { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 14px; padding: 12px; font-size: 13px; text-align: center; line-height: 1.4; }
+.shv-error button, .shv-error a { padding: 8px 13px; border-radius: 10px; background: #ffffff1a; color: white; text-decoration: none; }
+.shv-error a { margin-left: 8px; background: #1468c9; }
+.shv-error div { display: flex; }
+@media (hover: hover) {
+  .shv-row button:hover { background: #ffffff24; }
+  .shv-surface:hover .shv-center { background: #126acd; border-color: #ffffff57; }
+  .shv-seek:hover .shv-track b::after { scale: 1.25; }
+}
+@container player (max-width: 460px) { .shv-volume input { display: none; } }
+@container player (max-width: 325px) {
+  .shv-row .shv-pip { display: none; }
+  .shv-row { gap: 0; font-size: 11px; }
+  .shv-speed > button { min-width: 36px; padding: 0 4px; }
+}
+@container player (max-width: 245px) { .shv-time span { display: none; } .shv-speed { display: none; } }
+@container player (min-width: 620px) {
+  .shv-controls { padding: 0 20px 14px; }
+  .shv-row { font-size: 14px; gap: 6px; }
+  .shv-row button { min-height: 40px; min-width: 42px; }
+  .shv-row svg { width: 21px; height: 21px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shv-controls, .shv-heading { transition: opacity .17s ease; }
+  .shv button, .shv-center { transition: background-color .15s ease, color .15s ease, scale .15s ease; }
+  .shv-row button:active, .shv-surface:active .shv-center { scale: .94; }
+  .shv-track b::after { transition: scale .14s ease; }
+  .shv-spin { animation: shv-wait .8s linear infinite, shv-in .18s .18s backwards; }
+  .shv-rates { animation: shv-in .12s ease; }
+  @keyframes shv-wait { to { rotate: 360deg; } }
+  @keyframes shv-in { from { opacity: 0; } }
+}

@@ -1,4 +1,5 @@
 import { ScrollTable } from '@/shared/ui/ScrollTable';
+import { VideoPlayer } from '@/shared/ui/VideoPlayer';
 import { openEventById } from '@/features/calendar';
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -74,10 +75,11 @@ export function classify(m: Message): Parts {
   const isAudio = (a: Att) => a.type === 'audio' || AUDIO_RE.test(String(a.url || a.name || ''));
   const isImage = (a: Att) => a.type === 'image' || (!a.type && IMAGE_RE.test(String(a.name || a.url)));
   const images = atts.filter(isImage);
-  const videos = atts.filter((a) => a.type === 'video');
+  const isVideo = (a: Att) => a.type === 'video' || (!a.type && (a.mimeType?.startsWith('video/') || /\.(mp4|mov|webm|m4v|mkv)(?:[?#]|$)/i.test(a.name || a.url)));
+  const videos = atts.filter(isVideo);
   const voice = atts.filter((a) => a.type === 'voice');
   const audios = atts.filter((a) => a.type !== 'voice' && isAudio(a));
-  const files = atts.filter((a) => !isImage(a) && a.type !== 'video' && a.type !== 'voice' && !isAudio(a));
+  const files = atts.filter((a) => !isImage(a) && !isVideo(a) && a.type !== 'voice' && !isAudio(a));
   const hasText = Boolean(m.content?.trim());
   const poll = m.metadata?.poll;
   const sticker = m.metadata?.sticker?.url ? m.metadata.sticker : undefined;
@@ -445,7 +447,7 @@ export function Media({ images, videos, maxWidth, maxHeight, onOpen }: {
     <>
       {photos}
       {videos.map((v, i) => (
-        <video key={v.url + i} className="cxm-video" src={v.url} controls playsInline preload="metadata" onClick={(e) => e.stopPropagation()} />
+        <VideoPlayer key={v.url + i} className="cxm-video" src={v.url} name={v.name} width={v.width} height={v.height} />
       ))}
     </>
   );

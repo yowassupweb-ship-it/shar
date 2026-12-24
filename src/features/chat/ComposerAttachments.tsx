@@ -3,6 +3,7 @@ import { BarChart3, Camera, ChevronLeft, ChevronRight, Images, Play, X } from 'l
 import { FileGlyph, fmtBytes, kindOf } from '@/features/files';
 import { Menu, MenuItem, Sheet, type MenuAnchor } from '@/shared/ui/overlay';
 import { SectionGlyph } from '@/shared/ui/SectionGlyphs';
+import { VideoPlayer } from '@/shared/ui/VideoPlayer';
 import { lazyComponent } from '@/shared/ui/lazy';
 import { ComposerAttach } from './composerIcons';
 import { ReminderIcon } from './messageIcons';
@@ -77,7 +78,8 @@ function Preview({ file, full = false }: { file: File; full?: boolean }) {
   }, [file, media]);
   if (!media || failed) return <FileGlyph kind={kind} name={file.name} size={full ? 'lg' : 'sm'} />;
   if (!url) return null;
-  if (kind === 'video') return <><video src={url} preload="metadata" playsInline muted={!full} controls={full} onError={() => setFailed(true)} />{!full && <Play size={16} fill="currentColor" />}</>;
+  if (kind === 'video' && full) return <VideoPlayer src={url} name={file.name} />;
+  if (kind === 'video') return <><video src={url} preload="metadata" playsInline muted onError={() => setFailed(true)} /><Play size={16} fill="currentColor" /></>;
   if (kind === 'audio') return <audio controls src={url} onError={() => setFailed(true)} />;
   return <img src={url} alt="" draggable={false} onError={() => setFailed(true)} />;
 }

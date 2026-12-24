@@ -12,6 +12,7 @@ import { FileGlyph } from './FileGlyph';
 import { downloadOnClick } from '@/shared/platform/download';
 import { canOpenInEditor, openInEditor, viewKindOf, type FileRef } from '@/features/workspace';
 import { DocOverlay } from './DocOverlay';
+import { VideoSheet } from '@/shared/ui/VideoSheet';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 
@@ -119,6 +120,7 @@ export function ChatFiles({ lead, chat, onBack, onSwitch, days = false, source =
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; start: number } | null>(null);
   /** Документ во встроенном просмотре (PDF, Word, Excel, CSV, текст, HTML). */
   const [doc, setDoc] = useState<FileRef | null>(null);
+  const [video, setVideo] = useState<{ url: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try { setList(await source.loadFiles(chat.chatId)); setPhase('ready'); } catch { setPhase((p) => (p === 'ready' ? p : 'error')); }
@@ -138,7 +140,7 @@ export function ChatFiles({ lead, chat, onBack, onSwitch, days = false, source =
   const images = media.filter((a) => kindOf(a.filename, a.fileType, a.mimeType) === 'image');
 
   const openMedia = (a: ChatAttachment) => {
-    if (kindOf(a.filename, a.fileType, a.mimeType) !== 'image') { window.open(fileUrl(a.url), '_blank', 'noopener'); return; }
+    if (kindOf(a.filename, a.fileType, a.mimeType) === 'video') { setVideo({ url: fileUrl(a.url), name: a.filename }); return; }
     setViewer({
       items: images.map((x) => ({ url: fileUrl(x.url), name: x.filename, author: x.authorName, date: fmtDate(x.createdAt), messageId: x.messageId })),
       start: Math.max(0, images.indexOf(a)),
@@ -276,6 +278,7 @@ export function ChatFiles({ lead, chat, onBack, onSwitch, days = false, source =
       </div>
       {viewer && <ImageViewer items={viewer.items} start={viewer.start} onClose={() => setViewer(null)} onJump={(messageId) => { setViewer(null); jump(images.find((x) => x.messageId === messageId)); }} />}
       {doc && <DocOverlay file={doc} onClose={() => setDoc(null)} />}
+      {video && <VideoSheet {...video} onClose={() => setVideo(null)} />}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import { DocModal } from '@/features/workspace';
 import { downloadOnClick } from '@/shared/platform/download';
 import { overlayRoot, Sheet, useEscape } from '@/shared/ui/overlay';
 import { Spinner } from '@/shared/ui/Spinner';
+import { VideoSheet } from '@/shared/ui/VideoSheet';
 import type { TaskFile } from './attachments';
 
 const ImageViewer = lazy(() => import('@/shared/ui/ImageViewer'));
@@ -34,11 +35,12 @@ export default function TaskFilePreview({ file, onClose }: { file: TaskFile; onC
   if (kind === 'image' || (file.type === 'file' && file.image)) {
     return <Suspense fallback={<Spinner size={20} label="Открываю изображение" />}><ImageViewer items={[source]} start={0} onClose={onClose} /></Suspense>;
   }
-  if (kind === 'audio' || kind === 'video') {
+  if (kind === 'video') return <VideoSheet url={url} name={name} onClose={onClose} />;
+  if (kind === 'audio') {
     return (
-      <Sheet title={name} onClose={onClose} wide={kind === 'video'}
+      <Sheet title={name} onClose={onClose}
         footer={<a className="nx-primary" href={url} download={name} onClick={downloadOnClick(url, name)}>Скачать</a>}>
-        {kind === 'video' ? <video controls playsInline src={url} style={{ width: '100%', maxHeight: '65vh' }} /> : <audio controls src={url} style={{ width: '100%' }} />}
+        <audio controls src={url} style={{ width: '100%' }} />
       </Sheet>
     );
   }

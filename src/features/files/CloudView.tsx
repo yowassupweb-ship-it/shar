@@ -35,6 +35,7 @@ import { downloadFile, downloadMany } from '@/shared/platform/download';
 import { recordVisit } from '@/features/spotlight';
 import { canOpenInEditor, openInEditor, viewKindOf, type FileRef } from '@/features/workspace';
 import { DocOverlay } from './DocOverlay';
+import { VideoSheet } from '@/shared/ui/VideoSheet';
 
 const ImageViewer = lazyComponent(() => import('@/shared/ui/ImageViewer'));
 
@@ -145,6 +146,7 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
   const [viewer, setViewer] = useState<{ items: ViewerItem[]; start: number } | null>(null);
   /** Документ во встроенном просмотре (PDF, Word, Excel, CSV, текст, HTML). */
   const [doc, setDoc] = useState<FileRef | null>(null);
+  const [video, setVideo] = useState<{ url: string; name: string } | null>(null);
   const users = useChatStore((s) => s.users);
 
   // Какая папка открыта сейчас. Ответ на запрос другой папки (корня, который грузился, пока из адреса разбиралась
@@ -306,7 +308,8 @@ export default function CloudView({ lead, trail, onOpenFolder, onCrumb, highligh
       setViewer({ items, start: Math.max(0, images.findIndex((x) => x.id === f.id)) });
       return;
     }
-    // Документы — во встроенном просмотре, остальное — скачать (не внешний браузер с адресом 127.0.0.1).
+    if (k === 'video') { setVideo({ url: fileUrl(f.url), name: f.name }); return; }
+    // Документы — во встроенном просмотре, остальное — скачать.
     if (viewKindOf(f.name)) { setDoc({ url: fileUrl(f.url), name: f.name, size: f.size }); return; }
     downloadFile(fileUrl(f.url), f.name);
   };
@@ -572,7 +575,7 @@ ${url}` });
   // Ctrl+V — файлы из системного буфера (или скопированное здесь). Поля ввода и открытые окна вставку не отдают.
   const hovered = useRef<string | null>(null);
   const live = useRef({ upload, pasteHeld, copyFile, replaceFromClipboard, files: [] as CloudFile[], busy: false });
-  live.current = { upload, pasteHeld, copyFile, replaceFromClipboard, files: data?.files || [], busy: Boolean(sheet || doc || viewer || menu || renaming || creating) };
+  live.current = { upload, pasteHeld, copyFile, replaceFromClipboard, files: data?.files || [], busy: Boolean(sheet || doc || video || viewer || menu || renaming || creating) };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -1062,6 +1065,7 @@ ${url}` });
       )}
       {viewer && <ImageViewer items={viewer.items} start={viewer.start} onClose={() => setViewer(null)} />}
       {doc && <DocOverlay file={doc} onClose={() => setDoc(null)} />}
+      {video && <VideoSheet {...video} onClose={() => setVideo(null)} />}
     </section>
   );
 }

@@ -50,7 +50,7 @@
 .cxa-remove { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; padding: 0; justify-content: center; border: 0; border-radius: 50%; color: var(--text-2); background: color-mix(in srgb, var(--text-main) 9%, transparent); }
 .cxa-card[data-media] .cxa-remove { background: var(--media-scrim); color: var(--on-media); }
 .cxa-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 6px; }
-.cxa-preview img, .cxa-preview video, .cxa-preview audio { max-width: 100%; max-height: 48dvh; border-radius: 14px; }
+.cxa-preview > img, .cxa-preview > .shv:not(:fullscreen), .cxa-preview > audio { max-width: 100%; max-height: 48dvh; border-radius: 14px; }
 .cxa-preview strong { font-size: var(--text-md); margin-top: 8px; overflow-wrap: anywhere; max-width: 100%; }
 .cxa-order { font-variant-numeric: tabular-nums; gap: 16px; }
 .cxa-order .nx-icon-btn { width: 40px; height: 40px; }
