@@ -90,6 +90,8 @@ export interface CoreMessage {
   props: CoreProps;
   status: CoreStatus;
   createdAt: string;
+  /** Сколько секунд прошло с создания сообщения по часам сервера (не зависит от часов устройства). */
+  ageSeconds?: number;
   /** Только у своих, ещё не подтверждённых сервером. */
   local?: 'sending' | 'failed';
 }

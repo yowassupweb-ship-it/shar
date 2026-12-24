@@ -59,12 +59,19 @@ function Attachments({ files }: { files: NonNullable<CoreMessage['props']['attac
   );
 }
 
-/** «Думает… 12 с» — секунды идут сами, пока агент работает. */
-function Elapsed({ since }: { since: string }) {
-  const [, tick] = useState(0);
-  useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(t); }, []);
-  const s = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
-  return <>{s >= 60 ? `${Math.floor(s / 60)} мин ${s % 60} с` : `${s} с`}</>;
+/** «Думает… 12 с» — секунды идут сами, пока агент работает. Отсчёт от возраста сообщения, который посчитал сервер:
+ *  часы телефона или компьютера могут спешить на 5–10 секунд, и по createdAt таймер прыгал вперёд. */
+function Elapsed({ since, ageSeconds }: { since: string; ageSeconds?: number }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const mounted = Date.now();
+    const base = ageSeconds ?? Math.max(0, (mounted - new Date(since).getTime()) / 1000);
+    const calc = () => setSeconds(Math.max(0, Math.floor(base + (Date.now() - mounted) / 1000)));
+    calc();
+    const t = window.setInterval(calc, 1000);
+    return () => window.clearInterval(t);
+  }, [since, ageSeconds]);
+  return <>{seconds >= 60 ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : `${seconds} с`}</>;
 }
 
 /** Когда обновится окно лимита. Момент сброса — из события провайдера (resets_at); у старых сообщений его нет —
@@ -253,7 +260,7 @@ export const MessageItem = memo(function MessageItem({ message, quote, h }: {
             <span className="ncore-live-phase" role="status">
               <span key={stopping ? 'stop' : phase}>{stopping ? 'Останавливаю…' : phase}</span>
             </span>
-            <time className="ncore-live-time" aria-hidden="true"><Elapsed since={message.createdAt} /></time>
+            <time className="ncore-live-time" aria-hidden="true"><Elapsed since={message.createdAt} ageSeconds={message.ageSeconds} /></time>
             <button type="button" className="ncore-stop" disabled={stopping} aria-busy={stopping} onClick={stop} title="Остановить ответ агента" aria-label="Остановить ответ агента">
               <Square size={10} aria-hidden="true" /> Остановить
             </button>

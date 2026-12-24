@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "1.6.1"; // 1.6.1 — настоящая заливка ячеек таблиц (bg/fills в update_table/create_table/file_edit), чтение заливки в read_item; 1.6.0 — большие таблицы и файлы: полные результаты инструментов, сжатие контекста, многочасовой лимит, продление ключа MCP; 1.5.9 — повтор при обрыве DeepSeek
+const VERSION = "1.6.2"; // 1.6.2 — автоматизация задач: task_create/update с повтором (repeat/repeat_time) и поручением агенту (agent), task_agent_read/set/run; 1.6.1 — настоящая заливка ячеек таблиц (bg/fills); 1.6.0 — большие таблицы и файлы; 1.5.9 — повтор при обрыве DeepSeek
 const SHAR_URL = String(process.env.SHAR_URL || "").replace(/\/+$/, "");
 const TOKEN = String(process.env.SHAR_NODE_TOKEN || "");
 // Отпечаток этого файла — так же, как его считает Шар (переводы строк без \r): разошёлся с присланным в опросе —
@@ -270,6 +270,7 @@ const OFFICE_GUIDE = `Актуальные возможности Шара: list
 Для изменений с прошлого визита — changes_list(since=время прошлого визита), затем item_versions и diff_item; перед рискованной записью — dry_run (он показывает diff). Ответ записи содержит updatedAt.
 edit_note и edit_document сначала ищут точное совпадение, затем безопасно учитывают типографские пробелы, тире и кавычки; если совпадений несколько — уточните фрагмент.
 Задачи: tasks_list → task_read; task_edit меняет один точный фрагмент описания без замены всей задачи, task_update меняет поля или всё описание. Для старого HTML-описания используйте task_update.
+Автоматизация задач: task_create с repeat (daily, weekdays, weekly, biweekly, monthly или days:MO,TU / repeat_days), repeat_time и agent (provider, effort, time, complete_on_success, run_now) создаёт задачу и сразу поручает её агенту Ядра; task_update меняет repeat; task_agent_read показывает расписание и отчёты, task_agent_set меняет поручение или снимает (enabled: false), task_agent_run запускает сейчас. Повторяющаяся задача с агентом — обычный способ регулярной работы по расписанию.
 Доступы: people_search даёт id человека/отдела; item_access, office_folder_access, task_folder_access, file_access, file_folder_access без role показывают текущие права. role=view/edit выдаёт доступ, role=null снимает прямой; у папки «Офиса» role=move позволяет перемещать и добавлять. В «Спрашивать важное» перед изменением прав запросите разрешение человека.
 Файлы: files_list → file_read (в ответе rights, canEdit, editable, editWith, encoding); file_write создаёт новый или заменяет байты по id + base_updated_at; file_edit правит на месте: текст и код (replace, lines по номерам строк из file_read from_line, append; кодировка и CRLF сохраняются), docx/pptx (replace внутри абзаца, оформление остаётся; docx ещё append), xlsx (cells и append_rows). Править можно свой файл и файл, где вам дано право редактирования (в том числе через папку). Каждая замена оставляет версию: file_versions, file_restore_version. file_update меняет имя/папку своего файла, file_delete удаляет свой после подтверждения.
 Картинки рисуйте сами, своим средством: проще всего SVG-файл, записанный прямо в папку «Готовые картинки» из сообщения, — Шар сам покажет его в чате, без рендера и base64. image_attach (base64) — только если папки нет; image_generate (Gemini) — запасной путь при подключённом ключе.
@@ -1581,6 +1582,8 @@ const DEEPSEEK_TOOLS = {
 // вместе с версией ноды, поэтому повторное получение по трём HTTP-запросам на каждом ходе не нужно.
 const DEEPSEEK_FIRST_TOOLS = new Set(["tool_search", "batch", "ask_user", "request_permission", "list_items", "read_item",
   "tasks_list", "files_list", "calendar_list",
+  // Автоматизация задач (повтор + поручение агенту) — сразу, чтобы агент видел инструменты без tool_search.
+  "task_agent_read", "task_agent_set", "task_agent_run",
   // Поиск туров по каталогу vs-travel.ru — сразу у всех моделей, без отдельного tool_search.
   "tours_overview", "tours_search", "tour_get", "tours_directions"]);
 const DEEPSEEK_WORK_TOOLS = {
@@ -1588,7 +1591,7 @@ const DEEPSEEK_WORK_TOOLS = {
   note: ["edit_note", "update_note", "create_note"],
   table: ["update_table", "create_table"],
   file: ["file_read", "file_edit", "file_write"],
-  task: ["task_read", "task_edit", "task_update", "task_create"],
+  task: ["task_read", "task_edit", "task_update", "task_create", "task_agent_read", "task_agent_set", "task_agent_run"],
 };
 /** Узкая подборка для первого хода: правка не ждёт дополнительного tool_search, обычный чат не платит за эти схемы. */
 function deepseekFirstTools(job) {

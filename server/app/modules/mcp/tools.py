@@ -42,7 +42,7 @@ log = logging.getLogger("shar.mcp")
 
 KIND_NAMES = {"note": "заметка", "document": "документ", "table": "таблица", "presentation": "презентация"}
 LEVELS = {"read": 0, "edit": 1, "create": 2}
-SERVER_VERSION = "1.4.0"
+SERVER_VERSION = "1.4.1"
 
 
 def _env_int(name: str, default: int, minimum: int = 1) -> int:
@@ -1926,6 +1926,9 @@ FEATURES: list[dict[str, Any]] = [
     {"id": "table_fill", "title": "Настоящая заливка ячеек цветом (фон) и чтение заливки", "tools": ["create_table", "update_table", "read_item"],
      "since": "1.4.0", "date": "2026-12-24",
      "check": 'update_table {"id": "…", "fills": [{"range": "A1:C1", "bg": "#FFF2CC"}]} → read_item: fills'},
+    {"id": "task_automation", "title": "Повторяющиеся задачи и поручение задачи агенту (расписание, запуск, отчёты)",
+     "tools": ["task_create", "task_update", "task_agent_set", "task_agent_read", "task_agent_run"], "since": "1.4.1", "date": "2026-12-24",
+     "check": 'task_create {"title": "…", "repeat": "daily", "repeat_time": "09:00", "agent": {"provider": "deepseek"}} → task_agent_read'},
     {"id": "comments", "title": "Комментарии и ветки", "tools": ["list_comments", "add_comment", "resolve_comment"], "since": "1.0", "date": "2026-11-02",
      "check": "list_comments → add_comment → resolve_comment"},
 ]

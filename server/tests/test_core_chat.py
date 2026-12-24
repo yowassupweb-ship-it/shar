@@ -108,3 +108,14 @@ def test_model_name_cannot_carry_shell_syntax(admin):
         assert r.status_code == 422, bad
     ok = admin.post(f"/api/core/threads/{thread['id']}/messages", json={"id": uuid.uuid4().hex, "body": "привет", "model": "codex:gpt-6.1-sol"})
     assert ok.status_code == 201, ok.text
+
+
+def test_present_message_age_seconds_uses_server_clock():
+    """Таймер «Думает… N с» считает возраст сообщения по серверу, а не по часам устройства."""
+    from datetime import datetime, timedelta, timezone
+    from app.modules.core_chat.router import present_message
+
+    row = {"id": "m1", "thread_id": "t1", "role": "agent", "actor": "Агент", "body": "", "props": {}, "status": "working",
+           "created_at": datetime.now(timezone.utc) - timedelta(seconds=7)}
+    message = present_message(row)
+    assert 6 <= message["ageSeconds"] <= 8

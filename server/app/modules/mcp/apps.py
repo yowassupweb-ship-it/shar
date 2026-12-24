@@ -14,7 +14,7 @@ from __future__ import annotations
 import html
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.modules.calendar import router as cal
@@ -206,13 +206,147 @@ def markdown_to_html(text: str) -> str:
     return "".join(out)
 
 
+_WEEKDAY_CODES = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+_REPEAT_IDS = ("daily", "weekdays", "weekly", "biweekly", "monthly")
+
+
+def _repeat_value(raw: Any, days: Any = None) -> str | None:
+    """Правило повтора задачи из аргументов агента → metadata.repeat (None — не повторять)."""
+    if days is not None:
+        if not isinstance(days, list):
+            raise _err("repeat_days — список кодов дней недели: MO, TU, WE, TH, FR, SA, SU")
+        codes = []
+        for day in days:
+            code = str(day or "").strip().upper()
+            if code not in _WEEKDAY_CODES:
+                raise _err(f"repeat_days: неизвестный день «{day}» — нужны коды MO, TU, WE, TH, FR, SA, SU")
+            codes.append(code)
+        if codes:
+            return "days:" + ",".join(code for code in _WEEKDAY_CODES if code in codes)
+        if raw not in (None, "") and str(raw).strip().lower() not in ("none", "нет", "не повторять"):
+            raise _err("repeat_days пуст — укажите хотя бы один день или repeat: none")
+        return None
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    low = text.lower()
+    if low in ("", "none", "нет", "не повторять", "null"):
+        return None
+    if low in _REPEAT_IDS:
+        return low
+    if low.startswith("days:"):
+        codes = []
+        for part in text[5:].split(","):
+            code = part.strip().upper()
+            if code not in _WEEKDAY_CODES:
+                raise _err(f"repeat: неизвестный день «{part}» — нужны коды MO, TU, WE, TH, FR, SA, SU")
+            codes.append(code)
+        if not codes:
+            raise _err("repeat: после days: укажите дни, например days:TU,TH, или repeat_days: [\"TU\", \"TH\"]")
+        return "days:" + ",".join(code for code in _WEEKDAY_CODES if code in codes)
+    raise _err("repeat: одно из none, daily, weekdays, weekly, biweekly, monthly, days:MO,TU или repeat_days")
+
+
+def _repeat_stored(raw: Any) -> str | None:
+    """Сохранённое правило повтора без исключений: старое/непонятное значение считаем «не повторять»."""
+    try:
+        return _repeat_value(raw, None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _repeat_meta(args: dict[str, Any]) -> dict[str, Any]:
+    """Поля повтора для metadata задачи из аргументов task_create/task_update."""
+    out: dict[str, Any] = {}
+    if "repeat" in args or "repeat_days" in args:
+        out["repeat"] = _repeat_value(args.get("repeat"), args.get("repeat_days"))
+        if out["repeat"] is None:
+            out["repeatTime"] = None
+    if "repeat_time" in args and not ("repeat" in out and out["repeat"] is None):
+        raw = args.get("repeat_time")
+        if raw in (None, ""):
+            out["repeatTime"] = None
+        else:
+            value = str(raw).strip()
+            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+                raise _err("repeat_time — время ЧЧ:ММ, например 09:00")
+            out["repeatTime"] = value
+    return out
+
+
+def _task_repeat_rule(repeat_id: str | None) -> str | None:
+    if not repeat_id or repeat_id == "none":
+        return None
+    if repeat_id.startswith("days:"):
+        return "FREQ=WEEKLY;BYDAY=" + repeat_id[5:]
+    return {"daily": "FREQ=DAILY", "weekdays": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+            "weekly": "FREQ=WEEKLY", "biweekly": "FREQ=WEEKLY;INTERVAL=2", "monthly": "FREQ=MONTHLY"}.get(repeat_id)
+
+
+def _sync_task_repeat(access, task: dict[str, Any]) -> None:
+    """Серия сроков повторяющейся задачи в календаре — как делает клиент (src/features/tasks/repeat.ts).
+    Календарь — дополнение: ошибка синхронизации не должна отменять создание/правку задачи."""
+    from app.core.db import db
+
+    task_id = str(task.get("id") or "")
+    if not task_id:
+        return
+    event_id = f"taskrep-{task_id}"
+    meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    repeat_id = _repeat_stored(meta.get("repeat")) if "repeat" in meta else None
+    rule = _task_repeat_rule(repeat_id)
+    existing = db.get_event(event_id)
+    try:
+        if not rule:
+            if existing:
+                cal.delete_event_by_id(event_id, "all", None, access.me)
+            return
+        due = str(task.get("dueDate") or task.get("due_date") or "")
+        day = due[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due[:10]) else datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+        repeat_time = str(meta.get("repeatTime") or "")
+        time_value = ""
+        if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", repeat_time):
+            time_value = repeat_time
+        elif len(due) >= 16 and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", due[11:16]):
+            time_value = due[11:16]
+        if time_value:
+            start_at = f"{day}T{time_value}:00"
+            hh, mm = (int(x) for x in time_value.split(":"))
+            total = hh * 60 + mm + 30
+            end_clock = "23:59" if total >= 1440 else f"{total // 60:02d}:{total % 60:02d}"
+            end_at = f"{day}T{end_clock}:00"
+        else:
+            start_at = end_at = f"{day}T00:00:00"
+        until = (datetime.now(timezone(timedelta(hours=3))) + timedelta(days=31)).strftime("%Y%m%dT235959")
+        me = access.me.user_id
+        assigned = task.get("assignedToIds") or task.get("assigned_to_ids") or ([task["assignedToId"]] if task.get("assignedToId") else [])
+        participants = [str(x) for x in assigned if str(x).strip() and str(x) != me]
+        payload = {
+            "id": event_id, "title": task.get("title") or "Задача", "description": "Повторяющаяся задача",
+            "startDate": start_at, "startDateTime": start_at, "endDate": end_at, "endDateTime": end_at,
+            "allDay": not time_value, "color": "green", "reminderMinutesBefore": None,
+            "recurrenceRule": f"{rule};UNTIL={until}", "participants": participants, "sharedWithAll": False,
+            "createdBy": me, "userId": me, "taskId": task_id, "taskRepeat": True, "type": "task",
+        }
+        if existing:
+            cal.update_event_by_id(event_id, payload, access.me)
+        else:
+            cal.create_event(payload, access.me)
+    except Exception:  # noqa: BLE001 - задача важнее серии в календаре
+        pass
+
+
 def _task_view(t: dict[str, Any], *, full: bool = False) -> dict[str, Any]:
-    md = (t.get("metadata") or {}).get("md") if isinstance(t.get("metadata"), dict) else None
+    meta = t.get("metadata") if isinstance(t.get("metadata"), dict) else {}
+    md = meta.get("md")
     status = t.get("status") if t.get("status") in STATUSES else "pending"
+    repeat = _repeat_stored(meta.get("repeat")) if "repeat" in meta else None
+    repeat_time = meta.get("repeatTime") if repeat and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(meta.get("repeatTime") or "")) else None
     view = {
         "id": str(t.get("id")), "title": t.get("title") or "", "status": status, "statusName": STATUSES[status],
         "priority": t.get("priority") or "medium", "done": bool(t.get("isCompleted") or t.get("completed")),
         "dueDate": t.get("dueDate") or None, "listId": t.get("listId") or None,
+        "repeat": repeat, "repeatTime": repeat_time,
         "assignees": [str(x) for x in (t.get("assignedToIds") or ([t["assignedToId"]] if t.get("assignedToId") else []))],
         "authorId": str(t.get("authorId") or ""), "updatedAt": t.get("updatedAt") or t.get("createdAt"), "url": f"/tasks?task={t.get('id')}",
     }
@@ -243,15 +377,27 @@ def tasks_list(access, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def task_read(access, args: dict[str, Any]) -> dict[str, Any]:
-    data = _call(todos.get_todos, userId=None, taskId=str(args.get("id") or ""), me=access.me)
+    task_id = str(args.get("id") or "")
+    data = _call(todos.get_todos, userId=None, taskId=task_id, me=access.me)
     found = (data.get("todos") or [None])[0]
     if not found:
         raise _err("Задача не найдена")
-    return _task_view(found, full=True)
+    view = _task_view(found, full=True)
+    try:
+        from app.modules.core_agents import task_agent as ta
+
+        if task_id and ta._ready():
+            row = ta._row(task_id)
+            if row:
+                view["agent"] = ta._view(found, row, access.me)
+    except Exception:  # noqa: BLE001 - сведения об агенте дополняют задачу, а не ломают чтение
+        pass
+    return view
 
 
 def _task_fields(args: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    metadata: dict[str, Any] = {}
     if "title" in args:
         title = str(args.get("title") or "").strip()
         if not title:
@@ -260,7 +406,10 @@ def _task_fields(args: dict[str, Any]) -> dict[str, Any]:
     if "text" in args:
         md = str(args.get("text") or "")
         out["description"] = markdown_to_html(md)
-        out["metadata"] = {"md": md}
+        metadata["md"] = md
+    metadata.update(_repeat_meta(args))
+    if metadata:
+        out["metadata"] = metadata
     if "status" in args:
         if args["status"] not in STATUSES:
             raise _err(f"status: одно из {', '.join(STATUSES)}")
@@ -328,15 +477,28 @@ def task_create(access, args: dict[str, Any]) -> dict[str, Any]:
     md = str((fields.get("metadata") or {}).get("md") or "")
     # Длинный текст — потоком: задача появляется сразу с названием, текст дописывается на глазах.
     streaming = len(md) >= STREAM_MIN_CHARS
-    first = {**fields, "description": "", "metadata": {"md": ""}} if streaming else fields
+    meta = dict(fields.get("metadata") or {})
+    first = {**fields, "description": "", "metadata": {**meta, "md": ""}} if streaming else fields
     payload = {"type": "todo", "status": "pending", "priority": "medium", "authorId": me, "assignedById": me, **first}
     created = _call(todos.create_todo, None, payload, access.me)
     if streaming:
         task_id = str(created.get("id") or "")
         _stream_task_text(access, task_id, md, str(fields.get("title") or ""))
-        _call(todos.update_todo, None, {"id": task_id, "type": "todo", "description": fields.get("description") or "", "metadata": {"md": md}}, access.me)
+        _call(todos.update_todo, None, {"id": task_id, "type": "todo", "description": fields.get("description") or "",
+                                        "metadata": {**meta, "md": md}}, access.me)
         created = (_call(todos.get_todos, userId=None, taskId=task_id, me=access.me).get("todos") or [created])[0]
-    return {"created": _task_view(created, full=True)}
+    if isinstance(created, dict) and (created.get("metadata") or {}).get("repeat"):
+        _sync_task_repeat(access, created)
+    view = _task_view(created, full=True)
+    agent_args = args.get("agent")
+    if isinstance(agent_args, dict) and created.get("id"):
+        try:
+            view["agent"] = task_agent_set(access, {"id": str(created["id"]), **{k: v for k, v in agent_args.items()
+                                                                             if k in ("enabled", "provider", "effort", "time",
+                                                                                      "complete_on_success", "run_now")}})
+        except Exception as exc:  # noqa: BLE001 - задача уже создана; ошибку поручения показываем агенту текстом
+            view["agentError"] = str(exc)
+    return {"created": view, **({"agent": view["agent"]} if "agent" in view else {})}
 
 
 def task_update(access, args: dict[str, Any]) -> dict[str, Any]:
@@ -344,14 +506,21 @@ def task_update(access, args: dict[str, Any]) -> dict[str, Any]:
     fields = _task_fields({k: v for k, v in args.items() if k != "id"})
     if not fields:
         raise _err("Нечего менять: укажите хотя бы одно поле")
-    if "metadata" in fields:  # markdown кладём рядом с остальными метаданными задачи, а не вместо них
+    current = None
+    if "metadata" in fields:  # markdown/повтор кладём рядом с остальными метаданными задачи, а не вместо них
         current = (_call(todos.get_todos, userId=None, taskId=task_id, me=access.me).get("todos") or [{}])[0]
         meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-        new_md = str(fields["metadata"].get("md") or "")
-        if new_md != str(meta.get("md") or ""):
-            _stream_task_text(access, task_id, new_md, fields.get("title"))
-        fields["metadata"] = {**meta, **fields["metadata"]}
+        new_meta = fields["metadata"]
+        if "md" in new_meta:
+            new_md = str(new_meta.get("md") or "")
+            if new_md != str(meta.get("md") or ""):
+                _stream_task_text(access, task_id, new_md, fields.get("title"))
+        fields["metadata"] = {**meta, **new_meta}
     _call(todos.update_todo, None, {"id": task_id, "type": "todo", **fields}, access.me)
+    if any(k in args for k in ("repeat", "repeat_days", "repeat_time", "title", "due_date", "assignee_ids", "text")):
+        raw = (_call(todos.get_todos, userId=None, taskId=task_id, me=access.me).get("todos") or [None])[0]
+        if raw:
+            _sync_task_repeat(access, raw)
     return task_read(access, {"id": task_id})
 
 
@@ -376,8 +545,69 @@ def task_delete(access, args: dict[str, Any]) -> dict[str, Any]:
     if args.get("confirm") is not True:
         raise _err("Удаление задачи нужно подтвердить: confirm: true (сначала спросите человека, если он сам не просил)")
     task_id = str(args.get("id") or "")
+    raw = None
+    try:
+        raw = (_call(todos.get_todos, userId=None, taskId=task_id, me=access.me).get("todos") or [None])[0]
+    except Exception:  # noqa: BLE001 - удаление само проверит права
+        raw = None
     _call(todos.delete_todo, task_id, "todo", access.me)
+    if raw:
+        meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+        if meta.get("repeat"):
+            _sync_task_repeat(access, {**raw, "metadata": {**meta, "repeat": None}})
     return {"id": task_id, "deleted": True}
+
+
+# ── автоматизация задач: поручение задачи агенту «Ядра», отчёты и повтор ─────────────────────────────────────
+
+def task_agent_read(access, args: dict[str, Any]) -> dict[str, Any]:
+    """Состояние поручения задачи агенту: включено ли, кто и когда проснётся, отчёты."""
+    from app.modules.core_agents import task_agent as ta
+
+    task_id = str(args.get("id") or "")
+    if not task_id:
+        raise _err("Нужен id задачи (task_read/tasks_list)")
+    view = _call(ta.get_agent, task_id, access.me)
+    return {"taskId": task_id, **view}
+
+
+def task_agent_set(access, args: dict[str, Any]) -> dict[str, Any]:
+    """Поручить задачу агенту «Ядра», изменить поручение или снять с агента (enabled: false)."""
+    from app.modules.core_agents import task_agent as ta
+
+    task_id = str(args.get("id") or "")
+    if not task_id:
+        raise _err("Нужен id задачи (task_read/tasks_list)")
+    _call(ta._task, task_id, access.me)  # права на задачу и её существование
+    if args.get("enabled") is False:
+        view = _call(ta.put_agent, task_id, ta.AgentBody(enabled=False), access.me)
+        return {"taskId": task_id, **view}
+    current = ta._row(task_id) if ta._ready() else None
+    if current and current["user_id"] != access.me.user_id and not access.me.is_admin:
+        raise _err("Задачу уже поручил своему агенту другой человек")
+    provider = args["provider"] if "provider" in args else ((current or {}).get("provider") or "")
+    effort = args["effort"] if "effort" in args else ((current or {}).get("effort") or "medium")
+    run_time = args["time"] if "time" in args else ((current or {}).get("run_time") or "09:00")
+    complete = args["complete_on_success"] if "complete_on_success" in args else bool((current or {}).get("complete_on_success", True))
+    if effort not in ("low", "medium", "high"):
+        raise _err("effort: low, medium или high")
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(run_time)):
+        raise _err("time — время ЧЧ:ММ, например 09:00")
+    body = ta.AgentBody(enabled=True, provider=str(provider or ""), effort=effort, time=str(run_time),
+                        completeOnSuccess=bool(complete), runNow=bool(args.get("run_now", False)))
+    view = _call(ta.put_agent, task_id, body, access.me)
+    return {"taskId": task_id, **view}
+
+
+def task_agent_run(access, args: dict[str, Any]) -> dict[str, Any]:
+    """Запустить порученную агенту задачу сейчас, не сдвигая расписание."""
+    from app.modules.core_agents import task_agent as ta
+
+    task_id = str(args.get("id") or "")
+    if not task_id:
+        raise _err("Нужен id задачи (task_read/tasks_list)")
+    view = _call(ta.run_now, task_id, access.me)
+    return {"taskId": task_id, **view}
 
 
 # ── люди ─────────────────────────────────────────────────────────────────────
@@ -832,6 +1062,18 @@ _TASK_PROPS = {
     "due_date": {"type": ["string", "null"], "description": "срок: 2026-11-03T18:00; null — без срока"},
     "assignee_ids": {"type": "array", "items": {"type": "string"}, "description": "исполнители — id из people_search (по умолчанию — сам человек)"},
     "done": {"type": "boolean"}, "list_id": {"type": ["string", "null"], "description": "список задач (из tasks_list → lists)"},
+    "repeat": {"type": ["string", "null"], "description": "повтор задачи: none, daily, weekdays, weekly, biweekly, monthly или days:TU,TH; null/none — не повторять. Серия сроков появится в календаре"},
+    "repeat_days": {"type": "array", "items": {"type": "string", "enum": list(_WEEKDAY_CODES)},
+                    "description": "дни недели для повтора по дням (MO, TU, WE, TH, FR, SA, SU); используется вместе с repeat или вместо него"},
+    "repeat_time": {"type": ["string", "null"], "description": "время повтора/запуска агента ЧЧ:ММ (МСК); null — из срока задачи или 09:00"},
+}
+_AGENT_PROPS = {
+    "enabled": {"type": "boolean", "description": "true — поручить/включить поручение, false — снять с агента (пауза)"},
+    "provider": {"type": "string", "description": "агент: claude, codex, kimi, deepseek или provider:model (например deepseek:deepseek-flash); по умолчанию текущий или первый подключённый"},
+    "effort": {"type": "string", "enum": ["low", "medium", "high"], "description": "глубина работы: low — быстро, medium — обычно, high — вдумчиво"},
+    "time": {"type": "string", "description": "время запуска ЧЧ:ММ (МСК), если у срока нет времени; у повтора — время повтора"},
+    "complete_on_success": {"type": "boolean", "description": "закрыть разовую задачу после успешного отчёта агента (по умолчанию true)"},
+    "run_now": {"type": "boolean", "description": "true — выполнить задачу сразу, не дожидаясь срока"},
 }
 
 TOOLS: list[dict[str, Any]] = [
@@ -860,13 +1102,17 @@ TOOLS: list[dict[str, Any]] = [
                                                      "status": {"type": "string", "enum": list(STATUSES)}, "list_id": {"type": "string"},
                                                      "include_done": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}}},
     {"name": "task_read", "app": "tasks", "handler": task_read, "level": "read",
-     "description": "Задача целиком: описание (Markdown), статус, исполнители, срок.",
+     "description": "Задача целиком: описание (Markdown), статус, исполнители, срок, повтор (repeat/repeatTime) и поручение агенту (agent: расписание, ближайший запуск, отчёты).",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "task_create", "app": "tasks", "handler": task_create, "level": "create",
-     "description": "Поставить задачу. Исполнители получат уведомление. Без assignee_ids — задача самому человеку.",
-     "inputSchema": {"type": "object", "properties": _TASK_PROPS, "required": ["title"]}},
+     "description": "Поставить задачу, в том числе повторяющуюся и сразу порученную агенту «Ядра» одной записью. Исполнители получат уведомление; без assignee_ids — задача самому человеку. "
+                    "repeat/repeat_days/repeat_time — повтор (серия сроков в календаре); agent — сразу поручить агенту (provider, effort, time, complete_on_success, run_now). "
+                    "Для регулярной автоматизации обычно: title, text, repeat: daily, repeat_time: 09:00 и agent с provider/effort.",
+     "inputSchema": {"type": "object", "properties": {**_TASK_PROPS,
+                                                     "agent": {"type": "object", "description": "сразу поручить задачу агенту Ядра (эквивалент task_agent_set после создания)",
+                                                               "properties": _AGENT_PROPS}}, "required": ["title"]}},
     {"name": "task_update", "app": "tasks", "handler": task_update, "level": "edit",
-     "description": "Изменить задачу: статус, срок, исполнителей, текст (text заменяет описание целиком — сначала task_read), закрыть (done: true). Новый текст открывшие задачу видят по ходу, как печатается.",
+     "description": "Изменить задачу: статус, срок, исполнителей, повтор (repeat, repeat_days, repeat_time), текст (text заменяет описание целиком — сначала task_read), закрыть (done: true). Новый текст открывшие задачу видят по ходу, как печатается. Смена срока/повтора пересчитывает следующий запуск агента.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, **_TASK_PROPS}, "required": ["id"]}},
     {"name": "task_edit", "app": "tasks", "handler": task_edit, "level": "edit",
      "description": "Заменить один точный фрагмент описания задачи в Markdown, сохранив остальной текст и метаданные. Сначала task_read; old_text должен встретиться ровно один раз.",
@@ -875,6 +1121,16 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "task_delete", "app": "tasks", "handler": task_delete, "level": "create",
      "description": "Удалить задачу (может автор или постановщик). Нужен confirm: true. Закрыть выполненную — task_update с done: true, а не удаление.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "confirm": {"type": "boolean"}}, "required": ["id", "confirm"]}},
+    {"name": "task_agent_read", "app": "tasks", "handler": task_agent_read, "level": "read",
+     "description": "Автоматизация задачи: поручена ли она агенту «Ядра», кто он, ближайший запуск, расписание повтора, последний статус и отчёты о выполнении (ГОТОВО/СБОЙ).",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+    {"name": "task_agent_set", "app": "tasks", "handler": task_agent_set, "level": "edit",
+     "description": "Поручить задачу агенту «Ядра» или изменить поручение: provider (claude/codex/kimi/deepseek), effort (low/medium/high), time (ЧЧ:ММ), complete_on_success, run_now; enabled: false — снять с агента (пауза). "
+                    "Агент просыпается по сроку/повтору задачи, работает с правами человека, пишет отчёт в задачу и отдельный чат «Ядра».",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, **_AGENT_PROPS}, "required": ["id"]}},
+    {"name": "task_agent_run", "app": "tasks", "handler": task_agent_run, "level": "edit",
+     "description": "Запустить порученную агенту задачу сейчас же, не меняя расписание; отчёт появится в задаче.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "people_search", "app": "people", "handler": people_search, "level": "read",
      "description": "Сотрудники и оргструктура: отделы и их руководители (heads), все сотрудники отдела и подразделов, страницы по limit/offset.",
      "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "имя, логин, должность или отдел"},

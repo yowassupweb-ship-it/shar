@@ -13,9 +13,9 @@ test("DeepSeek loads only needed tools and reuses the Shar catalog", async () =>
     .map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } }));
   const server = createServer(async (req, res) => {
     const body = await new Promise((resolve) => {
-      let raw = "";
-      req.on("data", (part) => { raw += part; });
-      req.on("end", () => resolve(JSON.parse(raw)));
+      const parts = [];
+      req.on("data", (part) => { parts.push(part); });
+      req.on("end", () => resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))));
     });
     if (req.url === "/api/mcp") {
       requests.push(body.method);
@@ -71,9 +71,9 @@ test("DeepSeek compacts old tool results during a long multi-page tool loop", as
   const seen = [];
   const server = createServer(async (req, res) => {
     const body = await new Promise((resolve) => {
-      let raw = "";
-      req.on("data", (part) => { raw += part; });
-      req.on("end", () => resolve(JSON.parse(raw)));
+      const parts = [];
+      req.on("data", (part) => { parts.push(part); });
+      req.on("end", () => resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))));
     });
     if (req.url === "/api/mcp") {
       const result = body.method === "tools/list"
@@ -202,9 +202,9 @@ test("DeepSeek keeps going after identical repeated tool calls", async () => {
   const seen = [], calls = [];
   const server = createServer(async (req, res) => {
     const body = await new Promise((resolve) => {
-      let raw = "";
-      req.on("data", (part) => { raw += part; });
-      req.on("end", () => resolve(JSON.parse(raw)));
+      const parts = [];
+      req.on("data", (part) => { parts.push(part); });
+      req.on("end", () => resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))));
     });
     if (req.url === "/api/mcp") {
       if (body.method === "tools/call") calls.push(body.params);

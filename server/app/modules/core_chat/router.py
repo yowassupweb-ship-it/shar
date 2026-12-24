@@ -22,6 +22,7 @@ import logging
 import re
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -111,8 +112,18 @@ def _message_props(value: Optional[dict]) -> dict:
 
 
 def present_message(row: dict) -> dict:
+    created = row.get("created_at")
+    # Сколько секунд ответ уже идёт — по часам сервера: часы телефона/компьютера могут отставать или спешить,
+    # и таймер «Думает… N с» не должен прыгать на разницу часов (раньше 10 с показывались через 2–3 с).
+    age = 0
+    if created is not None:
+        try:
+            moment = created if created.tzinfo is not None else created.replace(tzinfo=timezone.utc)
+            age = max(0, int((datetime.now(timezone.utc) - moment).total_seconds()))
+        except Exception:  # noqa: BLE001 - старые/строковые created_at не должны ломать выдачу
+            age = 0
     return {"id": row["id"], "threadId": row["thread_id"], "role": row["role"], "actor": row["actor"], "body": row["body"],
-            "props": _message_props(row.get("props")), "status": row["status"], "createdAt": _iso(row["created_at"])}
+            "props": _message_props(row.get("props")), "status": row["status"], "createdAt": _iso(created), "ageSeconds": age}
 
 
 def _thread_view(row: dict, stats: Optional[dict] = None) -> dict:
