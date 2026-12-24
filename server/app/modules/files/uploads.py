@@ -280,16 +280,24 @@ def _neutralize_html_content_type(filename: str, content_type: Optional[str]) ->
     return content_type
 
 
+def _upload_limit() -> int:
+    """0 (или отрицательное) — без ограничения размера."""
+    try:
+        return max(0, int(settings.max_upload_bytes or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 async def _read_limited(file: UploadFile) -> bytes:
     """Читает тело загрузки, не позволяя ему вырасти выше лимита (а не после того, как оно в памяти)."""
-    limit = settings.max_upload_bytes
+    limit = _upload_limit()
     chunks, total = [], 0
     while True:
         chunk = await file.read(1024 * 1024)
         if not chunk:
             break
         total += len(chunk)
-        if total > limit:
+        if limit and total > limit:
             raise HTTPException(status_code=413, detail="Файл слишком большой")
         chunks.append(chunk)
     return b"".join(chunks)
@@ -312,6 +320,131 @@ async def upload_file(request: Request, background: BackgroundTasks, file: Uploa
     record_upload(name, me.user_id, len(content), content_type, request.query_params.get("origin"))
     if len(content) <= _PHOTO_WARMUP_MAX_BYTES and media_thumbs.available() and media_thumbs.is_thumbnailable(name):
         background.add_task(_warm_photo, name, content)
+    return result
+
+
+_S3_PART_BYTES = 8 * 1024 * 1024
+
+
+async def _stream_s3_multipart(request: Request, key: str, content_type: str) -> int:
+    """Потоково кладёт тело запроса в S3 частями: большой видеоролик не держится в памяти целиком."""
+    client = s3_storage._client
+    if client is None:
+        raise HTTPException(status_code=502, detail="S3 не настроен")
+    bucket = s3_storage.bucket
+    try:
+        created = await run_in_threadpool(
+            client.create_multipart_upload, Bucket=bucket, Key=key, ACL="public-read",
+            ContentType=content_type or "application/octet-stream",
+        )
+    except Exception as exc:
+        logger.exception("[Upload] S3 multipart create failed for %s", key)
+        raise HTTPException(status_code=502, detail="Не удалось сохранить файл") from exc
+    upload_id = created["UploadId"]
+    parts: List[dict] = []
+    buf = bytearray()
+    total = 0
+    part_no = 1
+
+    async def flush() -> None:
+        nonlocal part_no
+        body = bytes(buf)
+        buf.clear()
+        res = await run_in_threadpool(
+            client.upload_part, Bucket=bucket, Key=key, UploadId=upload_id, PartNumber=part_no, Body=body,
+        )
+        parts.append({"ETag": res["ETag"], "PartNumber": part_no})
+        part_no += 1
+
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            buf.extend(chunk)
+            while len(buf) >= _S3_PART_BYTES:
+                await flush()
+        if buf or not parts:
+            await flush()
+        await run_in_threadpool(
+            client.complete_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id,
+            MultipartUpload={"Parts": parts},
+        )
+        return total
+    except HTTPException:
+        try:
+            await run_in_threadpool(client.abort_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    except Exception as exc:
+        try:
+            await run_in_threadpool(client.abort_multipart_upload, Bucket=bucket, Key=key, UploadId=upload_id)
+        except Exception:  # noqa: BLE001
+            pass
+        logger.exception("[Upload] S3 multipart upload failed for %s", key)
+        raise HTTPException(status_code=502, detail="Не удалось сохранить файл") from exc
+
+
+@router.post("/api/upload/raw")
+async def upload_raw(request: Request, background: BackgroundTasks, me: Identity = Depends(current_identity)):
+    """Загрузка сырым телом запроса, без multipart и без буферизации в памяти.
+
+    Видео в чаты может быть очень большим: тело идёт потоком на диск или частями в S3, размер не ограничен.
+    Имя файла — в query name, тип — в Content-Type."""
+    orig_filename = Path(str(request.query_params.get("name") or "").strip()).name
+    if not orig_filename or orig_filename in (".", "..") or "\x00" in orig_filename:
+        raise HTTPException(status_code=400, detail="Нужно имя файла (name)")
+    content_type = str(request.headers.get("content-type") or "application/octet-stream")
+    if content_type.startswith("multipart/"):
+        content_type = "application/octet-stream"
+    effective_filename = orig_filename
+    key = ""
+
+    # Голосовые заметки по-прежнему перекодируем в AAC для iOS.
+    if orig_filename.startswith("voice-") and Path(orig_filename).suffix.lower() in (".webm", ".ogg"):
+        chunks = []
+        async for chunk in request.stream():
+            if chunk:
+                chunks.append(chunk)
+        content = b"".join(chunks)
+        transcoded = await run_in_threadpool(_transcode_voice_to_aac, content, orig_filename)
+        if transcoded:
+            content, effective_filename, content_type = transcoded
+        result = await run_in_threadpool(save_upload_bytes, effective_filename, content, content_type, me.user_id)
+        size = len(content)
+    else:
+        content_type = _neutralize_html_content_type(effective_filename, content_type)
+        unique_filename = new_upload_name(effective_filename)
+        key = f"uploads/{unique_filename}"
+        ftype = "image" if Path(effective_filename).suffix.lower() in _IMAGE_EXTENSIONS else "file"
+        proxy_url = f"/api/uploads/{unique_filename}"
+        if not s3_storage.enabled:
+            local_path = UPLOAD_DIR / "uploads" / unique_filename
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = local_path.with_suffix(local_path.suffix + ".part")
+            size = 0
+            try:
+                with tmp.open("wb") as fh:
+                    async for chunk in request.stream():
+                        if chunk:
+                            size += len(chunk)
+                            fh.write(chunk)
+                tmp.replace(local_path)
+            finally:
+                tmp.unlink(missing_ok=True)
+            logger.info("[Upload] local %s (%d bytes) by %s", key, size, me.user_id)
+            result = {"success": True, "url": proxy_url, "filename": effective_filename, "key": key,
+                      "size": size, "storage": "local", "type": ftype}
+        else:
+            size = await _stream_s3_multipart(request, key, content_type)
+            logger.info("[Upload] s3 (raw) %s (%d bytes) by %s", key, size, me.user_id)
+            result = {"success": True, "url": proxy_url, "filename": effective_filename, "key": key,
+                      "size": size, "storage": "s3", "type": ftype}
+    name = Path(result["key"]).name
+    record_upload(name, me.user_id, int(size), content_type, request.query_params.get("origin"))
+    if size <= _PHOTO_WARMUP_MAX_BYTES and media_thumbs.available() and media_thumbs.is_thumbnailable(name):
+        background.add_task(_warm_photo, name)
     return result
 
 
@@ -388,8 +521,9 @@ async def local_upload_put(filename: str, request: Request, me: Identity = Depen
     local_path.parent.mkdir(parents=True, exist_ok=True)
     if local_path.exists():
         raise HTTPException(status_code=409, detail="Файл уже существует")
+    limit = _upload_limit()
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > settings.max_upload_bytes:
+    if limit and declared and declared.isdigit() and int(declared) > limit:
         raise HTTPException(status_code=413, detail="Файл слишком большой")
     total = 0
     tmp = local_path.with_suffix(local_path.suffix + ".part")
@@ -397,7 +531,7 @@ async def local_upload_put(filename: str, request: Request, me: Identity = Depen
         with tmp.open("wb") as fh:
             async for chunk in request.stream():
                 total += len(chunk)
-                if total > settings.max_upload_bytes:
+                if limit and total > limit:
                     raise HTTPException(status_code=413, detail="Файл слишком большой")
                 fh.write(chunk)
         tmp.replace(local_path)
@@ -411,6 +545,7 @@ class UploadCompleteRequest(BaseModel):
     filename: str
     content_type: str
     size: int
+    origin: str = ""
 
 
 @router.post("/api/upload/complete")
@@ -428,10 +563,12 @@ def complete_upload(req: UploadCompleteRequest, background: BackgroundTasks, me:
         path = UPLOAD_DIR / "uploads" / name
         if not path.is_file():
             raise HTTPException(status_code=404, detail="Файл не загружен")
-        if make_preview and path.stat().st_size <= _PHOTO_WARMUP_MAX_BYTES:
+        actual_size = path.stat().st_size
+        record_upload(name, me.user_id, actual_size, req.content_type, req.origin)
+        if make_preview and actual_size <= _PHOTO_WARMUP_MAX_BYTES:
             background.add_task(_warm_photo, name)
         return {"success": True, "url": proxy_url, "filename": req.filename, "key": req.key,
-                "size": req.size, "storage": "local"}
+                "size": actual_size, "storage": "local"}
     try:
         s3_storage.set_public_acl(req.key)
         try:
@@ -439,6 +576,7 @@ def complete_upload(req: UploadCompleteRequest, background: BackgroundTasks, me:
             actual_size = int(head.get("ContentLength", req.size))
         except Exception:
             actual_size = req.size
+        record_upload(name, me.user_id, actual_size, req.content_type, req.origin)
         if make_preview and actual_size <= _PHOTO_WARMUP_MAX_BYTES:
             background.add_task(_warm_photo, name)
         return {"success": True, "url": f"/api/uploads/{name}" if make_preview or _is_svg(req.key) else s3_storage.public_url(req.key), "filename": req.filename,

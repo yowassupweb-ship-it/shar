@@ -93,6 +93,9 @@ const server = http.createServer((req, res) => {
   }
   return serveStatic(req, res);
 });
+// Большие видео загружаются дольше стандартных 5 минут Node — не обрываем долгую загрузку.
+server.requestTimeout = 0;
+server.headersTimeout = 0;
 
 // WebSocket: пробрасываем рукопожатие и дальше гоним байты в обе стороны.
 server.on('upgrade', (req, socket, head) => {

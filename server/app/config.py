@@ -90,7 +90,8 @@ class Settings:
     design_library_mcp_token: str = ""
 
     # --- лимиты ---
-    max_upload_bytes: int = 200 * 1024 * 1024
+    # 0 — без ограничения размера загрузки (видео в чатах могут быть большими).
+    max_upload_bytes: int = 0
     client_errors_max_bytes: int = 256 * 1024
     extra: dict = field(default_factory=dict)
 
@@ -130,7 +131,7 @@ class Settings:
             turn_ttl=max(60, min(86400, int(os.getenv("SHAR_TURN_TTL", "3600")))),
             design_library_mcp_url=os.getenv("SHAR_DESIGN_LIBRARY_MCP_URL", "").strip(),
             design_library_mcp_token=os.getenv("SHAR_DESIGN_LIBRARY_MCP_TOKEN", "").strip(),
-            max_upload_bytes=int(os.getenv("SHAR_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024))),
+            max_upload_bytes=int(os.getenv("SHAR_MAX_UPLOAD_BYTES", "0") or 0),
         )
 
 

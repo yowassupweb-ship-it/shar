@@ -61,6 +61,28 @@ def test_upload_flow_and_hardening(anna, client):
     assert "attachment" in resp.headers.get("content-disposition", "") and resp.headers["content-type"].startswith("application/octet-stream")
 
 
+def test_uploads_have_no_size_limit_and_raw_streams(anna, tmp_path, monkeypatch):
+    """Ограничение размера загрузки снято (0 — без лимита), а сырая ручка принимает файл потоком."""
+    from types import SimpleNamespace
+
+    from app.modules.files import uploads
+
+    monkeypatch.setattr(uploads.s3_storage, "enabled", False)
+    monkeypatch.setattr(uploads, "UPLOAD_DIR", tmp_path)
+    # Ненулевой лимит всё ещё работает (для совместимости с SHAR_MAX_UPLOAD_BYTES), 0 — снимает его.
+    monkeypatch.setattr(uploads, "settings", SimpleNamespace(max_upload_bytes=4))
+    assert anna.post("/api/upload", files={"file": ("a.txt", b"12345")}).status_code == 413
+    monkeypatch.setattr(uploads, "settings", SimpleNamespace(max_upload_bytes=0))
+    big_text = b"1" * 100_000
+    raw = anna.post("/api/upload/raw?origin=chat&name=" + "video.mp4", content=big_text, headers={"content-type": "video/mp4"})
+    assert raw.status_code == 200, raw.text
+    data = raw.json()
+    assert data["size"] == len(big_text) and data["url"].startswith("/api/uploads/") and data["key"].startswith("uploads/")
+    assert anna.get(data["url"]).content == big_text
+    legacy = anna.post("/api/upload", files={"file": ("b.txt", b"1234567890")})
+    assert legacy.status_code == 200 and anna.get(legacy.json()["url"]).content == b"1234567890"
+
+
 def test_svg_is_an_image_but_sandboxed(anna, client):
     """SVG рисуется в <img> (нужен image/svg+xml), но прямое открытие адреса не исполняет его скрипты."""
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>alert(1)</script></svg>'

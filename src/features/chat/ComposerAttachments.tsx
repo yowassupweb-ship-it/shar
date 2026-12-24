@@ -17,8 +17,8 @@ function attachmentKey(file: File) {
   return ids.get(file);
 }
 
-export function AttachmentMenu({ anchor, limit, mobile, onClose, onAdd, onPoll, onSchedule }: {
-  anchor: MenuAnchor | null; limit: number; mobile: boolean; onClose: () => void; onAdd: (files: FileList | File[]) => void;
+export function AttachmentMenu({ anchor, mobile, onClose, onAdd, onPoll, onSchedule }: {
+  anchor: MenuAnchor | null; mobile: boolean; onClose: () => void; onAdd: (files: FileList | File[]) => void;
   onPoll?: () => void; onSchedule?: () => void;
 }) {
   const [cloud, setCloud] = useState(false);
@@ -42,25 +42,24 @@ export function AttachmentMenu({ anchor, limit, mobile, onClose, onAdd, onPoll, 
       {anchor && (
         <Menu anchor={anchor} label="Прикрепить" onClose={onClose} panelClass="cxa-menu">
           <div className="cxa-sources" role="menu" aria-label="Источники вложений">
-            <button type="button" className="nx-menu-item" role="menuitem" disabled={!limit} onClick={() => choose('media')}>
+            <button type="button" className="nx-menu-item" role="menuitem" onClick={() => choose('media')}>
               <Images size={23} strokeWidth={1.6} /><span>Фото и видео</span>
             </button>
-            <button type="button" className="nx-menu-item" role="menuitem" disabled={!limit} onClick={() => choose('file')}>
+            <button type="button" className="nx-menu-item" role="menuitem" onClick={() => choose('file')}>
               <ComposerAttach size={24} /><span>Файл</span>
             </button>
-            <button type="button" className="nx-menu-item" role="menuitem" disabled={!limit} onClick={() => { onClose(); setCloud(true); }}>
+            <button type="button" className="nx-menu-item" role="menuitem" onClick={() => { onClose(); setCloud(true); }}>
               <SectionGlyph id="files" size={25} /><span>Из Шара</span>
             </button>
           </div>
-          {!limit && <p className="cxa-limit">В сообщении уже 10 файлов</p>}
           {(mobile || onPoll || onSchedule) && <div className="cxa-extra" role="menu" aria-label="Другие действия">
-            {mobile && <MenuItem icon={<Camera size={19} strokeWidth={1.6} />} disabled={!limit} onSelect={() => choose('camera')}>Камера</MenuItem>}
+            {mobile && <MenuItem icon={<Camera size={19} strokeWidth={1.6} />} onSelect={() => choose('camera')}>Камера</MenuItem>}
             {onPoll && <MenuItem icon={<BarChart3 size={19} strokeWidth={1.65} />} onSelect={() => { onClose(); onPoll(); }}>Создать опрос</MenuItem>}
             {onSchedule && <MenuItem icon={<ReminderIcon size={19} />} onSelect={() => { onClose(); onSchedule(); }}>Отправить позже</MenuItem>}
           </div>}
         </Menu>
       )}
-      {cloud && <CloudAttachments limit={limit} onAdd={onAdd} onClose={() => setCloud(false)} />}
+      {cloud && <CloudAttachments onAdd={onAdd} onClose={() => setCloud(false)} />}
     </>
   );
 }
@@ -108,7 +107,7 @@ export function AttachmentStrip({ files, onChange }: { files: File[]; onChange: 
   return (
     <div className="cxa-strip">
       <div className="cxa-summary">
-        <span aria-live="polite">Вложения · {files.length} / 10 · {fmtBytes(files.reduce((n, f) => n + f.size, 0))}</span>
+        <span aria-live="polite">Вложения · {files.length} · {fmtBytes(files.reduce((n, f) => n + f.size, 0))}</span>
         {files.length > 1 && <button type="button" onClick={() => onChange([])}>Убрать все</button>}
       </div>
       <div ref={list} className="cxa-list" role="list" aria-label="Вложения к отправке">

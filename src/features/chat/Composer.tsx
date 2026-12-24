@@ -29,8 +29,6 @@ import TypingLine from './TypingLine';
 import { requestJump } from './jump';
 import VoiceRecorder from './VoiceRecorder';
 
-const MAX_FILES = 10;
-
 const PollCreatorModal = lazyComponent(() => import('@/features/chat/polls/PollCreatorModal'));
 
 /** Узкий сенсорный экран: панель эмодзи и клавиатура сменяют друг друга. */
@@ -213,10 +211,7 @@ ${d.text}` : d.text));
   const addFiles = (list: FileList | File[] | null) => {
     const arr = Array.from(list || []).filter((f) => f.size > 0);
     if (!arr.length) return;
-    // Больше 10 файлов в сообщение не уходит — лишние не теряем молча, а говорим, что их нужно отправить отдельно.
-    const left = Math.max(0, MAX_FILES - files.length);
-    if (arr.length > left) showToast(left ? `В одно сообщение — до ${MAX_FILES} файлов. Прикреплены первые ${left}, остальные отправьте следующим сообщением` : `В одно сообщение — до ${MAX_FILES} файлов. Отправьте эти и прикрепите остальные`, 'info');
-    setFiles((prev) => [...prev, ...arr].slice(0, MAX_FILES));
+    setFiles((prev) => [...prev, ...arr]);
   };
 
   const submit = () => {
@@ -542,7 +537,7 @@ ${d.text}` : d.text));
         </div>
       )}
 
-      <AttachmentMenu anchor={plusAnchor} limit={MAX_FILES - files.length} mobile={coarse}
+      <AttachmentMenu anchor={plusAnchor} mobile={coarse}
         onClose={() => setPlusAnchor(null)} onAdd={addFiles}
         onPoll={chat && isGroupChat(chat) ? () => setPollOpen(true) : undefined}
         onSchedule={canLater ? () => setLaterPick(true) : undefined}

@@ -6,8 +6,8 @@ import { SearchField } from '@/shared/ui/SearchField';
 import { Spinner } from '@/shared/ui/Spinner';
 
 /** В черновик попадают обычные файлы. Никаких изменений доступа к оригиналу. */
-export default function CloudAttachments({ limit, onAdd, onClose }: {
-  limit: number; onAdd: (files: File[]) => void; onClose: () => void;
+export default function CloudAttachments({ onAdd, onClose }: {
+  onAdd: (files: File[]) => void; onClose: () => void;
 }) {
   const [trail, setTrail] = useState<{ id: string; name: string }[]>([]);
   const current = trail.at(-1);
@@ -62,7 +62,7 @@ export default function CloudAttachments({ limit, onAdd, onClose }: {
       <div className="cxa-cloud">
         {current && <button type="button" className="cxa-back" onClick={() => setTrail(trail.slice(0, -1))}><ChevronLeft size={17} />{current.name}</button>}
         <SearchField value={search} onChange={setSearch} placeholder="Поиск в папке" />
-        {picked.length > 0 && <div className="cxa-summary"><span>Выбрано {picked.length} из {limit} · {fmtBytes(picked.reduce((n, f) => n + f.size, 0))}</span>
+        {picked.length > 0 && <div className="cxa-summary"><span>Выбрано {picked.length} · {fmtBytes(picked.reduce((n, f) => n + f.size, 0))}</span>
           <button type="button" disabled={busy} onClick={() => setPicked([])}>Сбросить</button>
         </div>}
         {error && <div role="alert">{error} {!folder && <button type="button" className="nx-ghost" onClick={() => setRetry(retry + 1)}>Повторить</button>}</div>}
@@ -73,7 +73,7 @@ export default function CloudAttachments({ limit, onAdd, onClose }: {
         {files.map((f) => {
           const selected = picked.some((item) => item.id === f.id);
           return <button type="button" className="cxa-entry" key={f.id} aria-pressed={selected}
-            disabled={busy || (!selected && picked.length >= limit)}
+            disabled={busy}
             onClick={() => setPicked(selected ? picked.filter((item) => item.id !== f.id) : [...picked, f])}>
             <FileGlyph name={f.name} kind={kindOf(f.name, f.fileType, f.mimeType)} size="sm" />
             <span>{f.name}<small>{fmtBytes(f.size)}</small></span>{selected && <Check size={18} />}
