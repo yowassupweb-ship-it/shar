@@ -20,17 +20,24 @@ logger = logging.getLogger(__name__)
 # ─── Интеграционный API для внешних систем (менеджерская программа) ──────────
 # Отдельный контур авторизации: у внешней программы нет пользователя Shar, она
 # ходит с сервисным ключом (заголовок X-Shar-Api-Key, значение — SHAR_INTEGRATION_API_KEY).
+# В SHAR_INTEGRATION_API_KEY можно перечислить несколько ключей через запятую
+# (ротация: старый + новый, у корпа и менеджерки — свои); подходит любой из них.
 # Ключ сравнивается за постоянное время; перебор режется по адресу.
 # Формат запросов и ответов — docs/INTEGRATION_API.md; он НЕ менялся при переносе из
 # старого бэкенда: внешняя система продолжает работать без доработок.
+def _integration_api_keys() -> List[str]:
+    return [key.strip() for key in settings.integration_api_key.split(",") if key.strip()]
+
+
 def _require_integration_key(request: Request) -> None:
     ip = request.client.host if request.client else "?"
     if not limiter.allow(f"integration:{ip}", 600, 60):
         raise HTTPException(status_code=429, detail="Too many requests")
-    if not settings.integration_api_key:
+    expected_keys = _integration_api_keys()
+    if not expected_keys:
         raise HTTPException(status_code=503, detail="SHAR_INTEGRATION_API_KEY не задан на сервере")
     supplied = (request.headers.get("x-shar-api-key") or "").strip()
-    if not keys_equal(supplied, settings.integration_api_key):
+    if not any(keys_equal(supplied, key) for key in expected_keys):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 

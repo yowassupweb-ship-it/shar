@@ -163,6 +163,22 @@ def test_push_notify_rules(users, anna, client):
 
 # ── внешний API уведомлений ────────────────────────────────────────────────
 
+def test_integration_api_accepts_comma_separated_keys(client, monkeypatch):
+    from dataclasses import replace
+
+    from app.config import settings
+    from app.modules.integrations import router as integrations
+
+    monkeypatch.setattr(integrations, "settings", replace(settings, integration_api_key="first-key, second-key"))
+    # Любой ключ из списка подходит сам по себе (корп и менеджерка — каждый со своим).
+    for key in ("first-key", "second-key"):
+        r = client.get("/api/integrations/users", headers={"x-shar-api-key": key})
+        assert r.status_code == 200, (key, r.text)
+    # Вся строка целиком и посторонний ключ — 401.
+    assert client.get("/api/integrations/users", headers={"x-shar-api-key": "first-key, second-key"}).status_code == 401
+    assert client.get("/api/integrations/users", headers={"x-shar-api-key": "bad"}).status_code == 401
+
+
 def test_integration_api_contract(users, client, boris):
     h = {"x-shar-api-key": "int-key"}
     assert client.get("/api/integrations/users").status_code == 401
